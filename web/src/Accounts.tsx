@@ -3,7 +3,7 @@ import type { Account, AccountStatus, Agent, Billing } from './types.ts';
 import { api, useApp } from './api.ts';
 import { Action, Field } from './bits.tsx';
 import { agentName } from './LineMap.tsx';
-import { REMOTE } from './Overview.tsx';
+import { REMOTE } from './Connections.tsx';
 
 export function Accounts({ statuses, check }: { statuses: Record<string, AccountStatus>; check: (id: string) => Promise<unknown> }) {
   const { state, fail } = useApp();
@@ -92,7 +92,7 @@ function Auth({ a, s, check }: { a: Account; s: AccountStatus | undefined; check
   };
   return (
     <fieldset className="choices" disabled={busy}>
-      <legend className="label">วิธีล็อกอิน ใช้กับผู้ช่วยและรีโมตที่ Interline เปิดให้</legend>
+      <legend className="label">วิธีล็อกอิน ใช้กับ session ผู้ช่วย และรีโมตที่ Interline เปิดให้</legend>
       {WAYS.map((w) => <label key={w.id}><input type="radio" name={`auth-${a.id}`} checked={a.billing === w.id} onChange={() => save(w.id)} /><span><b>{w.name}</b><small>{w.say}</small></span></label>)}
       {way.var && (
         <form className="from" onSubmit={(e) => { e.preventDefault(); void save(a.billing, name); }}>

@@ -5,25 +5,27 @@
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Agent, Ask, Native, Run, Step } from './types.ts';
-import { api, useApp } from './api.ts';
-import { Action, Markdown, ago, ram, tokens, took } from './bits.tsx';
+import { api, useApp, usePlace } from './api.ts';
+import { Action, Markdown, ago, base, cliName as full, gist, ram, tokens, took } from './bits.tsx';
 import { LineMap } from './LineMap.tsx';
 
-const full = (a: Agent) => (a === 'claude' ? 'Claude Code' : 'Codex');
 const app = (a: Agent) => (a === 'claude' ? 'แอพ Claude' : 'แอพ ChatGPT');
-const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 const clock = (t: number) => new Date(t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
 const isBusy = (a: Ask) => a.status === 'queued' || a.status === 'running';
 
-interface Line { run: Run; asks: Ask[]; busy: boolean; last: number; self?: Native; bridge: boolean }
-const WAITS: Record<string, string> = { 'permission prompt': 'ขออนุญาตทำบางอย่าง', 'input needed': 'มีคำถามถึงคุณ', 'sandbox request': 'ขอออกนอก sandbox', 'worker request': 'agent ย่อยขออนุญาต', 'dialog open': 'มีหน้าต่างรอคำตอบ' };
+interface Line { run: Run; asks: Ask[]; busy: boolean; last: number; self?: Native; bridge: boolean; href?: string }
+export const WAITS: Record<string, string> = { 'permission prompt': 'ขออนุญาตทำบางอย่าง', 'input needed': 'มีคำถามถึงคุณ', 'sandbox request': 'ขอออกนอก sandbox', 'worker request': 'agent ย่อยขออนุญาต', 'dialog open': 'มีหน้าต่างรอคำตอบ' };
 /** Sessions with their jobs. Jobs from before sessions were told apart are grouped by where they came from. */
 function useLines(): Line[] {
   const { state } = useApp();
   const runs = new Map(state.runs.map((r) => [r.id, r])), selves = new Map<string, Native>(), bare = new Set<string>();
-  for (const n of state.sessions) {
+  // Those run from this page are told the same way as those open elsewhere.
+  const here = state.talks.filter((t) => t.native && t.pid).map((t): Native => ({ id: t.native!, agent: t.agent, account: t.account, folder: t.folder, name: t.title, asked: null, state: t.state, doing: t.doing, waiting: null, pid: t.pid, startedAt: t.createdAt, background: false }));
+  for (const n of [...here, ...state.sessions]) {
     // A session keeps its program when it is cleared or resumed under a new name, so that is the better sign.
-    const mine = state.runs.filter((r) => r.agent === n.agent && (n.agent === 'claude' && r.pid && n.pid ? r.pid === n.pid : r.native === n.id) && !r.closedAt)[0];
+    const mine = state.runs.filter((r) => r.agent === n.agent && !r.closedAt && ((n.agent === 'claude' && r.pid && n.pid ? r.pid === n.pid : r.native === n.id)
+      // Codex names its session only with the first call. One that was started here is known by its folder until then.
+      || (here.includes(n) && !r.native && r.folder === n.folder && !selves.has(r.id) && r.openedAt >= n.startedAt)))[0];
     if (mine) selves.set(mine.id, n);
     else { runs.set(n.id, { id: n.id, from: n.account, agent: n.agent, folder: n.folder, openedAt: n.startedAt, closedAt: null, used: false, playbook: null, marks: [] }); selves.set(n.id, n); bare.add(n.id); }
   }
@@ -39,7 +41,7 @@ function useLines(): Line[] {
   return [...runs.values()].map((run) => {
     const asks = (jobs.get(run.id) ?? []).sort((x, y) => x.startedAt - y.startedAt);
     const self = selves.get(run.id);
-    return { run, asks, ...(self ? { self } : {}), bridge: !bare.has(run.id), busy: asks.some(isBusy), last: Math.max(run.openedAt, ...asks.map((a) => a.endedAt ?? a.startedAt), ...run.marks.map((m) => m.at)) };
+    return { run, asks, ...(self ? { self, href: `#/${here.includes(self) ? `s/${state.talks.find((t) => t.native === self.id)!.id}` : `n/${self.id}`}` } : {}), bridge: !bare.has(run.id), busy: asks.some(isBusy), last: Math.max(run.openedAt, ...asks.map((a) => a.endedAt ?? a.startedAt), ...run.marks.map((m) => m.at)) };
   }).sort((x, y) => Number(y.busy) - Number(x.busy) || Number(!y.run.closedAt) - Number(!x.run.closedAt) || y.last - x.last);
 }
 const used = (l: Line) => l.asks.length > 0 || !!l.run.playbook;
@@ -53,31 +55,19 @@ export function Routes() {
       {open.map((l) => <Route key={l.run.id} l={l} start />)}
       {!open.length && <p className="empty">ตอนนี้ไม่มีงานข้ามไปมา ลองพิมพ์ "ให้ Codex รีวิวที่แก้ไป" ใน session ของ Claude</p>}
       {idle.length > 0 && <section className="entry"><h2>session อื่นที่เปิดอยู่</h2><Sessions lines={idle} /></section>}
-      <label className="check"><input type="checkbox" checked={!state.settings.hideSessions} onChange={(e) => { void api('PUT', 'settings', { ...state.settings, hideSessions: !e.target.checked }).catch(fail); }} /><span>แสดงว่าแต่ละ session กำลังทำอะไร <small>อ่านจากบันทึกของ Claude Code และ Codex บนเครื่องนี้ ไม่เก็บและไม่ส่งไปไหน</small></span></label>
+      <label className="check"><input type="checkbox" checked={!state.settings.hideSessions} onChange={(e) => { void api('PUT', 'settings', { ...state.settings, hideSessions: !e.target.checked }).catch(fail); }} /><span>แสดง session ที่เปิดจากที่อื่น <small>อ่านจากบันทึกของ Claude Code และ Codex บนเครื่องนี้ ไม่เก็บและไม่ส่งไปไหน</small></span></label>
       {past.length > 0 && <section className="entry"><h2>ก่อนหน้านี้</h2>{past.map((l) => <Route key={l.run.id} l={l} />)}</section>}
     </main>
   );
 }
-/** The part of it that is moving, for the overview. */
-export function Now() {
-  const all = useLines(), lines = all.filter((l) => used(l) && (l.busy || !l.run.closedAt)), idle = all.filter((l) => !used(l) && !l.run.closedAt);
-  return (
-    <section className="entry">
-      <div className="row grow"><h2>งานตอนนี้</h2><a className="button" href="#/routes">ดูเส้นทางทั้งหมด</a></div>
-      {lines.slice(0, 3).map((l) => <Route key={l.run.id} l={l} start brief />)}
-      <Sessions lines={idle} />
-      {!lines.length && !idle.length && <p className="muted">ยังไม่มี session ไหนเปิดอยู่</p>}
-    </section>
-  );
-}
-
 /** Sessions that work on their own. */
 function Sessions({ lines }: { lines: Line[] }) {
+  const place = usePlace();
   return (
     <ul className="idle">{lines.map((l) => { const { run, self } = l, [tone, say] = mood(l); return (
       <li key={run.id}>
         <i className={`bead c-${run.agent}`} />
-        <span className="what"><b>{full(run.agent)} ใน {base(run.folder)}</b>{(self?.name ?? self?.asked) && <small>{self?.name ?? self?.asked}</small>}<Own l={l} />{!l.bridge && <small>session นี้ยังไม่มีสะพาน เรียกอีกฝั่งไม่ได้</small>}</span>
+        <span className="what"><b>{l.href ? <a href={l.href}>{place(run.agent, run.from, run.folder)}</a> : <>{place(run.agent, run.from, run.folder)}</>}</b>{(self?.name ?? self?.asked) && <small>{self?.name ?? self?.asked}</small>}<Own l={l} />{!l.bridge && <small>session นี้ยังไม่มีสะพาน เรียกอีกฝั่งไม่ได้</small>}</span>
         <span className={`status s-${tone}`}>{say}</span>
       </li>); })}</ul>
   );
@@ -118,16 +108,15 @@ function Ahead({ l }: { l: Line }) {
   if (busy.length) return <p>รอผู้ช่วย {[...new Set(busy.map((a) => full(a.agent)))].join(' กับ ')}{busy.length > 1 && ` ${busy.length} ตัว`} ส่งผลกลับ {me}{then}</p>;
   if (w.over) return <p>จบ playbook แล้ว{run.closedAt && ' และปิด session ไปแล้ว'}</p>;
   if (run.closedAt) return <p>ปิด session แล้ว{w.step && <> ค้างอยู่ที่ <b>{w.step.title}</b></>}</p>;
-  if (w.step?.kind === 'approve' && l.self?.state !== 'working') return <p><b className="you">รอคุณตอบใน{app(run.agent)}</b>{then}</p>;
+  if (w.step?.kind === 'approve' && l.self?.state !== 'working') return <p><b className="you">รอคุณตอบใน session</b>{then}</p>;
   if (w.step) return <p>{w.asked ? <>{me} ได้ผลของ <b>{w.step.title}</b> แล้ว</> : <>{me} กำลังทำ <b>{w.step.title}</b></>}{then}</p>;
   if (l.self?.state === 'idle') return <p>{me} ทำเสร็จแล้ว รอคำสั่งถัดไปจากคุณ</p>;
   if (l.self) return <p>งานกลับมาอยู่ที่ {me} แล้ว</p>;
   return <p>งานอยู่ที่ {me} ซึ่งเป็นคนตัดสินใจว่าจะทำอะไรต่อ ดูได้ใน{app(run.agent)}</p>;
 }
 
-/** `brief` leaves out what is over and done with. */
-function Route({ l, start = false, brief = false }: { l: Line; start?: boolean; brief?: boolean }) {
-  const [open, setOpen] = useState(start);
+function Route({ l, start = false }: { l: Line; start?: boolean }) {
+  const [open, setOpen] = useState(start), place = usePlace();
   const [, tick] = useState(0);
   useEffect(() => { if (!l.busy) return; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [l.busy]);
   const { run, asks } = l, w = where(l), book = run.playbook;
@@ -136,12 +125,13 @@ function Route({ l, start = false, brief = false }: { l: Line; start?: boolean; 
     <details className="route" open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
       <summary>
         <i className={`bead c-${run.agent}`} />
-        <span className="what"><b>{full(run.agent)} ใน {base(run.folder)}</b>{(l.self?.name ?? l.self?.asked) && <small className="title">{l.self?.name ?? l.self?.asked}</small>}<small>{[book && `playbook ${book.name}`, asks.length ? `เรียกผู้ช่วย ${asks.length} ครั้ง` : 'ยังไม่ได้เรียกผู้ช่วย'].filter(Boolean).join(', ')}</small></span>
+        <span className="what"><b>{place(run.agent, run.from, run.folder)}</b>{(l.self?.name ?? l.self?.asked) && <small className="title">{l.self?.name ?? l.self?.asked}</small>}<small>{[book && `playbook ${book.name}`, asks.length ? `เรียกผู้ช่วย ${asks.length} ครั้ง` : 'ยังไม่ได้เรียกผู้ช่วย'].filter(Boolean).join(', ')}</small></span>
         <span className={`status s-${say[0]}`}>{say[1]}</span>
       </summary>
       {open && <>
+        {l.href && <p><a href={l.href}>เปิดบทสนทนา</a></p>}
         {book && <LineMap steps={book.steps} at={w.over ? undefined : w.step?.id} passed={w.passed} />}
-        <Track l={l} brief={brief} />
+        <Track l={l} />
       </>}
     </details>
   );
@@ -150,14 +140,13 @@ function Route({ l, start = false, brief = false }: { l: Line; start?: boolean; 
 type Event = { at: number; kind: 'open' } | { at: number; kind: 'mark'; step: Step } | { at: number; kind: 'out' | 'back'; ask: Ask };
 const X = (lane: number) => 14 + lane * 26, Y = 20;
 
-function Track({ l, brief }: { l: Line; brief: boolean }) {
+function Track({ l }: { l: Line }) {
   const { run, asks } = l, steps = run.playbook?.steps ?? [];
   const past: Event[] = [
     ...run.marks.flatMap((m): Event[] => { const step = steps.find((s) => s.id === m.step); return step ? [{ at: m.at, kind: 'mark', step }] : []; }),
     ...asks.flatMap((ask): Event[] => [{ at: ask.startedAt, kind: 'out', ask }, ...(ask.endedAt ? [{ at: ask.endedAt, kind: 'back' as const, ask }] : [])]),
   ].sort((a, b) => a.at - b.at || (a.kind === 'back' ? -1 : 1));
-  const live = past.filter((e) => e.kind === 'out' && isBusy(e.ask));
-  const events: Event[] = [{ at: run.openedAt, kind: 'open' }, ...(brief ? (live.length ? live : past.slice(-1)) : past)];
+  const events: Event[] = [{ at: run.openedAt, kind: 'open' }, ...past];
   // Helpers that work at the same time each get a branch line of their own.
   const lanes = new Map<string, number>(), free: boolean[] = [];
   let most = 0;
@@ -224,12 +213,11 @@ function Out({ a, me, steps }: { a: Ask; me: Agent; steps: Step[] }) {
 /** The report back to the session, and what it leaves behind. */
 function Back({ a, me }: { a: Ask; me: Agent }) {
   const files = a.changed.split('\n').filter((s) => s.trim()).length, fail = a.status === 'failed', off = a.status === 'stopped';
-  const said = a.output.split('\n').map((s) => s.replace(/[#*`]/g, '').trim()).filter(Boolean);
-  const judged = /^Verdict: (PASS|FAIL)/.exec(said[0] ?? '')?.[1], gist = said[judged ? 1 : 0] ?? '';
+  const { said, pass } = gist(a.output);
   return (
     <Stop at={a.endedAt!}>
-      <p>{off ? <><b>ผู้ช่วย {full(a.agent)}</b> ถูกหยุดกลางทาง</> : fail ? <><b className="bad">ผู้ช่วย {full(a.agent)} ทำไม่สำเร็จ</b> แจ้งกลับ {full(me)}</> : <><b>ผู้ช่วย {full(a.agent)}</b> ส่งผลกลับ {full(me)}{judged && <> <span className={`status s-${judged === 'PASS' ? 'merged' : 'failed'}`}>{judged === 'PASS' ? 'ผ่าน' : 'ไม่ผ่าน'}</span></>}</>}</p>
-      {gist && <p className="job">{gist.length > 160 ? `${gist.slice(0, 159)}…` : gist}</p>}
+      <p>{off ? <><b>ผู้ช่วย {full(a.agent)}</b> ถูกหยุดกลางทาง</> : fail ? <><b className="bad">ผู้ช่วย {full(a.agent)} ทำไม่สำเร็จ</b> แจ้งกลับ {full(me)}</> : <><b>ผู้ช่วย {full(a.agent)}</b> ส่งผลกลับ {full(me)}{pass !== null && <> <span className={`status s-${pass ? 'merged' : 'failed'}`}>{pass ? 'ผ่าน' : 'ไม่ผ่าน'}</span></>}</>}</p>
+      {said && <p className="job">{said}</p>}
       <small>{[`ใช้เวลา ${took(a.startedAt, a.endedAt!)}`, files > 0 && `แก้ ${files} ไฟล์`, a.usage && `${tokens(a.usage.input + a.usage.output)} token`, a.peakMb && `RAM สูงสุด ${ram(a.peakMb)}`].filter(Boolean).join(', ')}</small>
       {a.branch && <p>งานไปอยู่ที่ branch <code>{a.branch}</code></p>}
       {a.blocked.length > 0 && <p>ฝากให้ {full(me)} ทำต่อ {a.blocked.length} อย่าง เพราะเกินสิทธิ์ผู้ช่วย</p>}

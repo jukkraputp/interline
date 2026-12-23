@@ -116,6 +116,16 @@ export interface Run {
   playbook: { id: string; name: string; steps: Step[]; at: number } | null;
   marks: { step: string; at: number }[];
 }
+export type Mode = 'ask' | 'edit' | 'plan';
+export interface Question { id: string; text: string; many: boolean; secret: boolean; options: { label: string; about: string }[] }
+/** Something a session waits for the person to decide. `always` is what "do not ask again" would cover. */
+export interface Pending { id: string; kind: 'command' | 'edit' | 'helper' | 'plan' | 'question' | 'tool'; title: string; detail: string; why: string; always: string | null; questions: Question[] }
+/** A session run from this page. */
+export interface Talk {
+  id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
+  pending: Pending[]; doing: string | null; pid: number | null; error: string | null; createdAt: number; lastAt: number;
+}
+export interface Item { id: string; at: number; kind: 'user' | 'text' | 'step' | 'note'; text: string; tool: string; detail: string; output: string; state: 'running' | 'done' | 'failed' }
 export interface Remote { agent: Agent; account: string; path?: string | null; spawn: 'same-dir' | 'worktree' }
 export interface RemoteStatus extends Remote { key: string; state: 'starting' | 'on' | 'you' | 'retrying'; detail: string; url: string | null; need: 'terminal' | 'account' | 'update' | null }
 export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean; hideSessions: boolean }
@@ -131,4 +141,4 @@ export interface Memory {
 }
 export interface DiskEstimate { worktreeMb: number; filesMb: number; ignoredMb: number; claudeWorktreesMb: number }
 
-export type Push = { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' };
+export type Push = { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };

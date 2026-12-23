@@ -1,0 +1,303 @@
+//! Sessions the person runs from Interline's own page. Each one is the vendor's CLI, spoken to in its
+//! machine protocol, with the person's settings, tools and bridge. The program behind a quiet session
+//! is closed after a while to give its memory back, and picks up again with the next message.
+mod claude;
+mod codex;
+pub mod history;
+
+use crate::accounts;
+use crate::agents::{Say, writer};
+use crate::bridge::{Bridge, new_id, now};
+use crate::error::user;
+use crate::paths::{HOME, at, write_atomic};
+use crate::proc::{self, clip, headline};
+use crate::types::*;
+use anyhow::{Context, Result};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::sync::mpsc;
+
+/// How long a session may sit still before its program is closed.
+const QUIET: Duration = Duration::from_secs(600);
+const ITEMS_KEPT: usize = 600;
+const TALKS_KEPT: usize = 40;
+
+/// What a line from a CLI means for the session.
+pub enum Change {
+    Native(String),
+    Item(Item),
+    /// How a tool call ended: its id, what it printed and whether it worked.
+    Ended(String, String, bool),
+    /// More of the answer that is being written.
+    Words(String),
+    Ask(Pending),
+    /// A question the CLI no longer needs an answer to.
+    Unask(String),
+    Mode(Mode),
+    Done(Option<String>),
+}
+/// What the person decided about a `Pending`.
+#[derive(Debug, Default, Deserialize)]
+pub struct Answer {
+    pub id: String,
+    #[serde(default)] pub yes: bool,
+    /// Do not ask about this again in this session.
+    #[serde(default)] pub always: bool,
+    /// Said with a no: what to do instead.
+    #[serde(default)] pub note: String,
+    /// Question to chosen answers.
+    #[serde(default)] pub answers: HashMap<String, Vec<String>>,
+    /// With a yes to a plan: how to go on.
+    #[serde(default)] pub mode: Option<Mode>,
+}
+/// One CLI's side of a session.
+trait Driver: Send {
+    fn begin(&mut self, say: &Say);
+    fn send(&mut self, text: &str, say: &Say);
+    fn stop(&mut self, say: &Say);
+    fn mode(&mut self, m: Mode, say: &Say);
+    fn answer(&mut self, a: &Answer, say: &Say);
+    fn line(&mut self, m: Value, say: &Say) -> Vec<Change>;
+}
+
+enum Do { Send(String), Stop, Answer(Answer), Mode(Mode), Close }
+struct Live { talk: Talk, items: Option<VecDeque<Item>>, words: String, tx: Option<mpsc::UnboundedSender<Do>> }
+pub struct Hosts { bridge: Arc<Bridge>, all: Mutex<HashMap<String, Live>> }
+
+#[derive(Deserialize)]
+pub struct NewTalk { pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub mode: Mode }
+
+impl Hosts {
+    pub fn new(bridge: Arc<Bridge>) -> Arc<Hosts> {
+        let old: Vec<Talk> = std::fs::read_to_string(at("talks.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let all = old.into_iter().map(|t| (t.id.clone(), Live { talk: Talk { state: TalkState::Idle, pending: vec![], ..t }, items: None, words: String::new(), tx: None })).collect();
+        let h = Arc::new(Hosts { bridge, all: Mutex::new(all) });
+        h.tell_natives();
+        h
+    }
+    pub fn list(&self) -> Vec<Talk> {
+        let mut v: Vec<Talk> = self.all.lock().unwrap().values().map(|l| l.talk.clone()).collect();
+        v.sort_by_key(|t| std::cmp::Reverse(t.last_at));
+        v
+    }
+    fn get(&self, id: &str) -> Result<Talk> { self.all.lock().unwrap().get(id).map(|l| l.talk.clone()).ok_or_else(|| user("ไม่พบ session นี้")) }
+    fn save(&self) {
+        let list: Vec<Talk> = self.list().into_iter().take(TALKS_KEPT).collect();
+        if let Err(e) = serde_json::to_string(&list).map_err(Into::into).and_then(|t| write_atomic(&at("talks.json"), &t)) { eprintln!("บันทึกรายการ session ไม่ได้: {e}"); }
+        self.tell_natives();
+    }
+    /// The watcher must not list these a second time.
+    fn tell_natives(&self) { self.bridge.host_natives(self.all.lock().unwrap().values().filter(|l| l.talk.fork_from.is_none()).filter_map(|l| l.talk.native.clone()).collect()); }
+
+    /// The conversation so far, and the part of the answer that is still being written.
+    pub fn read(&self, id: &str) -> Result<(Vec<Item>, String)> {
+        let t = self.get(id)?;
+        if let Some(l) = self.all.lock().unwrap().get(id) && let Some(i) = &l.items { return Ok((i.iter().cloned().collect(), l.words.clone())); }
+        let items = self.recall(&t);
+        let mut all = self.all.lock().unwrap();
+        let l = all.get_mut(id).ok_or_else(|| user("ไม่พบ session นี้"))?;
+        Ok((l.items.get_or_insert_with(|| items.into()).iter().cloned().collect(), l.words.clone()))
+    }
+    fn recall(&self, t: &Talk) -> Vec<Item> {
+        t.fork_from.as_ref().or(t.native.as_ref()).and_then(|n| history::read(&accounts::get(&t.account).ok()?, n, &t.folder)).unwrap_or_default()
+    }
+
+    pub async fn start(self: &Arc<Self>, n: NewTalk) -> Result<String> {
+        if n.text.trim().is_empty() { return Err(user("พิมพ์สิ่งที่อยากให้ทำก่อน")); }
+        let folder = PathBuf::from(&n.folder).canonicalize().ok().filter(|f| f.is_dir()).ok_or_else(|| user(format!("ไม่พบโฟลเดอร์ {}", n.folder)))?;
+        let account = accounts::get_for(n.account.as_deref().unwrap_or(n.agent.id()), n.agent)?;
+        accounts::ready(&account).await?;
+        let id = self.add(&account, &folder.to_string_lossy(), &n.text, n.mode, None);
+        self.send(&id, n.text)?;
+        Ok(id)
+    }
+    /// Goes on from a session that is open somewhere else, as a copy. The other one is not touched.
+    pub fn fork(self: &Arc<Self>, native: &str) -> Result<String> {
+        let n = self.bridge.sessions().into_iter().find(|n| n.id == native).ok_or_else(|| user("session นี้ปิดไปแล้ว หรือมองไม่เห็นแล้ว"))?;
+        let a = accounts::get(&n.account)?;
+        Ok(self.add(&a, &n.folder, n.name.as_deref().or(n.asked.as_deref()).unwrap_or("แยกมาทำต่อ"), Mode::Ask, Some(native.into())))
+    }
+    fn add(&self, a: &Account, folder: &str, about: &str, mode: Mode, fork_from: Option<String>) -> String {
+        let id = new_id();
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, error: None, created_at: now(), last_at: now() };
+        let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
+        self.bridge.push(&Push::Talk { talk: &talk });
+        self.all.lock().unwrap().insert(id.clone(), Live { talk, items, words: String::new(), tx: None });
+        self.save();
+        id
+    }
+
+    /// Hands something to the session's program. Only a message starts one that is not running:
+    /// anything else has nothing to act on.
+    fn hand(self: &Arc<Self>, id: &str, what: Do) -> Result<()> {
+        let mut all = self.all.lock().unwrap();
+        let l = all.get_mut(id).ok_or_else(|| user("ไม่พบ session นี้"))?;
+        let what = match &l.tx { Some(tx) => match tx.send(what) { Ok(()) => return Ok(()), Err(e) => e.0 }, None => what };
+        let Do::Send(_) = what else { return Err(user("session นี้ไม่ได้กำลังทำอะไรอยู่")) };
+        self.spawn(id, l, what);
+        Ok(())
+    }
+    fn spawn(self: &Arc<Self>, id: &str, l: &mut Live, first: Do) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let _ = tx.send(first);
+        l.tx = Some(tx);
+        tokio::spawn(self.clone().run(id.to_string(), l.talk.clone(), rx));
+    }
+    pub fn send(self: &Arc<Self>, id: &str, text: String) -> Result<()> {
+        let text = text.trim().to_string();
+        if text.is_empty() { return Err(user("ยังไม่ได้พิมพ์อะไร")); }
+        self.read(id)?; // brings the earlier conversation in before the first new line
+        self.item(id, Item::user(&text));
+        self.change(id, |t| { t.state = TalkState::Working; t.error = None; });
+        self.hand(id, Do::Send(text))
+    }
+    pub fn stop(self: &Arc<Self>, id: &str) -> Result<()> { self.hand(id, Do::Stop) }
+    pub fn answer(self: &Arc<Self>, id: &str, a: Answer) -> Result<()> {
+        if !self.get(id)?.pending.iter().any(|p| p.id == a.id) { return Err(user("คำขอนี้ตอบไปแล้ว หรือไม่ต้องตอบแล้ว")); }
+        if !a.note.trim().is_empty() { self.item(id, Item::user(a.note.trim())); }
+        self.change(id, |t| { t.pending.retain(|p| p.id != a.id); if t.pending.is_empty() { t.state = TalkState::Working; }
+            if let Some(m) = a.mode.filter(|_| a.yes) { t.mode = m; } });
+        self.hand(id, Do::Answer(a))
+    }
+    pub fn mode(self: &Arc<Self>, id: &str, m: Mode) -> Result<()> {
+        self.get(id)?;
+        self.change(id, |t| t.mode = m);
+        self.save();
+        let _ = self.hand(id, Do::Mode(m)); // a quiet session takes it with its next message
+        Ok(())
+    }
+    /// Lets go of a session. The CLI keeps its record, so it can still be resumed elsewhere.
+    pub fn close(&self, id: &str) {
+        if let Some(l) = self.all.lock().unwrap().remove(id) && let Some(tx) = l.tx { let _ = tx.send(Do::Close); }
+        self.save();
+        self.bridge.push(&Push::TalkGone { id });
+    }
+    /// The line that opens the session in a terminal, after letting go of it here.
+    pub fn to_terminal(&self, id: &str) -> Result<String> {
+        let t = self.get(id)?;
+        let Some(n) = t.native.filter(|_| t.fork_from.is_none()) else { return Err(user("session นี้ยังไม่ได้เริ่ม พิมพ์สั่งงานก่อน")) };
+        if t.state != TalkState::Idle { return Err(user("รอให้ทำเสร็จหรือกดหยุดก่อน แล้วค่อยย้ายไป terminal")); }
+        let line = accounts::own_command(&["resume", &t.account, &n, &t.folder]);
+        self.close(id);
+        Ok(line)
+    }
+    pub async fn shutdown(&self) {
+        let any = { let all = self.all.lock().unwrap(); let live: Vec<_> = all.values().filter_map(|l| l.tx.clone()).filter(|t| !t.is_closed()).collect(); for t in &live { let _ = t.send(Do::Close); } live };
+        for _ in 0..60 { if any.iter().all(mpsc::UnboundedSender::is_closed) { return; } tokio::time::sleep(Duration::from_millis(50)).await; }
+    }
+
+    fn change(&self, id: &str, f: impl FnOnce(&mut Talk)) {
+        let mut all = self.all.lock().unwrap();
+        if let Some(l) = all.get_mut(id) { f(&mut l.talk); self.bridge.push(&Push::Talk { talk: &l.talk }); }
+    }
+    fn item(&self, id: &str, item: Item) {
+        let mut all = self.all.lock().unwrap();
+        let Some(l) = all.get_mut(id) else { return };
+        if item.kind == ItemKind::Text { l.words.clear(); }
+        l.talk.last_at = now();
+        let doing = match item.kind { ItemKind::Step if item.state == StepState::Running => Some(headline(&item.text, 120)), ItemKind::User => l.talk.doing.clone(), _ => None };
+        if doing != l.talk.doing { l.talk.doing = doing; self.bridge.push(&Push::Talk { talk: &l.talk }); }
+        self.bridge.push(&Push::Item { talk: id, item: &item });
+        let items = l.items.get_or_insert_default();
+        match items.iter_mut().find(|i| i.id == item.id) { Some(i) => *i = item, None => items.push_back(item) }
+        while items.len() > ITEMS_KEPT { items.pop_front(); }
+    }
+    fn ended(&self, id: &str, tool: &str, output: &str, ok: bool) {
+        let found = self.all.lock().unwrap().get(id).and_then(|l| l.items.as_ref()?.iter().find(|i| i.id == tool).cloned());
+        if let Some(i) = found { self.item(id, Item { output: clip(output.trim_end(), 12_000), state: if ok { StepState::Done } else { StepState::Failed }, ..i }); }
+    }
+    fn apply(&self, id: &str, c: Change) {
+        match c {
+            // Also heard as a turn begins, which it does by itself for a message that came late in the last one.
+            Change::Native(n) => { if self.get(id).is_ok_and(|t| t.state == TalkState::Idle) { self.change(id, |t| t.state = TalkState::Working); }
+                let new = self.get(id).is_ok_and(|t| t.native.as_ref() != Some(&n) || t.fork_from.is_some()); if new { self.change(id, |t| { t.native = Some(n); t.fork_from = None; }); self.save(); } }
+            Change::Item(i) => self.item(id, i),
+            Change::Ended(tool, out, ok) => self.ended(id, &tool, &out, ok),
+            Change::Words(w) => { if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.words.push_str(&w); } self.bridge.push(&Push::Words { talk: id, text: &w }); }
+            Change::Ask(p) => self.change(id, |t| { t.pending.retain(|x| x.id != p.id); t.pending.push(p); t.state = TalkState::Waiting; }),
+            Change::Unask(p) => self.change(id, |t| { t.pending.retain(|x| x.id != p); if t.pending.is_empty() && t.state == TalkState::Waiting { t.state = TalkState::Working; } }),
+            Change::Mode(m) => self.change(id, |t| t.mode = m),
+            Change::Done(why) => { self.over(id, why); self.save(); }
+        }
+    }
+    /// A turn has ended, for whatever reason. Nothing it started is still going.
+    fn over(&self, id: &str, why: Option<String>) {
+        let open: Vec<Item> = self.all.lock().unwrap().get(id).and_then(|l| l.items.as_ref()).map(|i| i.iter().filter(|i| i.state == StepState::Running).cloned().collect()).unwrap_or_default();
+        for i in open { self.item(id, Item { state: StepState::Failed, ..i }); }
+        if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.words.clear(); }
+        self.change(id, |t| { t.state = TalkState::Idle; t.doing = None; t.pending.clear(); t.error = why; t.last_at = now(); });
+    }
+
+    async fn run(self: Arc<Self>, id: String, talk: Talk, mut rx: mpsc::UnboundedReceiver<Do>) {
+        let r = self.serve(&id, &talk, &mut rx).await;
+        self.bridge.memory.host(&id, "", None);
+        self.change(&id, |t| t.pid = None);
+        let busy = self.get(&id).is_ok_and(|t| t.state != TalkState::Idle);
+        if let Err(e) = r { self.over(&id, Some(format!("{e:#}"))); } else if busy { self.over(&id, None); }
+        // A message that came in as the program was leaving starts it again.
+        rx.close();
+        let mut late = vec![];
+        while let Ok(d) = rx.try_recv() { if let Do::Send(t) = d { late.push(t); } }
+        let mut all = self.all.lock().unwrap();
+        let Some(l) = all.get_mut(&id) else { return };
+        l.tx = None;
+        if !late.is_empty() { l.talk.state = TalkState::Working; self.bridge.push(&Push::Talk { talk: &l.talk }); self.spawn(&id, l, Do::Send(late.join("\n\n"))); }
+    }
+    async fn serve(&self, id: &str, talk: &Talk, rx: &mut mpsc::UnboundedReceiver<Do>) -> Result<()> {
+        let account = accounts::get_for(&talk.account, talk.agent)?;
+        accounts::ready(&account).await?;
+        if !Path::new(&talk.folder).is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", talk.folder))); }
+        let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk), Agent::Codex => codex::open(&account, talk) };
+        let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", talk.agent.id())) } else { e.into() })?;
+        self.bridge.memory.host(id, &format!("{} ใน {}", talk.agent.name(), crate::library::base_name(&talk.folder)), child.id());
+        self.change(id, |t| t.pid = child.id());
+        let (tx, lines) = mpsc::unbounded_channel();
+        tokio::spawn(writer(child.stdin.take().context("stdin")?, lines));
+        let mut stderr = child.stderr.take().context("stderr")?;
+        let errors = tokio::spawn(async move {
+            let (mut s, mut buf) = (String::new(), [0u8; 4096]);
+            while let Ok(n @ 1..) = stderr.read(&mut buf).await { proc::push_tail(&mut s, &String::from_utf8_lossy(&buf[..n]), 3000); }
+            s
+        });
+        let mut out = BufReader::new(child.stdout.take().context("stdout")?);
+        let say = Say(tx);
+        driver.begin(&say);
+        let mut buf = Vec::new();
+        let r = loop {
+            if buf.capacity() > 1 << 20 { buf = Vec::new(); }
+            tokio::select! {
+                d = rx.recv() => match d {
+                    Some(Do::Send(t)) => driver.send(&t, &say),
+                    Some(Do::Stop) => driver.stop(&say),
+                    Some(Do::Answer(a)) => driver.answer(&a, &say),
+                    Some(Do::Mode(m)) => driver.mode(m, &say),
+                    Some(Do::Close) | None => break Ok(()),
+                },
+                n = out.read_until(b'\n', &mut buf) => match n {
+                    Ok(0) | Err(_) => {
+                        let code = child.wait().await.ok().and_then(|s| s.code());
+                        let err = tokio::time::timeout(Duration::from_secs(1), errors).await.ok().and_then(Result::ok).unwrap_or_default();
+                        break Err(user(format!("{} ปิดตัวไป (exit {})\n{}", talk.agent.name(), code.map_or("?".into(), |c| c.to_string()), err.trim()).trim().to_string()));
+                    }
+                    Ok(_) => { if let Ok(m) = serde_json::from_slice::<Value>(&buf) { for c in driver.line(m, &say) { self.apply(id, c); } } buf.clear(); }
+                },
+                () = tokio::time::sleep(QUIET), if self.get(id).is_ok_and(|t| t.state == TalkState::Idle) => break Ok(()),
+            }
+        };
+        say.end();
+        tokio::select! { _ = child.wait() => {}, () = tokio::time::sleep(Duration::from_secs(2)) => {} }
+        proc::stop(&mut child).await;
+        r
+    }
+}
+/// Runs the CLI itself in this terminal, on a session that was started here.
+pub fn resume_command(a: &Account, native: &str, folder: &str) -> std::process::Command {
+    let mut c = proc::command(accounts::bin(a.agent), if Path::new(folder).is_dir() { Path::new(folder) } else { &HOME }, &accounts::env_for(a));
+    match a.agent { Agent::Claude => c.args(["--resume", native]), Agent::Codex => c.args(["resume", native]) };
+    c.into_std()
+}

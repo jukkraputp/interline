@@ -5,7 +5,8 @@ use crate::library::{self, Kind};
 use crate::memory::Settings;
 use crate::paths::{HOME, at, user_home, write_atomic};
 use crate::remote::{self, Remotes};
-use crate::types::{Agent, Billing, Project, Push, Remote, Source};
+use crate::host::{Answer, Hosts, NewTalk, history};
+use crate::types::{Mode, Agent, Billing, Project, Push, Remote, Source};
 use crate::{accounts, disk, git};
 use anyhow::Result;
 use axum::body::{Body, Bytes};
@@ -48,11 +49,14 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Text { source: String }
 #[derive(Deserialize)] struct NewAccount { agent: Agent, label: String, billing: Billing }
 #[derive(Deserialize)] struct Auth { billing: Billing, #[serde(default)] var: Option<String> }
+#[derive(Deserialize)] struct Say { text: String }
+#[derive(Deserialize)] struct Fork { native: String }
+#[derive(Deserialize)] struct Set { mode: Mode }
 #[derive(Deserialize)] struct At { path: String }
 #[derive(Deserialize)] struct On { on: bool }
 #[derive(Deserialize)] struct Key { key: String }
 
-pub struct All { pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes> }
+pub struct All { pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes>, pub hosts: Arc<Hosts> }
 
 pub fn router(all: Arc<All>, port: u16) -> Router {
     Router::new()
@@ -67,6 +71,20 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         }))
         .route("/api/asks/{id}/stop", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.stop(&id); done() }))
         .route("/api/asks/{id}/start", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.memory.force(&id)?; done() }))
+        .route("/api/talks", post(|State(e): App, b: Bytes| async move { ok(json!({ "id": e.hosts.start(body::<NewTalk>(&b)?).await? })) }))
+        .route("/api/talks/fork", post(|State(e): App, b: Bytes| async move { let f: Fork = body(&b)?; ok(json!({ "id": e.hosts.fork(&f.native)? })) }))
+        .route("/api/talks/{id}", get(|State(e): App, Seg(id): Seg<String>| async move { let (items, words) = e.hosts.read(&id)?; ok(json!({ "items": items, "words": words })) })
+            .delete(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.close(&id); done() }))
+        .route("/api/talks/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.send(&id, body::<Say>(&b)?.text)?; done() }))
+        .route("/api/talks/{id}/stop", post(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.stop(&id)?; done() }))
+        .route("/api/talks/{id}/answer", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.answer(&id, body::<Answer>(&b)?)?; done() }))
+        .route("/api/talks/{id}/mode", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.mode(&id, body::<Set>(&b)?.mode)?; done() }))
+        .route("/api/talks/{id}/terminal", post(|State(e): App, Seg(id): Seg<String>| async move { let line = e.hosts.to_terminal(&id)?; ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
+        .route("/api/sessions/{id}", get(|State(e): App, Seg(id): Seg<String>| async move {
+            let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?;
+            let a = accounts::get(&n.account)?;
+            ok(json!({ "items": tokio::task::spawn_blocking(move || history::read(&a, &n.id, &n.folder)).await?.unwrap_or_default(), "words": "" }))
+        }))
         .route("/api/remotes", put(|State(e): App, b: Bytes| async move { let mut r: Remote = body(&b)?; if let Some(p) = &r.path { r.path = Some(git::inspect(p).await.map_or_else(|_| p.clone(), |x| x.root)); } e.remotes.turn_on(r)?; done() })
             .delete(|State(e): App, b: Bytes| async move { e.remotes.turn_off(&body::<Key>(&b)?.key).await?; done() }))
         .route("/api/remotes/retry", post(|State(e): App, b: Bytes| async move { e.remotes.retry(&body::<Key>(&b)?.key); done() }))
@@ -139,7 +157,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
 
 async fn state(State(e): App) -> Reply {
     let mut v = serde_json::to_value(library::load(None))?;
-    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos") });
+    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos") });
     if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
     Ok(Json(v))
 }

@@ -2,22 +2,23 @@
 
 [ภาษาไทย](README.th.md)
 
-A bridge between Claude Code and Codex on your own computer. You talk to each one through its own app as usual (the Claude app or ChatGPT on your phone, the web, or a terminal), and that session can call the other one in to help.
+A bridge between Claude Code and Codex on your own computer. Run sessions of either one from Interline's page, or keep using their own apps (the Claude app or ChatGPT on your phone, the web, or a terminal). Any of those sessions can call the other one in to help.
 
 The name comes from airline interline agreements: you keep one carrier's ticket and still connect onto another's flight.
 
-![Interline's overview: both apps connected to this computer, with the bridge between them](docs/overview.png)
+![A Claude Code session in Interline: its line runs beside the conversation, and leaves for a Codex helper](docs/overview.png)
 
-It does four things:
+It does five things:
 
-1. Starts and watches each vendor's own remote access.
-2. Gives both CLIs two tools: `ask`, which calls the other side, and `playbook`, which reads your own steps.
-3. Keeps several accounts apart.
-4. Limits the memory and disk used by the helpers it starts.
+1. Runs Claude Code and Codex sessions on one page: type, approve, answer, stop.
+2. Starts and watches each vendor's own remote access.
+3. Gives both CLIs two tools: `ask`, which calls the other side, and `playbook`, which reads your own steps.
+4. Keeps several accounts apart.
+5. Limits the memory and disk used by the helpers it starts.
 
-Your conversations do not pass through Interline. It keeps the jobs and reports that cross the bridge in `~/.interline`. To show what each session is doing it also looks at the CLIs' own records on this computer, which you can turn off. The settings page and the command line are in Thai.
+Everything stays between this computer and the CLIs you signed in to. In `~/.interline` it keeps the jobs and reports that cross the bridge, and for each session you run from its page the folder and the first line of your request. The conversations themselves stay in the CLIs' own records, which Interline reads to show them. You can turn that off for sessions opened elsewhere. The settings page and the command line are in Thai.
 
-> **Status:** tested on macOS (Apple silicon) and Linux with Claude Code 2.1.357 and Codex 0.180.0, against fake model APIs. Remote access has not been tried with real accounts, and neither has starting at login.
+> **Status:** tested on Linux with Claude Code 2.1.357 and Codex 0.180.0, against fake model APIs. The bridge was also tested on macOS (Apple silicon) in 0.4, but running sessions from the page has not been. Remote access has not been tried with real accounts, and neither has starting at login.
 
 ## Install
 
@@ -46,9 +47,26 @@ If the shell cannot find `interline`, add `~/.cargo/bin` to your PATH. The setti
 
 Both remotes need a subscription sign-in, not an API key, and a Mac that stays awake. The accounts page has a setting for that.
 
+## Run sessions
+
+Press session ใหม่, pick Claude Code or Codex, a project and how freely it may act, then type. Each session is the real CLI with your own settings, skills, MCP servers and CLAUDE.md or AGENTS.md. The model and effort are the ones set in that CLI.
+
+| Setting | Claude Code | Codex |
+|---|---|---|
+| ถามก่อนทุกครั้ง (default) | Its usual permission rules | Read-only sandbox, asks to go beyond it |
+| แก้ไฟล์ได้เลย | Edits without asking, still asks for commands | May write in the project folder, asks to go beyond it |
+| วางแผนก่อน | Plan mode | Read-only, answers with a plan |
+
+When a session needs you, the command, the change, the question or the plan appears above the message box. Type instead of pressing a button to say no and what to do instead. "For this session" lasts only that long and is not written to your project's settings. A message sent while it works reaches it at the next step. Esc stops it.
+
+A session that is open in a terminal or another app can be read here but not controlled. แยกมาทำต่อที่นี่ makes a copy of its conversation and goes on from there. The original is left alone, but both work in the same files.
+
+เปิดใน terminal hands a session over to the CLI. A session that sits still for ten minutes has its program closed to free memory, and picks up where it was with your next message.
+
 ## Use
 
-Say it to either session:
+
+Say it to any session:
 
 - Have Codex review everything I changed before I commit.
 - Ask Claude where this approach is weak.
@@ -67,7 +85,7 @@ Helpers have no network and cannot commit. They report anything beyond that back
 
 ![One session's route: jobs leave its line for a helper and come back, with the next step at the end](docs/routes.png)
 
-The routes page (เส้นทางงาน) draws one line for each session you have open. A job leaves the line for a helper and comes back to it, in the order things happened. For each one you see who sent it, what the helper is doing now, what it reported, and where the work goes next.
+A session you run from Interline shows its helpers beside the conversation. The routes page (เส้นทางงาน) draws one line for each session you have open. A job leaves the line for a helper and comes back to it, in the order things happened. For each one you see who sent it, what the helper is doing now, what it reported, and where the work goes next.
 
 When a session follows a playbook it reports each step it starts, so the page knows where it is and what follows. Without one, the session decides, and the page can only show what it does now.
 
@@ -123,7 +141,7 @@ Each Claude account signs in one of three ways, chosen on the accounts page:
 | OAuth token | `CLAUDE_CODE_OAUTH_TOKEN` in your shell, made with `claude setup-token` | Your plan | No |
 | API key | `ANTHROPIC_API_KEY` in your shell | Per use | No |
 
-To keep several keys apart, give an account another variable name. The choice covers the helpers and remotes that Interline starts, not sessions you open yourself. The other two are left out even if your shell sets them, and Interline refuses to start a helper that would be billed in another way than you chose.
+To keep several keys apart, give an account another variable name. The choice covers the sessions, helpers and remotes that Interline starts, not sessions you open yourself. The other two are left out even if your shell sets them, and Interline refuses to start a helper that would be billed in another way than you chose.
 
 Interline never writes a key or token to disk or shows one. It reads the variable from its own environment or from your login shell, keeps it in memory, and hands it to `claude`.
 
@@ -141,7 +159,7 @@ Interline itself takes about 5 MB, plus about 4 MB for each session with the bri
 | At the same time | 4 | New helpers wait |
 | Free disk | 5% (2 to 20 GB) | New helpers wait. Close to full, running ones are stopped |
 
-Sessions you opened yourself are never stopped.
+Sessions are never stopped for this, whether you run them from Interline or elsewhere.
 
 ## Develop
 
@@ -151,6 +169,6 @@ cargo build && node --test tests/interline.test.mjs   # the real claude and code
 cd web && npm install && npm run build                # after changing the page, then cargo build
 ```
 
-Run these after upgrading either CLI. Two things may change without notice: Claude Code's `--permission-prompt-tool stdio`, which its documentation does not explain, and Codex's `remoteControl/*`, which is still an experimental API.
+Run these after upgrading either CLI. These may change without notice: Claude Code's `--permission-prompt-tool stdio` and the control messages that go with it, which its documentation does not explain, the form of both CLIs' session files, and Codex's `remoteControl/*`, which is still an experimental API.
 
 [MIT](LICENSE). A personal project, not affiliated with Anthropic or OpenAI. The fonts and libraries in the page keep their own licenses: see `web/THIRD_PARTY_LICENSES.txt`.

@@ -239,6 +239,148 @@ it('sees sessions at work, with what they do themselves, and ties them to their 
   await page.body.cancel();
 });
 
+const talk = async (id) => (await api('GET', 'state')).talks.find((t) => t.id === id);
+const items = async (id) => (await api('GET', `talks/${id}`)).items;
+const settled = (id) => eventually(async () => { const t = await talk(id); return t.state === 'idle' && t; }, 'the turn ends');
+const asks = (id, kind) => eventually(async () => (await talk(id)).pending.find((p) => p.kind === kind), `asks about a ${kind}`);
+
+it('runs a Claude Code session: approve, refuse, answer, stop, change mode, go on later', async () => {
+  const bash = (command) => ({ call: ['Bash', { command, description: 'x' }] });
+  models.brain = (c) => (c.after ? { text: `**done** ${c.result ?? ''}`.slice(0, 400) } : bash('touch yes.txt'));
+  const { id } = await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'make a file', mode: 'ask' });
+  const one = await asks(id, 'command');
+  assert.equal(one.title, 'touch yes.txt'); assert.match(one.always, /touch yes\.txt/);
+  assert.equal((await talk(id)).state, 'waiting'); assert.ok(!existsSync(join(repo, 'yes.txt')), 'nothing before a yes');
+  await api('POST', `talks/${id}/answer`, { id: one.id, yes: true, always: true });
+  await settled(id);
+  assert.ok(existsSync(join(repo, 'yes.txt')));
+  let all = await items(id);
+  assert.deepEqual(all.map((i) => [i.kind, i.tool, i.state]), [['user', '', 'done'], ['step', 'command', 'done'], ['text', '', 'done']]);
+  assert.ok(!(await api('GET', 'state')).sessions.some((s) => s.id === one.native), 'not listed twice');
+  await assert.rejects(api('POST', `talks/${id}/answer`, { id: one.id, yes: true }), /ตอบไปแล้ว/);
+  // The same command again needs no second yes.
+  await api('POST', `talks/${id}/send`, { text: 'again' }); await settled(id);
+  // A no can say what to do instead.
+  models.brain = (c) => (c.after ? { text: `heard ${c.result}` } : bash('touch no.txt'));
+  await api('POST', `talks/${id}/send`, { text: 'another' });
+  await api('POST', `talks/${id}/answer`, { id: (await asks(id, 'command')).id, yes: false, note: 'use the other folder' }); await settled(id);
+  assert.ok(!existsSync(join(repo, 'no.txt')));
+  assert.match((await items(id)).at(-1).text, /use the other folder/);
+  // A question with choices.
+  models.brain = (c) => (c.after ? { text: `got ${c.result}` } : { call: ['AskUserQuestion', { questions: [{ question: 'Which?', header: 'Pick', multiSelect: false, options: [{ label: 'Red', description: 'r' }, { label: 'Blue', description: 'b' }] }] }] });
+  await api('POST', `talks/${id}/send`, { text: 'ask me' });
+  const q = await asks(id, 'question');
+  assert.deepEqual(q.questions[0].options.map((o) => o.label), ['Red', 'Blue']);
+  await api('POST', `talks/${id}/answer`, { id: q.id, yes: true, answers: { [q.questions[0].id]: ['Blue'] } }); await settled(id);
+  assert.match((await items(id)).at(-1).text, /Blue/);
+  // Words sent while it works are heard, whether this turn still takes them or the next one does.
+  for (const late of [false, true]) {
+    let go; const held = new Promise((ok) => (go = ok));
+    models.brain = async (c) => { if (c.prompt.includes('also this')) return { text: `heard ${late}` }; if (c.after || late) { await held; return { text: 'first done' }; } return { call: ['Bash', { command: 'touch yes.txt' }] }; };
+    const before = models.calls.length;
+    await api('POST', `talks/${id}/send`, { text: 'start' });
+    await eventually(() => models.calls.length > before, 'at work'); await api('POST', `talks/${id}/send`, { text: 'also this' }); await wait(500); go();
+    await eventually(async () => (await items(id)).some((i) => i.text === `heard ${late}`), 'the second message is answered');
+    await settled(id);
+  }
+  // Stopping in the middle, and saying something else after.
+  models.brain = (c) => (c.after ? { text: 'x' } : { call: ['Bash', { command: 'sleep 30' }] });
+  await api('PUT', `talks/${id}/mode`, { mode: 'edit' });
+  await api('POST', `talks/${id}/send`, { text: 'long one' });
+  await eventually(async () => (await items(id)).some((i) => i.text === 'sleep 30') || (await talk(id)).pending[0], 'it is under way');
+  const began = Date.now(); await api('POST', `talks/${id}/stop`, {}); const t = await settled(id);
+  assert.ok(Date.now() - began < 8000 && !t.error, 'a stop is not a failure'); assert.equal(t.mode, 'edit');
+  assert.ok(!(await items(id)).some((i) => i.state === 'running'));
+  // With Interline gone and back, the conversation is read from Claude Code's own record.
+  await quit(app); [app, port] = await start();
+  all = await items(id);
+  assert.ok(all.some((i) => i.kind === 'user' && i.text === 'ask me') && all.some((i) => i.tool === 'command' && i.text === 'touch yes.txt'));
+  models.brain = (c) => ({ text: `turns ${c.turns}` });
+  await api('POST', `talks/${id}/send`, { text: 'still there?' }); await settled(id);
+  assert.ok(Number(/turns (\d+)/.exec((await items(id)).at(-1).text)[1]) > 3, 'the same conversation');
+  const gone = await api('POST', `talks/${id}/terminal`, {});
+  assert.match(gone.command, /'resume' 'claude' '[0-9a-f-]{36}'/); assert.equal(await talk(id), undefined);
+});
+
+it('runs a Codex session: approve, send while it works, stop, and copy one that is open elsewhere', async () => {
+  const run = (cmd, more = {}) => ({ call: ['exec_command', { cmd, ...more }] });
+  models.brain = (c) => (c.after ? { text: 'made it' } : run('touch yes.txt', { sandbox_permissions: 'require_escalated', justification: 'needs to write' }));
+  const { id } = await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'make a file', mode: 'ask' });
+  const p = await asks(id, 'command');
+  assert.match(p.title, /touch yes\.txt/); assert.ok(!existsSync(join(repo, 'yes.txt')));
+  await api('POST', `talks/${id}/answer`, { id: p.id, yes: true }); await settled(id);
+  assert.ok(existsSync(join(repo, 'yes.txt')));
+  assert.deepEqual((await items(id)).map((i) => [i.kind, i.tool, i.state]), [['user', '', 'done'], ['step', 'command', 'done'], ['text', '', 'done']]);
+  // Allowed to edit, it writes in the folder without asking.
+  await api('PUT', `talks/${id}/mode`, { mode: 'edit' });
+  models.brain = (c) => (c.after ? { text: `saw ${c.turns}` } : run('echo hi > free.txt && sleep 3'));
+  await api('POST', `talks/${id}/send`, { text: 'write' });
+  await eventually(async () => (await items(id)).some((i) => i.text.includes('free.txt')), 'at work'); await wait(400);
+  await api('POST', `talks/${id}/send`, { text: 'one more thing' }); await settled(id);
+  assert.equal(readFileSync(join(repo, 'free.txt'), 'utf8'), 'hi\n');
+  assert.equal((await items(id)).filter((i) => i.text === 'one more thing').length, 1, 'shown once');
+  models.brain = (c) => (c.after ? { text: 'x' } : run('sleep 30'));
+  await api('POST', `talks/${id}/send`, { text: 'long' });
+  await eventually(async () => (await items(id)).some((i) => i.text === 'sleep 30'), 'under way');
+  await api('POST', `talks/${id}/stop`, {}); assert.equal((await settled(id)).error, null);
+  assert.doesNotMatch(readFileSync(join(codexHome, 'config.toml'), 'utf8'), /trust_level/, "the person's settings are left alone");
+  await api('DELETE', `talks/${id}`, {}); assert.equal(await talk(id), undefined);
+
+  const page = await fetch(`http://127.0.0.1:${port}/api/live`);
+  let end; const over = new Promise((ok) => (end = ok));
+  models.brain = async (c) => { if (c.prompt?.includes('elsewhere') && c.turns === 1) { if (!c.after) return run('echo first'); await over; } return { text: `copy of ${c.turns}` }; };
+  const other = session(CODEX, ['exec', '--dangerously-bypass-approvals-and-sandbox', 'started elsewhere']);
+  if (hasLsof) {
+    const n = await eventually(async () => (await api('GET', 'state')).sessions.find((s) => s.agent === 'codex' && s.asked === 'started elsewhere'), 'the other one is seen');
+    const seen = await api('GET', `sessions/${n.id}`);
+    assert.equal(seen.items[0].text, 'started elsewhere');
+  }
+  end(); await other; await page.body.cancel();
+});
+
+it('copies a Claude Code session that is open elsewhere and leaves it alone', async () => {
+  const page = await fetch(`http://127.0.0.1:${port}/api/live`);
+  let end; const over = new Promise((ok) => (end = ok));
+  models.brain = async (c) => { if (c.after) { await over; return { text: 'original ends' }; } return c.prompt.includes('another way') ? { text: `copy, turns ${c.turns}` } : { call: ['Bash', { command: 'echo first' }] }; };
+  const other = session(CLAUDE, ['-p', 'started elsewhere', '--allowedTools', 'Bash']);
+  const n = await eventually(async () => (await api('GET', 'state')).sessions.find((s) => s.agent === 'claude' && s.asked === 'started elsewhere'), 'it is seen');
+  await eventually(async () => (await api('GET', `sessions/${n.id}`)).items.some((i) => i.output === 'first'), 'and can be read');
+  const { id } = await api('POST', 'talks/fork', { native: n.id });
+  assert.equal((await items(id))[0].text, 'started elsewhere');
+  await api('POST', `talks/${id}/send`, { text: 'go another way' });
+  const t = await settled(id);
+  assert.notEqual(t.native, n.id); assert.match((await items(id)).at(-1).text, /copy/);
+  end(); const { out } = await other; assert.match(out, /original ends/);
+  await api('DELETE', `talks/${id}`, {}); await page.body.cancel();
+  await assert.rejects(api('POST', 'talks', { agent: 'claude', folder: '/nope', text: 'x' }), /ไม่พบโฟลเดอร์/);
+  await assert.rejects(api('GET', 'sessions/..%2F..%2Fx'), /ปิดไปแล้ว/);
+});
+
+it('shows a plan and starts on it when told to', async () => {
+  // The way the model is told to do it: the plan goes into a file of Claude Code's own, and then the tool shows it.
+  models.brain = (c) => (c.step === 0 ? { call: ['Write', { file_path: /[^\s"'`\\]+\/plans\/[\w-]+\.md/.exec(c.body)[0], content: '1. first' }] } : c.step === 1 ? { call: ['ExitPlanMode', {}] } : { text: 'on it' });
+  const { id } = await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'plan it', mode: 'plan' });
+  const p = await eventually(async () => { const t = await talk(id); return t.state === 'idle' ? { bad: await items(id) } : t.pending[0]; }, 'a plan');
+  assert.equal(p.kind, 'plan', JSON.stringify(p)); assert.match(p.detail, /first/);
+  await api('POST', `talks/${id}/answer`, { id: p.id, yes: true, mode: 'edit' });
+  assert.equal((await settled(id)).mode, 'edit');
+  await api('DELETE', `talks/${id}`, {});
+});
+
+it('a session run from here calls a helper, and asks before it does', async () => {
+  const task = 'look for double charges';
+  models.brain = (c) => (c.helper ? { text: 'none found' } : c.after ? { text: `helper: ${c.result}`.slice(0, 200) } : { call: ['mcp__interline__ask', { task, folder: repo }] });
+  const { id } = await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'get a second opinion', mode: 'ask' });
+  const p = await asks(id, 'helper');
+  assert.equal(p.detail, task);
+  await api('POST', `talks/${id}/answer`, { id: p.id, yes: true }); const t = await settled(id);
+  const step = (await items(id)).find((i) => i.tool === 'ask');
+  assert.equal(step.text, task); assert.match(step.output, /none found/);
+  const { asks: jobs, runs } = await api('GET', 'state'), job = jobs.find((a) => a.task === task);
+  assert.equal(job.from, 'claude'); assert.equal(runs.find((r) => r.id === job.run).pid, t.pid, 'the page can tell whose job it was');
+  await api('DELETE', `talks/${id}`, {});
+});
+
 it('bad requests are refused with a reason', async () => {
   const c = client('claude'), plain = mkdtempSync(join(base, 'plain-'));
   for (const [args, want] of [

@@ -82,7 +82,7 @@ function ProjectRow({ p }: { p: Project }) {
       <div className="row grow">
         <div><h2>{p.name}</h2><p className="muted path">{short(p.path)}</p></div>
         {remote ? <span className={`status s-${TONE[remote.state]}`} role="status">{SAY[remote.state]}</span> : null}
-        {!remote && <Action className="primary" run={() => api('PUT', 'remotes', opening(p, state.accounts)).catch(fail)}>เปิดรีโมต</Action>}
+        {!remote && <Action run={() => api('PUT', 'remotes', opening(p, state.accounts)).catch(fail)}>เปิดรีโมต</Action>}
         {remote?.state === 'on' && remote.url && <a className="button" href={remote.url} target="_blank" rel="noreferrer">เปิดใน claude.ai</a>}
         {remote && <Action run={off}>ปิดรีโมต</Action>}
       </div>

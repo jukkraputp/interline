@@ -8,7 +8,7 @@
 use crate::accounts;
 use crate::bridge::Bridge;
 use crate::paths::HOME;
-use crate::proc::{self, Keep, clip};
+use crate::proc::{self, Keep, headline};
 use crate::types::*;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -48,19 +48,16 @@ async fn claude(a: &Account, read: &mut Reader) -> Vec<Native> {
     c.args(["agents", "--json"]);
     let Ok(Ok(d)) = tokio::time::timeout(Duration::from_secs(8), proc::run(c, Keep::Head(400_000))).await else { return vec![] };
     let list: Vec<Value> = serde_json::from_str(d.out.trim()).unwrap_or_default();
-    let projects = accounts::home(a).join("projects");
     list.iter().filter_map(|v| {
         let (id, folder) = (v["sessionId"].as_str()?, v["cwd"].as_str()?);
-        // The folder's name is the path with everything but letters and digits as a dash.
-        let slug: String = folder.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-        let file = Some(projects.join(slug).join(format!("{id}.jsonl"))).filter(|f| f.exists()).or_else(|| find(&projects, 1, &|n| n == format!("{id}.jsonl")));
+        let file = find_record(a, id, folder);
         let seen = file.map(|f| read.last(&f, claude_record)).unwrap_or_default();
         let state = match v["status"].as_str().or(v["state"].as_str()) { Some("busy" | "working") => NativeState::Working, Some("waiting" | "blocked") => NativeState::Waiting, _ => NativeState::Idle };
         // An unnamed session is called after its folder, which says nothing new.
         let base = Path::new(folder).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
         let name = v["name"].as_str().filter(|n| !(n.len() == base.len() + 3 && n.to_lowercase().starts_with(&base)));
         Some(Native {
-            id: id.into(), agent: Agent::Claude, account: a.id.clone(), folder: folder.into(), name: name.map(|n| clip(n, 120)), asked: seen.asked, state,
+            id: id.into(), agent: Agent::Claude, account: a.id.clone(), folder: folder.into(), name: name.map(|n| headline(n, 120)), asked: seen.asked, state,
             doing: if state == NativeState::Working { seen.doing } else { None }, waiting: v["waitingFor"].as_str().map(String::from),
             pid: v["pid"].as_u64().map(|p| p as u32), started_at: v["startedAt"].as_u64().unwrap_or(0), background: v["kind"] == "background",
         })
@@ -109,19 +106,19 @@ impl Reader {
     fn last(&mut self, file: &Path, parse: fn(&[Value]) -> Seen) -> Seen {
         let size = file.metadata().map_or(0, |m| m.len());
         if let Some(r) = self.0.get_mut(file) && r.size == size { r.used = true; return r.seen.clone(); }
-        let mut seen = tail(file, size).map(|t| parse(&t)).unwrap_or_default();
+        let mut seen = tail(file, size, TAIL).map(|t| parse(&t)).unwrap_or_default();
         // A long turn may have pushed the request out of the part that was read.
         if let Some(old) = self.0.get(file) && seen.asked.is_none() { seen.asked.clone_from(&old.seen.asked); }
         self.0.insert(file.into(), Read1 { size, seen: seen.clone(), used: true });
         seen
     }
 }
-fn tail(file: &Path, size: u64) -> Option<Vec<Value>> {
+pub fn tail(file: &Path, size: u64, most: u64) -> Option<Vec<Value>> {
     let mut f = std::fs::File::open(file).ok()?;
-    let from = size.saturating_sub(TAIL);
+    let from = size.saturating_sub(most);
     f.seek(SeekFrom::Start(from)).ok()?;
     let mut b = Vec::new();
-    f.take(TAIL * 2).read_to_end(&mut b).ok()?;
+    f.take(most * 2).read_to_end(&mut b).ok()?;
     let text = String::from_utf8_lossy(&b);
     Some(text.lines().skip(usize::from(from > 0)).filter_map(|l| serde_json::from_str(l).ok()).collect())
 }
@@ -137,9 +134,23 @@ fn find(dir: &Path, depth: usize, is: &dyn Fn(&str) -> bool) -> Option<PathBuf> 
         if depth > 0 && d.path().is_dir() { find(&d.path(), depth - 1, is) } else { None }
     })
 }
-fn line(s: &str, max: usize) -> Option<String> { s.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| clip(l, max)) }
+/// The CLI's own record of a session.
+pub fn find_record(a: &Account, id: &str, folder: &str) -> Option<PathBuf> {
+    // Ids are part of a file name here, and come from outside.
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return None; }
+    match a.agent {
+        Agent::Claude => {
+            let projects = accounts::home(a).join("projects");
+            // The folder's name is the path with everything but letters and digits as a dash.
+            let slug: String = folder.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+            Some(projects.join(slug).join(format!("{id}.jsonl"))).filter(|f| f.exists()).or_else(|| find(&projects, 1, &|n| n == format!("{id}.jsonl")))
+        }
+        Agent::Codex => find(&accounts::home(a).join("sessions"), 3, &|n| n.starts_with("rollout-") && n.ends_with(&format!("{id}.jsonl"))),
+    }
+}
+fn line(s: &str, max: usize) -> Option<String> { Some(headline(s, max)).filter(|l| !l.is_empty()) }
 /// What the person typed. Both CLIs also file their own notes as if the person had said them.
-fn typed(s: &str) -> Option<String> { let s = s.trim(); if s.starts_with('<') || s.starts_with("Caveat:") || s.starts_with("[Request interrupted") { None } else { line(s, 300) } }
+pub fn typed(s: &str) -> Option<String> { let s = s.trim(); if s.starts_with('<') || s.starts_with("Caveat:") || s.starts_with("[Request interrupted") { None } else { line(s, 300) } }
 
 fn claude_record(rows: &[Value]) -> Seen {
     let mut s = Seen::default();

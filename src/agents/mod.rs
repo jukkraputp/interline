@@ -55,12 +55,12 @@ trait Talk: Send {
 }
 /// Writes lines to the CLI. Cheap to clone, so an answer can be sent whenever it is ready.
 #[derive(Clone)]
-struct Say(mpsc::UnboundedSender<Option<String>>);
+pub struct Say(pub mpsc::UnboundedSender<Option<String>>);
 impl Say {
-    fn send(&self, v: &Value) { let _ = self.0.send(Some(v.to_string())); }
-    fn end(&self) { let _ = self.0.send(None); }
+    pub fn send(&self, v: &Value) { let _ = self.0.send(Some(v.to_string())); }
+    pub fn end(&self) { let _ = self.0.send(None); }
 }
-async fn writer(mut stdin: ChildStdin, mut rx: mpsc::UnboundedReceiver<Option<String>>) {
+pub async fn writer(mut stdin: ChildStdin, mut rx: mpsc::UnboundedReceiver<Option<String>>) {
     while let Some(Some(mut line)) = rx.recv().await {
         line.push('\n');
         if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() { return; }

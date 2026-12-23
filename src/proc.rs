@@ -147,6 +147,11 @@ pub fn push_tail(out: &mut String, s: &str, max: usize) {
     }
 }
 /// The first `max` bytes, cut between letters, with a note of how much is missing.
+/// The first line that says something, for a title. At most `max` characters.
+pub fn headline(s: &str, max: usize) -> String {
+    let l = s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    if l.chars().count() <= max { l.into() } else { l.chars().take(max - 1).chain(['…']).collect() }
+}
 pub fn clip(s: &str, max: usize) -> String {
     if s.len() <= max { return s.to_string(); }
     let mut cut = max;

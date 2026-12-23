@@ -1,4 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react';
+import type { Agent } from './types.ts';
 
 export function ago(t: number): string {
   const m = Math.floor((Date.now() - t) / 60000);
@@ -12,6 +13,15 @@ export function took(from: number, to: number): string {
   if (n < 1) return 'ไม่ถึง 1 วิ';
   return n < 60 ? `${n} วิ` : `${Math.floor(n / 60)} นาที ${n % 60} วิ`;
 }
+export const cliName = (a: Agent) => (a === 'claude' ? 'Claude Code' : 'Codex');
+export const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+/** The first thing a helper's report says, and its verdict when it gave one. */
+export function gist(report: string): { said: string; pass: boolean | null } {
+  const lines = report.split('\n').map((s) => s.replace(/[#*`]/g, '').trim()).filter(Boolean), judged = /^Verdict: (PASS|FAIL)/.exec(lines[0] ?? '')?.[1];
+  const first = lines[judged ? 1 : 0] ?? '';
+  return { said: first.length > 160 ? `${first.slice(0, 159)}…` : first, pass: judged ? judged === 'PASS' : null };
+}
+export const Diff = ({ text }: { text: string }) => <pre className="box diff">{text.replace(/\n$/, '').split('\n').map((l, i) => <span key={i} className={l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : ''}>{l || ' '}</span>)}</pre>;
 export const ram = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
 export const tokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}k` : String(n));
 

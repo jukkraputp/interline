@@ -20,13 +20,12 @@ export function Meter() {
   const { memory: m } = useApp().state;
   const agents = m.items.reduce((n, i) => n + i.currentMb, 0);
   const low = m.disk.freeMb < m.disk.reserveMb;
-  return (<div>
+  return (
     <a className="meter" href="#/memory">
       <Bar />
-      <small>CLI ใช้ {ram(agents)}, เครื่องเหลือ {ram(m.availableMb)}{m.queue.length > 0 && <span className="you">, รอคิว {m.queue.length}</span>}</small>
+      <small>CLI ใช้ {ram(agents)}, เครื่องเหลือ {ram(m.availableMb)}{m.queue.length > 0 && <span className="you">, รอคิว {m.queue.length}</span>}{low && <span className="you">, ดิสก์เหลือ {ram(m.disk.freeMb)}</span>}</small>
     </a>
-    <a className="meter" href="#/memory"><small className={low ? 'you' : ''}>ดิสก์ว่าง {ram(m.disk.freeMb)}{low && ' น้อยกว่าที่กันไว้'}</small></a>
-  </div>);
+  );
 }
 
 export function MemoryPage() {
@@ -39,7 +38,7 @@ export function MemoryPage() {
       <Bar />
       <dl className="facts">
         <div><dt><i className="key agents" />ผู้ช่วยที่ถูกเรียก</dt><dd>{ram(sum(false))}</dd></div>
-        <div><dt><i className="key agents" />รีโมตและ session ของมัน</dt><dd>{ram(sum(true))}</dd></div>
+        <div><dt><i className="key agents" />รีโมต และ session ที่เปิดจากที่นี่</dt><dd>{ram(sum(true))}</dd></div>
         <div><dt><i className="key others" />โปรแกรมอื่น</dt><dd>{ram(Math.max(0, m.totalMb - m.availableMb - sum(true) - sum(false) - m.interlineMb))}</dd></div>
         <div><dt><i className="key" />ว่าง</dt><dd>{ram(m.availableMb)}</dd></div>
         <div><dt>ตัว Interline เอง</dt><dd>{ram(m.interlineMb)}</dd></div>

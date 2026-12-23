@@ -205,6 +205,74 @@ pub struct Native {
     pub started_at: u64,
     pub background: bool,
 }
+/// How freely a session run from here may act before it asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode { #[default] Ask, Edit, Plan }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TalkState { Working, Waiting, #[default] Idle }
+/// A session run from Interline's own page.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Talk {
+    pub id: String,
+    pub agent: Agent,
+    pub account: String,
+    pub folder: String,
+    pub title: String,
+    pub mode: Mode,
+    #[serde(skip_deserializing)] pub state: TalkState,
+    /// The CLI's own name for it, once it has one.
+    pub native: Option<String>,
+    /// The session this is a copy of, until the copy is made with the first message.
+    pub fork_from: Option<String>,
+    #[serde(skip_deserializing)] pub pending: Vec<Pending>,
+    /// The step it is on, and its program while one is running.
+    #[serde(skip_deserializing)] pub doing: Option<String>,
+    #[serde(skip_deserializing)] pub pid: Option<u32>,
+    /// Why the last turn ended early.
+    #[serde(default)] pub error: Option<String>,
+    pub created_at: u64,
+    pub last_at: u64,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PendingKind { Command, Edit, Helper, Plan, Question, #[default] Tool }
+/// Something the session waits for the person to decide.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Pending {
+    pub id: String, pub kind: PendingKind, pub title: String, pub detail: String, pub why: String,
+    /// What "do not ask again" would cover. None when that cannot be chosen.
+    pub always: Option<String>,
+    pub questions: Vec<Question>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct Question { pub id: String, pub text: String, pub many: bool, pub secret: bool, pub options: Vec<Choice> }
+#[derive(Debug, Clone, Serialize)]
+pub struct Choice { pub label: String, pub about: String }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ItemKind { User, Text, Step, Note }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StepState { Running, Done, Failed }
+/// One thing in a conversation, the same for both CLIs.
+#[derive(Debug, Clone, Serialize)]
+pub struct Item {
+    pub id: String, pub at: u64, pub kind: ItemKind,
+    /// What was said, or what a step does.
+    pub text: String,
+    pub tool: String, pub detail: String, pub output: String, pub state: StepState,
+}
+impl Item {
+    fn new(id: &str, kind: ItemKind, text: &str) -> Item { Item { id: id.into(), at: crate::bridge::now(), kind, text: text.into(), tool: String::new(), detail: String::new(), output: String::new(), state: StepState::Done } }
+    pub fn user(t: &str) -> Item { Item::new(&crate::bridge::new_id(), ItemKind::User, t) }
+    pub fn text(id: &str, t: &str) -> Item { Item::new(id, ItemKind::Text, t) }
+    pub fn note(id: &str, t: &str) -> Item { Item::new(id, ItemKind::Note, t) }
+    pub fn step(id: &str, tool: &str, t: &str) -> Item { Item { tool: tool.into(), state: StepState::Running, ..Item::new(id, ItemKind::Step, t) } }
+}
 /// The playbook as it was when the session read it, without the prompts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Book { pub id: String, pub name: String, pub steps: Vec<Step>, pub at: u64 }
@@ -251,6 +319,10 @@ pub enum Push<'a> {
     Ask { ask: &'a Ask },
     Run { run: &'a Run },
     Sessions { sessions: &'a [Native] },
+    Talk { talk: &'a Talk },
+    TalkGone { id: &'a str },
+    Item { talk: &'a str, item: &'a Item },
+    Words { talk: &'a str, text: &'a str },
     Remotes { remotes: Vec<RemoteStatus> },
     Memory { memory: crate::memory::Snapshot },
     Library,

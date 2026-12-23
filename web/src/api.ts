@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import type { Account, Ask, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings } from './types.ts';
+import { base, cliName } from './bits.tsx';
+import type { Account, Agent, Ask, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk } from './types.ts';
 
 export interface AppState {
-  home: string; userHome: string; mac: boolean; asks: Ask[]; runs: Run[]; sessions: Native[]; remotes: RemoteStatus[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
+  home: string; userHome: string; mac: boolean; asks: Ask[]; runs: Run[]; sessions: Native[]; talks: Talk[]; remotes: RemoteStatus[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
   broken: { kind: string; id: string; source: string; error: string }[];
 }
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
@@ -16,6 +17,37 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 export interface App { state: AppState; online: boolean; reload(): Promise<void>; toast(s: string): void; fail(e: unknown): void }
 export const AppContext = createContext<App>(null!);
 export const useApp = () => useContext(AppContext);
+/** Where a session runs, and on which account once there is more than one to tell apart. */
+export function usePlace() {
+  const { accounts } = useApp().state;
+  return (agent: Agent, account: string, folder: string) => {
+    const label = accounts.filter((a) => a.agent === agent).length > 1 && accounts.find((a) => a.id === account)?.label;
+    return label ? `${base(folder)}, ${label}` : `${cliName(agent)} ใน ${base(folder)}`;
+  };
+}
+
+/** Events that only an open conversation cares about. */
+const listeners = new Set<(m: Push) => void>();
+const upsert = <T extends { id: string }>(all: T[], x: T, first = false) => (all.some((o) => o.id === x.id) ? all.map((o) => (o.id === x.id ? x : o)) : first ? [x, ...all] : [...all, x]);
+
+/** One conversation: what is on record, and what arrives while it is on screen. */
+export function useTalk(path: string, watch: string | null, again: unknown): { items: Item[] | null; words: string; error: string } {
+  const [got, setGot] = useState<{ items: Item[] | null; words: string; error: string }>({ items: null, words: '', error: '' });
+  useEffect(() => { setGot({ items: null, words: '', error: '' }); }, [path]);
+  useEffect(() => {
+    let on = true;
+    const early: Item[] = [];
+    let ready = false;
+    const hear = (m: Push) => {
+      if (m.t === 'item' && m.talk === watch) { if (!ready) early.push(m.item); setGot((g) => ({ ...g, items: g.items && upsert(g.items, m.item), words: m.item.kind === 'text' ? '' : g.words })); }
+      if (m.t === 'words' && m.talk === watch && ready) setGot((g) => ({ ...g, words: g.words + m.text }));
+    };
+    listeners.add(hear);
+    api<{ items: Item[]; words: string }>('GET', path).then((r) => { if (!on) return; ready = true; setGot({ items: early.reduce((all, i) => upsert(all, i), r.items), words: r.words, error: '' }); }, (e: Error) => on && setGot((g) => ({ ...g, error: e.message })));
+    return () => { on = false; listeners.delete(hear); };
+  }, [path, watch, again]);
+  return got;
+}
 
 export function useAppState(): { app: App | null; error: string; notice: { text: string; bad: boolean } | null } {
   const [state, setState] = useState<AppState | null>(null);
@@ -31,7 +63,10 @@ export function useAppState(): { app: App | null; error: string; notice: { text:
     es.onerror = () => { setOnline(false); setError('ต่อกับ Interline ไม่ได้ เช็กว่ายังเปิดอยู่ใน terminal'); };
     es.onmessage = (ev) => {
       const m = JSON.parse(ev.data) as Push;
+      for (const f of listeners) f(m);
       if (m.t === 'library') void reload();
+      if (m.t === 'talk') setState((s) => s && { ...s, talks: upsert(s.talks, m.talk, true) });
+      if (m.t === 'talkgone') setState((s) => s && { ...s, talks: s.talks.filter((t) => t.id !== m.id) });
       if (m.t === 'memory') setState((s) => s && { ...s, memory: m.memory });
       if (m.t === 'remotes') setState((s) => s && { ...s, remotes: m.remotes });
       if (m.t === 'run') setState((s) => s && { ...s, runs: s.runs.some((r) => r.id === m.run.id) ? s.runs.map((r) => (r.id === m.run.id ? m.run : r)) : [m.run, ...s.runs] });

@@ -5,6 +5,7 @@ mod disk;
 mod error;
 mod found;
 mod git;
+mod host;
 mod http;
 mod library;
 mod mcp;
@@ -76,6 +77,10 @@ async fn start() -> Result<ExitCode> {
             println!("\nเสร็จแล้ว ปิดหน้าต่างนี้แล้วกลับไปที่หน้าของ Interline ได้เลย");
             Ok(ExitCode::SUCCESS)
         }
+        ["resume", id, native, folder] => {
+            let a = accounts::get(id)?;
+            Ok(if host::resume_command(&a, native, folder).stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit()).status()?.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+        }
         ["login", id] => {
             let a = accounts::get(id)?;
             if a.agent == Agent::Codex && a.billing == Billing::Api { println!("วาง OpenAI API key แล้วกด Enter ตามด้วย Ctrl+D"); }
@@ -98,7 +103,7 @@ async fn serve(port: u16, open: bool) -> Result<ExitCode> {
     tokio::spawn(bridge.memory.clone().watch(move |memory| b.push(&Push::Memory { memory })));
     tokio::spawn(sessions::watch(bridge.clone()));
     accounts::read_shell(&accounts::load()?).await; // before the remotes and helpers that need it
-    let all = Arc::new(http::All { remotes: remote::Remotes::new(bridge.clone()), bridge });
+    let all = Arc::new(http::All { remotes: remote::Remotes::new(bridge.clone()), hosts: host::Hosts::new(bridge.clone()), bridge });
     let url = format!("http://127.0.0.1:{port}");
     println!("Interline พร้อมที่ {url}\nข้อมูลอยู่ที่ {}\nกด Ctrl+C เพื่อปิด", paths::HOME.display());
     if open {
@@ -107,7 +112,7 @@ async fn serve(port: u16, open: bool) -> Result<ExitCode> {
     }
     let app = http::router(all.clone(), port);
     tokio::select! { r = axum::serve(listener, app) => r?, () = quit() => {} }
-    tokio::join!(all.bridge.shutdown(), all.remotes.shutdown());
+    tokio::join!(all.bridge.shutdown(), all.remotes.shutdown(), all.hosts.shutdown());
     Ok(ExitCode::SUCCESS)
 }
 async fn quit() {

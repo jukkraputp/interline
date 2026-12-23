@@ -1,0 +1,73 @@
+import { BookOpen, ExternalLink, Menu, Plus, Route as RouteIcon, Settings as Gear, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import type { AccountStatus, Agent } from './types.ts';
+import { api, useApp, usePlace } from './api.ts';
+import { Accounts } from './Accounts.tsx';
+import { Connections } from './Connections.tsx';
+import { Home } from './Home.tsx';
+import { Roles, Rules } from './Library.tsx';
+import { Meter, MemoryPage } from './Memory.tsx';
+import { Pipelines } from './Pipelines.tsx';
+import { Projects } from './Projects.tsx';
+import { Routes, WAITS } from './Routes.tsx';
+import { NativePage, TalkPage } from './Session.tsx';
+
+function useRoute(): [string, string] {
+  const read = (): [string, string] => { const [, a = '', b = ''] = location.hash.split('/'); return [a || 'home', decodeURIComponent(b)]; };
+  const [r, set] = useState(read);
+  useEffect(() => { const f = () => { set(read()); scrollTo(0, 0); }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); }, []);
+  return r;
+}
+
+export interface Row { id: string; href: string; title: string; agent: Agent; place: string; folder: string; state: 'waiting' | 'working' | 'idle'; here: boolean; now: string | null }
+/** Sessions run from here and those open elsewhere, as one list. */
+export function useSessions(): Row[] {
+  const { state } = useApp(), place = usePlace();
+  return [
+    ...state.talks.map((t): Row => ({ id: t.id, href: `#/s/${t.id}`, title: t.title, agent: t.agent, place: place(t.agent, t.account, t.folder), folder: t.folder, state: t.state, here: true, now: t.state === 'waiting' ? (t.pending[0]?.kind === 'question' ? 'มีคำถามถึงคุณ' : t.pending[0]?.kind === 'plan' ? 'เสนอแผนให้ดู' : 'ขออนุญาตทำบางอย่าง') : t.doing })),
+    ...state.sessions.map((s): Row => ({ id: s.id, href: `#/n/${s.id}`, title: s.name ?? s.asked ?? 'session ใหม่', agent: s.agent, place: place(s.agent, s.account, s.folder), folder: s.folder, state: s.state, here: false, now: s.state === 'waiting' ? WAITS[s.waiting ?? ''] ?? 'รอคำตอบจากคุณ' : s.doing })),
+  ];
+}
+
+const BOOKS = [['pipelines', 'Playbook'], ['roles', 'บทบาท'], ['rules', 'กฎของผู้ช่วย']] as const;
+const SETUP = [['projects', 'โปรเจกต์และรีโมต'], ['accounts', 'บัญชี'], ['memory', 'RAM และดิสก์'], ['connections', 'การเชื่อมต่อ']] as const;
+const GROUPS = [['waiting', 'รอคุณ'], ['working', 'กำลังทำ'], ['idle', 'ว่าง']] as const;
+
+export function Shell({ error }: { error: string }) {
+  const app = useApp(), [page, id] = useRoute();
+  const [statuses, setStatuses] = useState<Record<string, AccountStatus>>({});
+  const [open, setOpen] = useState(false);
+  const check = useCallback((a: string) => api<AccountStatus>('GET', `accounts/${a}/status`).then((s) => setStatuses((all) => ({ ...all, [a]: s })), () => {}), []);
+  const ids = app.state.accounts.map((a) => a.id).join();
+  useEffect(() => { for (const a of ids.split(',')) if (a) void check(a); }, [ids, check]);
+  useEffect(() => setOpen(false), [page, id]);
+  const rows = useSessions(), waits = rows.filter((r) => r.state === 'waiting').length;
+  useEffect(() => { document.title = waits ? `(${waits}) รอคุณ - Interline` : 'Interline'; }, [waits]);
+  const book = BOOKS.some(([k]) => k === page), setup = SETUP.some(([k]) => k === page), tabs = book ? BOOKS : setup ? SETUP : null;
+  return (
+    <div className="shell">
+      <nav className={`side${open ? ' open' : ''}`} aria-label="หลัก" onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.preventDefault(); setOpen(false); } }}>
+        <a className="brand" href="#/home"><Mark />Interline</a>
+        <button className="menu quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}{open ? 'ปิด' : waits ? <span className="you">{waits} รอคุณ</span> : 'เมนู'}</button>
+        <a className="button start" href="#/home" aria-current={page === 'home' ? 'page' : undefined}><Plus aria-hidden="true" />session ใหม่</a>
+        <div className="lines">{GROUPS.map(([k, name]) => { const list = rows.filter((r) => r.state === k); return !!list.length && (
+          <section key={k} aria-label={name}><h2 className={k === 'waiting' ? 'you' : ''}>{name}</h2>
+            <ul>{list.map((r) => <li key={r.id}><a href={r.href} aria-current={id === r.id ? 'page' : undefined} title={r.title}><i className={`bead c-${r.agent}`} /><span><b>{r.title}</b><small>{r.place}</small></span>{!r.here && <ExternalLink role="img" aria-label="เปิดอยู่ที่อื่น" />}</a></li>)}</ul>
+          </section>); })}</div>
+        <ul className="links">
+          <li><a href="#/routes" aria-current={page === 'routes' ? 'page' : undefined}><RouteIcon aria-hidden="true" />เส้นทางงาน</a></li>
+          <li><a href="#/pipelines" aria-current={book ? 'page' : undefined}><BookOpen aria-hidden="true" />Playbook</a></li>
+          <li><a href="#/projects" aria-current={setup ? 'page' : undefined}><Gear aria-hidden="true" />ตั้งค่า</a></li>
+        </ul>
+        <Meter />
+      </nav>
+      <div className="content">
+        {!app.online && error && <p className="alert offline" role="alert">{error}</p>}
+        {tabs && <nav className="tabs" aria-label={book ? 'Playbook' : 'ตั้งค่า'}>{tabs.map(([k, t]) => <a key={k} href={`#/${k}`} aria-current={page === k ? 'page' : undefined}>{t}</a>)}</nav>}
+        {page === 's' ? <TalkPage key={id} id={id} /> : page === 'n' ? <NativePage key={id} id={id} /> : page === 'routes' ? <Routes /> : page === 'projects' ? <Projects /> : page === 'pipelines' ? <Pipelines id={id} /> : page === 'roles' ? <Roles id={id} /> : page === 'accounts' ? <Accounts statuses={statuses} check={check} /> : page === 'rules' ? <Rules /> : page === 'memory' ? <MemoryPage /> : page === 'connections' ? <Connections statuses={statuses} /> : <Home statuses={statuses} />}
+      </div>
+    </div>
+  );
+}
+/** Two lines that meet. */
+const Mark = () => <svg viewBox="0 0 24 24" fill="none" strokeWidth="3" strokeLinecap="round" aria-hidden="true"><path d="M7 3v18" stroke="var(--claude)" /><path d="M7 6c0 6 10 2 10 6s-10 0-10 6" stroke="var(--codex)" /></svg>;

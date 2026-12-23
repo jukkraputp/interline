@@ -68,6 +68,8 @@ pub struct Bridge {
     /// Sessions whose line to here is open right now.
     here: Mutex<HashSet<String>>,
     natives: Mutex<Vec<Native>>,
+    /// Sessions run from here, which the watcher leaves out.
+    hosted: Mutex<HashSet<String>>,
     live: Mutex<HashMap<String, CancellationToken>>,
     settings: Mutex<Settings>,
 }
@@ -95,7 +97,7 @@ impl Bridge {
         for r in runs.iter_mut().filter(|r| r.closed_at.is_none()) { r.closed_at = Some(now()); } // one that is still open says so again
         let peaks: Vec<_> = asks.iter().rev().filter_map(|a| Some((a.agent.id(), a.peak_mb?))).collect();
         let settings = std::fs::read_to_string(at("bridge.yaml")).ok().and_then(|t| serde_yaml_ng::from_str(&t).ok()).unwrap_or_default();
-        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), natives: Mutex::default(), live: Mutex::default(), settings: Mutex::new(settings) })
+        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), natives: Mutex::default(), hosted: Mutex::default(), live: Mutex::default(), settings: Mutex::new(settings) })
     }
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> { self.bus.subscribe() }
     pub fn push(&self, m: &Push) {
@@ -130,10 +132,11 @@ impl Bridge {
     }
     /// After a call: a session that never said it was open may be gone already.
     pub fn after_call(&self, from: &Account, c: &Caller) { if !self.here.lock().unwrap().contains(base_of(&c.run)) { self.change_run(from, c, |r| r.closed_at = Some(now())); } }
+    pub fn host_natives(&self, ids: HashSet<String>) { *self.hosted.lock().unwrap() = ids; }
     pub fn sessions(&self) -> Vec<Native> { self.natives.lock().unwrap().clone() }
     /// Takes in what runs on this computer now, without the helpers started from here.
     pub fn see(&self, mut found: Vec<Native>) {
-        { let asks = self.asks.lock().unwrap(); found.retain(|n| !asks.iter().any(|a| a.session.as_ref() == Some(&n.id))); }
+        { let (asks, hosted) = (self.asks.lock().unwrap(), self.hosted.lock().unwrap()); found.retain(|n| !hosted.contains(&n.id) && !asks.iter().any(|a| a.session.as_ref() == Some(&n.id))); }
         let mut known = self.natives.lock().unwrap();
         if *known != found { self.push(&Push::Sessions { sessions: &found }); *known = found; }
     }
