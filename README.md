@@ -17,7 +17,7 @@ It does four things:
 
 Your conversations do not pass through Interline. It sees only the jobs and reports that cross the bridge, and keeps everything in `~/.interline`. The settings page and the command line are in Thai.
 
-> **Status:** tested with Claude Code 2.1.357 and Codex 0.180.0 on Linux, against fake model APIs. It is written for macOS but has not been run there yet, and remote access has not been tried with real accounts.
+> **Status:** tested on macOS (Apple silicon) and Linux with Claude Code 2.1.357 and Codex 0.180.0, against fake model APIs. Remote access has not been tried with real accounts, and neither has starting at login.
 
 ## Install
 
