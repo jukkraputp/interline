@@ -36,3 +36,4 @@ jobs:
         run: cargo test --locked
       - name: Bridge tests, with the real CLIs against fake model APIs
         run: node --test --test-concurrency=1 --test-reporter=spec tests/interline.test.mjs
+        timeout-minutes: 8

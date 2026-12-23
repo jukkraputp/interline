@@ -5,7 +5,7 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -47,7 +47,7 @@ before(async () => {
   [app, port] = await start();
   for (const id of ['claude', 'codex']) await api('PUT', `accounts/${id}/bridge`, { on: true });
 });
-after(async () => { if (app) await quit(app); models?.close(); });
+after(async () => { for (const c of clients) c.kill(); if (app) await quit(app); models?.close(); });
 beforeEach(() => {
   models.calls.length = 0;
   repo = mkdtempSync(join(base, 'repo-'));
@@ -66,8 +66,10 @@ const inClaude = (text) => session(CLAUDE, ['-p', text, '--allowedTools', 'mcp__
 const inCodex = (text) => session(CODEX, ['exec', '--dangerously-bypass-approvals-and-sandbox', text]);
 
 /** Talks to the bridge directly, the way a CLI does. */
+const clients = [];
 function client(from, more = {}) {
   const p = spawn(BIN, ['mcp', '--from', from], { env: { ...env, ...more }, stdio: ['pipe', 'pipe', 'inherit'] });
+  clients.push(p);
   const open = new Map(), beats = [];
   let n = 0;
   createInterface({ input: p.stdout }).on('line', (l) => { const m = JSON.parse(l); if (m.id !== undefined) open.get(m.id)?.(m); else beats.push(m); });
@@ -260,7 +262,7 @@ it('remotes: a signed-out account waits for the person', async () => {
 });
 
 // Remote access needs a real subscription, so these two stand in for the CLIs and only copy how they behave.
-test('remotes: started, watched, brought back, and stopped politely', async () => {
+test('remotes: started, watched, brought back, and stopped politely', async (t) => {
   const dir = mkdtempSync(join(base, 'stub-')), log = join(dir, 'log');
   const stub = (name, body) => { const f = join(dir, name); writeFileSync(f, `#!/bin/sh\necho "$0 $* in $PWD cfg=$CLAUDE_CONFIG_DIR" >> ${log}\n${body}\n`); chmodSync(f, 0o755); return f; };
   const claude = stub('claude', `if [ "$1" = auth ]; then echo '{"loggedIn":true}'; exit 0; fi
@@ -272,12 +274,13 @@ while [ ! -f ${dir}/die ]; do sleep 0.1; done; rm ${dir}/die; echo "network unre
 "app-server proxy") exec ${process.execPath} ${join(import.meta.dirname, 'fake-codex-proxy.mjs')};; esac`);
   const own = { INTERLINE_HOME: join(dir, 'home'), INTERLINE_CLAUDE_BIN: claude, INTERLINE_CODEX_BIN: codex };
   let [p, at] = await start(own);
+  t.after(() => p.kill()); // a failed check must not leave it running, or the whole test run never ends
   const on = (agent) => eventually(async () => (await api('GET', 'state', null, at)).remotes.find((r) => r.agent === agent && r.state === 'on' && (agent === 'codex' || r.url)), `${agent} is on`);
   await api('PUT', 'remotes', { agent: 'claude', account: 'claude', path: repo, spawn: 'worktree' }, at);
   await api('PUT', 'remotes', { agent: 'codex', account: 'codex' }, at);
   const first = await on('claude');
   assert.match(first.url, /^https:\/\/claude\.ai\/code\/session_\d+$/);
-  assert.match(readFileSync(log, 'utf8'), new RegExp(`remote-control --spawn worktree in ${repo}`));
+  assert.match(readFileSync(log, 'utf8'), new RegExp(`remote-control --spawn worktree in ${realpathSync(repo)}`));
   assert.match((await on('codex')).detail, /my-mac/);
   assert.equal((await api('POST', 'accounts/codex/pair', {}, at)).code, 'ABCD-1234');
   await eventually(async () => (await api('GET', 'memory', null, at)).items.some((i) => i.remote), 'its memory is counted');

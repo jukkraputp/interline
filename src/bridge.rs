@@ -271,7 +271,8 @@ impl Drop for Closing {
 struct Worktree { repo: PathBuf, path: PathBuf, branch: String }
 impl Worktree {
     async fn add(repo: &Path, id: &str) -> Result<Worktree> {
-        let t = Worktree { repo: repo.into(), path: at("helpers").join(id), branch: format!("interline/{id}") };
+        // The real path: a sandbox may refuse to write through a link, such as a ~/.interline kept elsewhere.
+        let t = Worktree { repo: repo.into(), path: at("helpers").canonicalize()?.join(id), branch: format!("interline/{id}") };
         git::add_worktree(repo, &t.path, &t.branch, "HEAD").await?;
         Ok(t)
     }
