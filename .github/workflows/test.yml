@@ -3,6 +3,12 @@ name: Test
 # Only when started by hand, from the Actions tab or with `gh workflow run test.yml`.
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: The kind of Mac. Intel ones often have a shorter queue.
+        type: choice
+        options: [macos-latest, macos-15-intel]
+        default: macos-latest
 
 permissions:
   contents: read
@@ -13,7 +19,7 @@ concurrency:
 
 jobs:
   macos:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
