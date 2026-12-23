@@ -3,6 +3,7 @@ mod agents;
 mod bridge;
 mod disk;
 mod error;
+mod found;
 mod git;
 mod http;
 mod library;
@@ -63,11 +64,15 @@ async fn start() -> Result<ExitCode> {
         ["autostart", "on"] => { println!("{}", service::on(port)?); Ok(ExitCode::SUCCESS) }
         ["autostart", "off"] => { println!("{}", service::off()?); Ok(ExitCode::SUCCESS) }
         ["remote", id, path] => {
-            println!("ตอบคำถามของ Claude Code ด้านล่างให้ครบ พอขึ้นว่าพร้อมแล้วกด Ctrl+C จากนั้นกลับไปกด ลองใหม่ ในหน้าของ interline\n");
+            println!("1. ตอบคำถามของ Claude Code ด้านล่าง\n2. พอขึ้นว่าพร้อมแล้ว กด Ctrl+C ที่หน้าต่างนี้ Interline จะเปิดรีโมตต่อให้เอง\n");
+            // Ctrl+C is for Claude Code. This program has to outlive it to say that the questions are done.
+            #[cfg(unix)] let _held = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
             let r = Remote { agent: Agent::Claude, account: id.into(), path: Some(path.into()), spawn: Spawn::SameDir };
             let mut c = remote::claude_command(&accounts::get_for(id, Agent::Claude)?, &r).into_std();
             #[cfg(unix)] { use std::os::unix::process::CommandExt; c.process_group(libc_getpgrp()); }
             c.stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit()).status()?;
+            std::fs::write(remote::first_done(&r.key()), "")?;
+            println!("\nเสร็จแล้ว ปิดหน้าต่างนี้แล้วกลับไปที่หน้าของ Interline ได้เลย");
             Ok(ExitCode::SUCCESS)
         }
         ["login", id] => {
@@ -90,6 +95,7 @@ async fn serve(port: u16, open: bool) -> Result<ExitCode> {
     mcp::listen(bridge.clone()).await?;
     let b = bridge.clone();
     tokio::spawn(bridge.memory.clone().watch(move |memory| b.push(&Push::Memory { memory })));
+    accounts::read_shell(&accounts::load()?).await; // before the remotes and helpers that need it
     let all = Arc::new(http::All { remotes: remote::Remotes::new(bridge.clone()), bridge });
     let url = format!("http://127.0.0.1:{port}");
     println!("Interline พร้อมที่ {url}\nข้อมูลอยู่ที่ {}\nกด Ctrl+C เพื่อปิด", paths::HOME.display());

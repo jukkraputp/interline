@@ -35,7 +35,7 @@ impl Remotes {
         accounts::get_for(&r.account, r.agent)?;
         if r.agent == Agent::Claude && !r.path.as_deref().is_some_and(|p| Path::new(p).is_dir()) { return Err(user("Claude ต้องเลือกโฟลเดอร์ที่จะเปิดรีโมต")); }
         // Two servers in one folder would archive each other's sessions.
-        for s in self.list() { if s.remote.agent == r.agent && s.remote.path == r.path && s.remote.account == r.account { self.drop_one(&s.key); } }
+        for s in self.list() { if s.remote.agent == r.agent && s.remote.path == r.path && (r.agent == Agent::Claude || s.remote.account == r.account) { self.drop_one(&s.key); } }
         self.begin(r);
         self.save()
     }
@@ -50,6 +50,10 @@ impl Remotes {
             let _ = tokio::time::timeout(Duration::from_secs(30), proc::run(c, Keep::Tail(2000))).await;
         }
         Ok(())
+    }
+    /// Opens an account's remotes again, after the way it signs in has changed.
+    pub fn restart(self: &Arc<Self>, account: &str) {
+        for s in self.list() { if s.remote.account == account && s.remote.agent == Agent::Claude { self.drop_one(&s.key); self.begin(s.remote); } }
     }
     pub fn retry(&self, key: &str) { if let Some(w) = self.all.lock().unwrap().get(key) { w.again.notify_one(); } }
     fn drop_one(&self, key: &str) -> Option<RemoteStatus> {
@@ -67,7 +71,7 @@ impl Remotes {
     fn begin(self: &Arc<Self>, remote: Remote) {
         let key = remote.key();
         let (stop, again) = (CancellationToken::new(), Arc::new(tokio::sync::Notify::new()));
-        self.all.lock().unwrap().insert(key.clone(), Watched { status: RemoteStatus { key: key.clone(), remote: remote.clone(), state: RemoteState::Starting, detail: String::new(), url: None }, stop: stop.clone(), again: again.clone() });
+        self.all.lock().unwrap().insert(key.clone(), Watched { status: RemoteStatus { key: key.clone(), remote: remote.clone(), state: RemoteState::Starting, detail: String::new(), url: None, need: None }, stop: stop.clone(), again: again.clone() });
         self.tell();
         let me = self.clone();
         tokio::spawn(async move {
@@ -76,12 +80,14 @@ impl Remotes {
                 me.set(&key, RemoteState::Starting, "กำลังเปิด", None);
                 let began = Instant::now();
                 // Asking first keeps a signed-out Codex from copying hundreds of MB just to fail.
-                let signed_in = match accounts::get_for(&remote.account, remote.agent) { Ok(a) => Ok(accounts::status(&a).await), Err(e) => Err(e) };
-                let why = match signed_in { Err(e) => format!("{e:#}"), Ok(s) if !s.installed => s.detail, Ok(s) if !s.logged_in => "not logged in".into(), Ok(_) => match remote.agent { Agent::Claude => me.claude(&key, &remote, &stop).await, Agent::Codex => me.codex(&key, &remote, &stop).await }.unwrap_or_else(|e| format!("{e:#}")) };
+                let signed_in = match accounts::get_for(&remote.account, remote.agent) { Ok(a) if a.agent == Agent::Claude && a.billing != Billing::Subscription => Err(user(format!("{ACCOUNT}รีโมตใช้ได้กับการล็อกอินแบบ Subscription เท่านั้น แต่บัญชี {} ใช้ {}", a.label, if a.billing == Billing::Api { "API key" } else { "OAuth token" }))), Ok(a) => Ok(accounts::status(&a).await), Err(e) => Err(e) };
+                let why = match signed_in { Err(e) => format!("{e:#}"), Ok(s) if !s.installed => s.detail, Ok(s) if !s.problem.is_empty() => format!("{ACCOUNT}{}", s.problem), Ok(s) if !s.logged_in => "not logged in".into(), Ok(_) => match remote.agent { Agent::Claude => me.claude(&key, &remote, &stop).await, Agent::Codex => me.codex(&key, &remote, &stop).await }.unwrap_or_else(|e| format!("{e:#}")) };
                 me.bridge.memory.host(&key, "", None);
                 if stop.is_cancelled() { return; }
-                if let Some(ask) = needs_person(&why, remote.agent) {
+                if let Some((need, ask)) = needs_person(&why, remote.agent) {
                     me.set(&key, RemoteState::You, &ask, None);
+                    if let Some(w) = me.all.lock().unwrap().get_mut(&key) { w.status.need = Some(need); }
+                    me.tell();
                     tokio::select! { () = stop.cancelled() => return, () = again.notified() => {} }
                     continue;
                 }
@@ -95,7 +101,7 @@ impl Remotes {
     fn set(&self, key: &str, state: RemoteState, detail: &str, url: Option<String>) {
         if let Some(w) = self.all.lock().unwrap().get_mut(key) {
             if w.status.state == state && w.status.detail == detail && w.status.url == url { return; }
-            (w.status.state, w.status.detail, w.status.url) = (state, detail.into(), url);
+            (w.status.state, w.status.detail, w.status.url, w.status.need) = (state, detail.into(), url, None);
         }
         self.tell();
     }
@@ -168,6 +174,27 @@ impl Remotes {
     }
 }
 
+/// A note the terminal window leaves once the person has answered Claude Code's first questions.
+pub fn first_done(key: &str) -> std::path::PathBuf {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    key.hash(&mut h);
+    at("runs").join(format!("first-{:x}", h.finish()))
+}
+impl Remotes {
+    /// Tries again by itself when that note appears.
+    pub fn after_first(self: &Arc<Self>, key: String) {
+        let (me, note) = (self.clone(), first_done(&key));
+        let _ = std::fs::remove_file(&note);
+        tokio::spawn(async move {
+            for _ in 0..900 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if std::fs::remove_file(&note).is_ok() { me.retry(&key); return; }
+            }
+        });
+    }
+}
+
 pub fn claude_command(a: &Account, r: &Remote) -> tokio::process::Command {
     let path = r.path.as_deref().unwrap_or(".");
     let mut c = proc::command(bin(Agent::Claude), Path::new(path), &env_for(a));
@@ -186,15 +213,18 @@ pub async fn pair(a: &Account) -> Result<Value> {
 fn missing(e: std::io::Error, a: Agent) -> anyhow::Error { if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", a.id())) } else { e.into() } }
 fn missing_any(e: anyhow::Error, a: Agent) -> anyhow::Error { if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", a.id())) } else { e } }
 
-/// Problems that trying again cannot fix.
-fn needs_person(said: &str, agent: Agent) -> Option<String> {
+/// Marks a problem found here, not by the CLI, that is fixed on the accounts page.
+const ACCOUNT: &str = "account: ";
+/// Problems that trying again cannot fix, and where the person fixes them.
+fn needs_person(said: &str, agent: Agent) -> Option<(Need, String)> {
+    if let Some(p) = said.strip_prefix(ACCOUNT) { return Some((Need::Account, p.into())); }
     let s = said.to_lowercase();
     let any = |w: &[&str]| w.iter().any(|w| s.contains(w));
     let last = proc::tail(said.trim(), 400);
-    if any(&["ไม่พบคำสั่ง", "ไม่พบบัญชี"]) { return Some(last.into()); }
-    if agent == Agent::Claude && any(&["not trusted", "trust <", "trust this", "enable remote control?", "isn't a terminal", "not a terminal"]) { return Some("ต้องเปิดครั้งแรกใน terminal เพื่อยืนยันว่าเชื่อถือโฟลเดอร์นี้และเปิด Remote Control".into()); }
-    if any(&["logged in", "log in", "login", "sign in", "signed in", "subscription", "unauthorized", "api-key auth", "organization's policy", "isn't enabled"]) { return Some(if s.trim() == "not logged in" { "บัญชีนี้ยังไม่ได้ล็อกอิน".into() } else { format!("ต้องล็อกอินหรือเปิดสิทธิ์ก่อน\n{last}") }); }
-    if s.contains("unrecognized subcommand") || s.contains("unknown command") { return Some(format!("CLI รุ่นนี้ยังไม่มีรีโมต อัปเดตก่อน\n{last}")); }
+    if any(&["ไม่พบคำสั่ง", "ไม่พบบัญชี"]) { return Some((Need::Account, last.into())); }
+    if agent == Agent::Claude && any(&["not trusted", "trust <", "trust this", "enable remote control?", "isn't a terminal", "not a terminal"]) { return Some((Need::Terminal, "Claude Code ต้องถามคุณก่อนว่าเชื่อถือโฟลเดอร์นี้และเปิด Remote Control ไหม".into())); }
+    if any(&["logged in", "log in", "login", "sign in", "signed in", "subscription", "unauthorized", "api-key auth", "organization's policy", "isn't enabled"]) { return Some((Need::Account, if s.trim() == "not logged in" { "บัญชีนี้ยังไม่ได้ล็อกอิน".into() } else { format!("ต้องล็อกอินหรือเปิดสิทธิ์ก่อน\n{last}") })); }
+    if s.contains("unrecognized subcommand") || s.contains("unknown command") { return Some((Need::Update, format!("CLI รุ่นนี้ยังไม่มีรีโมต อัปเดตก่อน\n{last}"))); }
     None
 }
 /// Takes out the codes that colour and move text in a terminal.
@@ -299,7 +329,7 @@ mod tests {
     #[test]
     fn knows_what_only_the_person_can_fix() {
         assert!(needs_person("Error: You must be logged in to use Remote Control.", Agent::Claude).is_some());
-        assert!(needs_person("Workspace not trusted", Agent::Claude).unwrap().contains("terminal"));
+        assert!(needs_person("Workspace not trusted", Agent::Claude).is_some_and(|(n, _)| n == Need::Terminal));
         assert!(needs_person("network unreachable", Agent::Claude).is_none());
     }
     #[tokio::test]

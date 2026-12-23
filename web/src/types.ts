@@ -65,11 +65,14 @@ export interface Role {
   source: 'personal' | 'project';
 }
 
+export type Billing = 'subscription' | 'api' | 'token';
 export interface Account {
   id: string;
   agent: Agent;
   label: string;
-  billing: 'subscription' | 'api';
+  billing: Billing;
+  /** The shell variable its key or token comes from, when it is not Claude Code's usual one. */
+  var?: string | null;
   /** null means the login this computer already uses. */
   dir: string | null;
 }
@@ -79,6 +82,8 @@ export interface AccountStatus {
   loggedIn: boolean;
   detail: string;
   bridge: boolean;
+  problem: string;
+  keyFound: boolean | null;
 }
 
 export interface Project {
@@ -87,7 +92,10 @@ export interface Project {
   setup: string;
   test: string;
   copy: string[];
+  account?: string | null;
+  spawn: Remote['spawn'];
 }
+export interface Found { name: string; path: string; used: Agent | null; at: number }
 
 export type AskStatus = 'queued' | 'running' | 'done' | 'failed' | 'stopped';
 /** One job that a session handed to a helper through the bridge. */
@@ -97,7 +105,7 @@ export interface Ask {
   usage: { input: number; cached: number; output: number } | null; peakMb: number | null; startedAt: number; endedAt: number | null;
 }
 export interface Remote { agent: Agent; account: string; path?: string | null; spawn: 'same-dir' | 'worktree' }
-export interface RemoteStatus extends Remote { key: string; state: 'starting' | 'on' | 'you' | 'retrying'; detail: string; url: string | null }
+export interface RemoteStatus extends Remote { key: string; state: 'starting' | 'on' | 'you' | 'retrying'; detail: string; url: string | null; need: 'terminal' | 'account' | 'update' | null }
 export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean }
 
 /** In MB. Zero means Interline works it out from this computer. */

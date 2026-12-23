@@ -146,6 +146,7 @@ impl Bridge {
             self.settings().accounts.get(&agent).cloned().unwrap_or_else(|| if from.agent == agent { from.id.clone() } else { agent.id().into() })
         });
         let account = accounts::get_for(&account_id, agent)?;
+        accounts::ready(&account).await?;
         let project = library::load_projects().into_iter().find(|p| repo.as_ref().is_some_and(|r| r.root == p.path));
 
         let mut prompt = a.task.trim().to_string();

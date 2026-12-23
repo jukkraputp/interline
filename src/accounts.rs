@@ -1,5 +1,6 @@
-//! Accounts are folders. Each CLI keeps its own login inside the folder we point it at,
-//! so this module never reads, copies or stores a token.
+//! Accounts are folders. Each CLI keeps its own login inside the folder we point it at.
+//! An account can also use a key or token from the person's shell. That one is handed to the CLI and
+//! held in memory at most. Nothing here writes a key or token to disk, or shows one.
 use crate::error::user;
 use crate::library::check_id;
 use crate::paths::{HOME, at, user_home, write_atomic};
@@ -8,8 +9,10 @@ use crate::types::*;
 use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 use std::{env, fs};
 
 pub fn load() -> Result<Vec<Account>> {
@@ -28,6 +31,7 @@ pub fn get_for(id: &str, agent: Agent) -> Result<Account> {
 
 pub fn add(agent: Agent, label: &str, billing: Billing) -> Result<Account> {
     let label = label.trim();
+    if agent == Agent::Codex && billing == Billing::Token { return Err(user("OAuth token ใช้ได้กับ Claude Code เท่านั้น")); }
     if label.is_empty() { return Err(user("ตั้งชื่อบัญชีก่อน")); }
     let mut list = load()?;
     let mut slug: String = label.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
@@ -41,7 +45,7 @@ pub fn add(agent: Agent, label: &str, billing: Billing) -> Result<Account> {
     if agent == Agent::Codex { fs::write(dir.join("config.toml"), "cli_auth_credentials_store = \"file\"\n")?; }
     #[cfg(unix)]
     { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?; }
-    let account = Account { id, agent, label: label.into(), billing, dir: Some(dir) };
+    let account = Account { id, agent, label: label.into(), billing, dir: Some(dir), var: None };
     list.push(account.clone());
     save(&list)?;
     Ok(account)
@@ -49,19 +53,73 @@ pub fn add(agent: Agent, label: &str, billing: Billing) -> Result<Account> {
 /// Takes the account off the list. Its folder, and the login in it, stays on disk.
 pub fn remove(id: &str) -> Result<()> { save(&load()?.into_iter().filter(|a| a.id != id).collect::<Vec<_>>()) }
 
+/// Changes how a Claude account signs in. Its stored login, if any, stays where it is.
+pub fn set_auth(id: &str, billing: Billing, var: Option<&str>) -> Result<Account> {
+    let mut list = load()?;
+    let a = list.iter_mut().find(|a| a.id == id).ok_or_else(|| user(format!("ไม่พบบัญชี \"{id}\"")))?;
+    if a.agent != Agent::Claude { return Err(user("เลือกวิธีล็อกอินได้เฉพาะบัญชี Claude")); }
+    let var = var.map(str::trim).filter(|v| !v.is_empty());
+    if var.is_some_and(|v| !is_name(v)) { return Err(user("ใส่ชื่อตัวแปร เช่น ANTHROPIC_API_KEY ไม่ใช่ตัว key ชื่อใช้ได้เฉพาะตัวอักษรอังกฤษ ตัวเลข และ _")); }
+    a.billing = billing;
+    a.var = var.filter(|v| Some(*v) != usual(billing)).map(String::from);
+    let a = a.clone();
+    save(&list)?;
+    CHECKED.lock().unwrap().remove(id);
+    Ok(a)
+}
+
+/// Every variable that decides who a Claude session belongs to, the strongest first.
+const CLAUDE_KEYS: [&str; 3] = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"];
+/// The variable Claude Code reads for this way of signing in.
+fn usual(b: Billing) -> Option<&'static str> { match b { Billing::Subscription => None, Billing::Api => Some("ANTHROPIC_API_KEY"), Billing::Token => Some("CLAUDE_CODE_OAUTH_TOKEN") } }
+/// The variable in the person's shell that this account takes its key or token from.
+fn var_of(a: &Account) -> Option<&str> { if a.agent == Agent::Claude { a.var.as_deref().or(usual(a.billing)) } else { None } }
+/// Also keeps a pasted key out: real ones contain a dash.
+fn is_name(v: &str) -> bool { v.len() <= 80 && v.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') }
+
+/// Values read from the person's login shell, for when this program was not started from it.
+static SHELL: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
+fn secret(var: &str) -> Option<String> { env::var(var).ok().filter(|v| !v.is_empty()).or_else(|| SHELL.lock().unwrap().get(var).cloned()) }
+
+/// Looks in the login shell for variables that accounts need and this program was not given.
+/// A program started at login gets none of what `~/.zshrc` sets.
+pub async fn read_shell(accounts: &[Account]) {
+    if !cfg!(unix) { return; }
+    let missing: BTreeSet<&str> = accounts.iter().filter_map(var_of).filter(|v| is_name(v) && env::var(v).map_or(true, |x| x.is_empty())).collect();
+    if missing.is_empty() { return; }
+    let shell = env::var("SHELL").ok().filter(|s| ["zsh", "bash"].contains(&s.rsplit('/').next().unwrap_or(""))).unwrap_or_else(|| if cfg!(target_os = "macos") { "/bin/zsh".into() } else { "/bin/bash".into() });
+    let mark = format!("interline-{}", std::process::id()); // the person's own startup files may print things too
+    let line = missing.iter().map(|v| format!("printf '\\n{mark} {v} %s\\n' \"${{{v}-}}\"")).collect::<Vec<_>>().join("; ");
+    let mut c = tokio::process::Command::new(shell);
+    c.args(["-lic", &line]).current_dir(user_home()).kill_on_drop(true).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    // SAFETY: setsid is safe to call between fork and exec. An interactive shell would otherwise try
+    // to take over the terminal this program runs in.
+    #[cfg(unix)]
+    unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); }
+    let Ok(Ok(d)) = tokio::time::timeout(Duration::from_secs(8), proc::run(c, Keep::Tail(64_000))).await else { return };
+    let mut known = SHELL.lock().unwrap();
+    for v in missing { known.remove(v); }
+    for l in d.out.lines() {
+        if let Some((v, x)) = l.strip_prefix(mark.as_str()).and_then(|l| l.trim_start().split_once(' ')) && !x.trim().is_empty() { known.insert(v.into(), x.trim().into()); }
+    }
+}
+
 /// What to change in the environment so the CLI uses this account and no other.
 pub fn env_for(a: &Account) -> Env {
     // Set when Interline was started from inside a Claude Code session.
     let mut e: Env = vec![("INTERLINE_HELPER".into(), None)];
     e.extend(["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_SESSION_ID"].iter().map(|k| (k.to_string(), None)));
-    if let Some(dir) = &a.dir {
-        let (home, keys): (&str, &[&str]) = match a.agent {
-            Agent::Claude => ("CLAUDE_CONFIG_DIR", &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]),
-            Agent::Codex => ("CODEX_HOME", &["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"]),
-        };
-        // A key left in the shell would win over this account's own login.
-        e.extend(keys.iter().map(|k| (k.to_string(), None)));
-        e.push((home.into(), Some(dir.to_string_lossy().into_owned())));
+    match a.agent {
+        Agent::Claude => {
+            // Any of these left in the shell would win over what the person chose for the account.
+            e.extend(CLAUDE_KEYS.iter().map(|k| (k.to_string(), None)));
+            if let (Some(name), Some(v)) = (usual(a.billing), var_of(a).and_then(secret)) { e.push((name.into(), Some(v))); }
+            if let Some(dir) = &a.dir { e.push(("CLAUDE_CONFIG_DIR".into(), Some(dir.to_string_lossy().into_owned()))); }
+        }
+        Agent::Codex => if let Some(dir) = &a.dir {
+            e.extend(["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"].iter().map(|k| (k.to_string(), None)));
+            e.push(("CODEX_HOME".into(), Some(dir.to_string_lossy().into_owned())));
+        }
     }
     e
 }
@@ -72,10 +130,16 @@ pub fn bin(agent: Agent) -> String {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Status { pub id: String, pub installed: bool, pub logged_in: bool, pub detail: String, pub bridge: bool }
+pub struct Status { pub id: String, pub installed: bool, pub logged_in: bool, pub detail: String, pub bridge: bool,
+    /// What stops this account from being used as it was set up.
+    pub problem: String,
+    /// Whether the shell has the key or token it needs. None when it needs none.
+    pub key_found: Option<bool> }
 
 pub async fn status(a: &Account) -> Status {
-    let mut s = Status { id: a.id.clone(), installed: true, logged_in: false, detail: String::new(), bridge: bridge_installed(a) };
+    let var = var_of(a);
+    if var.is_some() { read_shell(std::slice::from_ref(a)).await; }
+    let mut s = Status { id: a.id.clone(), installed: true, logged_in: false, detail: String::new(), bridge: bridge_installed(a), problem: String::new(), key_found: var.map(|v| secret(v).is_some()) };
     let mut cmd = proc::command(bin(a.agent), &HOME, &env_for(a));
     cmd.args(match a.agent { Agent::Claude => ["auth", "status"], Agent::Codex => ["login", "status"] });
     match tokio::time::timeout(Duration::from_secs(20), proc::run(cmd, Keep::Head(8000))).await {
@@ -90,18 +154,47 @@ pub async fn status(a: &Account) -> Status {
         }
         Ok(Ok(d)) => {
             let v: Value = d.out.find('{').zip(d.out.rfind('}')).and_then(|(i, j)| serde_json::from_str(&d.out[i..=j]).ok()).unwrap_or_default();
-            s.logged_in = v["loggedIn"] == true;
-            s.detail = ["email", "subscriptionType", "authMethod"].iter().filter_map(|k| v[*k].as_str()).filter(|x| !x.is_empty() && *x != "none").collect::<Vec<_>>().join(", ");
+            let how = v["authMethod"].as_str().unwrap_or("none");
+            s.problem = mismatch(a, s.key_found, how, v["apiKeySource"].as_str().unwrap_or("")).unwrap_or_default();
+            s.logged_in = v["loggedIn"] == true && s.problem.is_empty();
+            s.detail = ["email", "subscriptionType"].iter().filter_map(|k| v[*k].as_str()).filter(|x| !x.is_empty() && *x != "none").collect::<Vec<_>>().join(", ");
         }
     }
     s
+}
+
+/// Why the way Claude Code signs in is not the way the person chose. It would go on without a word,
+/// on someone else's bill.
+fn mismatch(a: &Account, key_found: Option<bool>, how: &str, source: &str) -> Option<String> {
+    let var = var_of(a).unwrap_or("");
+    let from = match source { "" => how.to_string(), "ANTHROPIC_API_KEY" => "ANTHROPIC_API_KEY ใน settings.json ของ Claude Code".into(), "apiKeyHelper" => "apiKeyHelper ใน settings.json ของ Claude Code".into(), "/login managed key" => "API key ที่ล็อกอินไว้ผ่าน Console".into(), s => s.into() };
+    match (a.billing, how) {
+        (Billing::Subscription, "claude.ai" | "none") => None,
+        (Billing::Subscription, _) => Some(format!("ตั้งไว้เป็น Subscription แต่ Claude Code ยังใช้ {from}")),
+        (Billing::Api, "claude.ai" | "oauth_token" | "none") => Some(format!("ไม่เจอ {var} ใน shell ตั้งใน ~/.zshrc แล้วกดเช็กสถานะ")),
+        (Billing::Api, _) => None,
+        (Billing::Token, _) if key_found != Some(true) => Some(format!("ไม่เจอ {var} ใน shell รัน claude setup-token แล้วตั้งค่าที่ได้ใน ~/.zshrc จากนั้นกดเช็กสถานะ")),
+        (Billing::Token, "oauth_token") => None,
+        (Billing::Token, _) => Some(format!("ตั้งไว้เป็น OAuth token แต่ Claude Code ยังใช้ {from}")),
+    }
+}
+/// Accounts that were fine a moment ago, so a run of helpers does not ask the CLI every time.
+static CHECKED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
+/// Refuses an account that would sign in, and so be billed, in another way than the person chose.
+pub async fn ready(a: &Account) -> Result<()> {
+    if a.agent != Agent::Claude || CHECKED.lock().unwrap().get(&a.id).is_some_and(|t| t.elapsed() < Duration::from_secs(300)) { return Ok(()); }
+    let s = status(a).await;
+    if !s.problem.is_empty() { return Err(user(format!("The Claude account \"{}\" is not set up. Tell the person to open the accounts page of Interline: {}", a.label, s.problem))); }
+    if s.logged_in { CHECKED.lock().unwrap().insert(a.id.clone(), Instant::now()); }
+    Ok(())
 }
 
 pub fn login_args(a: &Account) -> &'static [&'static str] {
     match (a.agent, a.billing) {
         (Agent::Claude, Billing::Subscription) => &["auth", "login", "--claudeai"],
         (Agent::Claude, Billing::Api) => &["auth", "login", "--console"],
-        (Agent::Codex, Billing::Subscription) => &["login"],
+        (Agent::Claude, Billing::Token) => &["setup-token"],
+        (Agent::Codex, Billing::Subscription | Billing::Token) => &["login"],
         (Agent::Codex, Billing::Api) => &["login", "--with-api-key"],
     }
 }
@@ -116,6 +209,7 @@ pub fn own_command(args: &[&str]) -> String {
 }
 /// Opens a terminal window on this computer and runs a line in it.
 pub fn open_terminal(line: &str) -> Result<bool> {
+    if env::var_os("INTERLINE_NO_WINDOWS").is_some() { return Ok(false); } // the tests set this
     let script = |name: &str, body: String| -> Result<String> {
         let f = at(name);
         fs::write(&f, body)?;
@@ -156,6 +250,15 @@ fn bridge_command(a: &Account) -> Vec<String> {
     if let Ok(h) = env::var("INTERLINE_HOME") { c.extend(["--home".into(), h]); }
     c.extend(["mcp".into(), "--from".into(), a.id.clone()]);
     c
+}
+/// Folders this account's CLI remembers working in.
+pub fn worked_in(a: &Account) -> Vec<PathBuf> {
+    match a.agent {
+        Agent::Claude => fs::read_to_string(claude_config(a)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| Some(v["projects"].as_object()?.keys().map(PathBuf::from).collect())).unwrap_or_default(),
+        Agent::Codex => fs::read_to_string(codex_config(a)).ok().and_then(|t| t.parse::<toml_edit::DocumentMut>().ok())
+            .and_then(|d| Some(d.get("projects")?.as_table_like()?.iter().map(|(k, _)| PathBuf::from(k)).collect())).unwrap_or_default(),
+    }
 }
 /// True when the account's CLI has this very program as its bridge.
 pub fn bridge_installed(a: &Account) -> bool {
@@ -215,10 +318,37 @@ mod tests {
     use super::*;
     #[test]
     fn own_accounts_never_see_keys_from_the_shell() {
-        let a = Account { id: "claude-work".into(), agent: Agent::Claude, label: "Work".into(), billing: Billing::Subscription, dir: Some("/x/claude-work".into()) };
+        let a = Account { id: "claude-work".into(), agent: Agent::Claude, label: "Work".into(), billing: Billing::Subscription, dir: Some("/x/claude-work".into()), var: None };
         let e = env_for(&a);
         assert!(e.contains(&("ANTHROPIC_API_KEY".into(), None)));
         assert!(e.contains(&("CLAUDE_CONFIG_DIR".into(), Some("/x/claude-work".into()))));
-        assert!(!env_for(&Account { dir: None, ..a }).iter().any(|(k, _)| k == "ANTHROPIC_API_KEY"));
+        assert!(env_for(&Account { dir: None, ..a }).contains(&("CLAUDE_CODE_OAUTH_TOKEN".into(), None)), "the login of this computer is no exception");
     }
+    fn claude(billing: Billing, var: Option<&str>) -> Account { Account { id: "c".into(), agent: Agent::Claude, label: "C".into(), billing, dir: None, var: var.map(String::from) } }
+    fn given(a: &Account, k: &str) -> Option<String> { env_for(a).into_iter().rev().find(|(n, _)| n == k).and_then(|(_, v)| v) }
+    #[test]
+    fn a_key_goes_to_the_account_that_chose_it() {
+        SHELL.lock().unwrap().insert("MY_WORK_KEY".into(), "k1".into());
+        SHELL.lock().unwrap().insert("MY_TOKEN".into(), "t1".into());
+        let (api, token) = (claude(Billing::Api, Some("MY_WORK_KEY")), claude(Billing::Token, Some("MY_TOKEN")));
+        assert_eq!(given(&api, "ANTHROPIC_API_KEY").as_deref(), Some("k1"));
+        assert_eq!(given(&api, "CLAUDE_CODE_OAUTH_TOKEN"), None);
+        assert_eq!(given(&token, "CLAUDE_CODE_OAUTH_TOKEN").as_deref(), Some("t1"));
+        assert_eq!(given(&token, "ANTHROPIC_API_KEY"), None);
+    }
+    #[test]
+    fn notices_the_wrong_way_of_signing_in() {
+        let sub = claude(Billing::Subscription, None);
+        assert_eq!(mismatch(&sub, None, "claude.ai", ""), None);
+        assert_eq!(mismatch(&sub, None, "none", ""), None, "signed out is not a mix-up");
+        assert!(mismatch(&sub, None, "api_key", "ANTHROPIC_API_KEY").unwrap().contains("settings.json"));
+        let api = claude(Billing::Api, None);
+        assert_eq!(mismatch(&api, Some(false), "api_key", "/login managed key"), None, "a key from the Console works too");
+        assert!(mismatch(&api, Some(false), "claude.ai", "").is_some(), "never falls back to the subscription");
+        let token = claude(Billing::Token, None);
+        assert!(mismatch(&token, Some(false), "claude.ai", "").is_some());
+        assert_eq!(mismatch(&token, Some(true), "oauth_token", ""), None);
+    }
+    #[test]
+    fn a_pasted_key_is_not_a_name() { assert!(is_name("ANTHROPIC_API_KEY") && is_name("_k2") && !is_name("sk-ant-api03-x") && !is_name("") && !is_name("A;rm")); }
 }

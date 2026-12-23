@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { Account, Ask, Memory, Pipeline, Project, Push, RemoteStatus, Role, Settings } from './types.ts';
 
 export interface AppState {
-  home: string; mac: boolean; asks: Ask[]; remotes: RemoteStatus[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
+  home: string; userHome: string; mac: boolean; asks: Ask[]; remotes: RemoteStatus[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
   broken: { kind: string; id: string; source: string; error: string }[];
 }
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {

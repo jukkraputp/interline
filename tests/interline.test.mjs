@@ -42,9 +42,10 @@ before(async () => {
   models = await fakeModels();
   mkdirSync(claudeHome); mkdirSync(codexHome);
   writeFileSync(join(codexHome, 'config.toml'), `# my own notes\nmodel = "mock"\nmodel_provider = "mock"\n\n[model_providers.mock]\nname = "mock"\nbase_url = "${models.url}/v1"\nwire_api = "responses"\n`);
-  env = { ...process.env, INTERLINE_HOME: home, HOME: base, CLAUDE_CONFIG_DIR: claudeHome, CODEX_HOME: codexHome, ANTHROPIC_BASE_URL: models.url, ANTHROPIC_API_KEY: 'sk-test', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', INTERLINE_CLAUDE_BIN: CLAUDE, INTERLINE_CODEX_BIN: CODEX };
+  env = { ...process.env, INTERLINE_NO_WINDOWS: '1', INTERLINE_HOME: home, HOME: base, CLAUDE_CONFIG_DIR: claudeHome, CODEX_HOME: codexHome, ANTHROPIC_BASE_URL: models.url, ANTHROPIC_API_KEY: 'sk-test', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', INTERLINE_CLAUDE_BIN: CLAUDE, INTERLINE_CODEX_BIN: CODEX };
   for (const k of ['ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']) delete env[k];
   [app, port] = await start();
+  await api('PUT', 'accounts/claude', { billing: 'api' }); // the fake API is reached with a key
   for (const id of ['claude', 'codex']) await api('PUT', `accounts/${id}/bridge`, { on: true });
 });
 after(async () => { for (const c of clients) c.kill(); if (app) await quit(app); models?.close(); });
@@ -261,11 +262,50 @@ it('remotes: a signed-out account waits for the person', async () => {
   assert.deepEqual((await api('GET', 'state')).remotes, []);
 });
 
+it('signing in: the account decides, not whatever the shell holds', async () => {
+  const dir = mkdtempSync(join(base, 'auth-')), shell = join(dir, 'zsh');
+  // A login shell whose startup file is noisy, as people's are. It has a key this program was not started with.
+  writeFileSync(shell, '#!/bin/sh\necho welcome\nMY_KEY=sk-from-shell MY_TOKEN=oat-from-shell exec /bin/bash -c "$2"\n'); chmodSync(shell, 0o755);
+  const cfg = join(dir, 'claude'); mkdirSync(cfg);
+  const [p, at] = await start({ INTERLINE_HOME: join(dir, 'home'), SHELL: shell, CLAUDE_CONFIG_DIR: cfg, CLAUDE_CODE_OAUTH_TOKEN: 'oat-env' });
+  try {
+    const as = async (billing, v) => { await api('PUT', 'accounts/claude', { billing, var: v }, at); return api('GET', 'accounts/claude/status', null, at); };
+    const sub = await api('GET', 'accounts/claude/status', null, at);
+    assert.deepEqual([sub.loggedIn, sub.problem, sub.keyFound], [false, '', null], 'the key and token in the environment are left out');
+    assert.equal((await as('api')).loggedIn, true);
+    assert.equal((await as('token')).loggedIn, true);
+    assert.equal((await as('api', 'MY_KEY')).loggedIn, true, 'found in the login shell');
+    assert.equal((await as('token', 'MY_TOKEN')).loggedIn, true);
+    const none = await as('token', 'NOT_SET');
+    assert.ok(!none.loggedIn && !none.keyFound && none.problem.includes('NOT_SET'));
+    await assert.rejects(as('api', 'sk-ant-api03-abc'), /ไม่ใช่ตัว key/);
+    await as('api', 'MY_KEY');
+    assert.ok(!readFileSync(join(dir, 'home', 'accounts.yaml'), 'utf8').includes('sk-'), 'only the name is kept');
+    // A remote cannot use a key, and says so instead of trying.
+    await api('PUT', 'remotes', { agent: 'claude', account: 'claude', path: repo, spawn: 'same-dir' }, at);
+    const r = await eventually(async () => (await api('GET', 'state', null, at)).remotes.find((x) => x.state === 'you'), 'asks for the person');
+    assert.equal(r.need, 'account'); assert.match(r.detail, /Subscription/);
+    // A key in Claude Code's own settings would quietly send the bill elsewhere.
+    writeFileSync(join(cfg, 'settings.json'), '{"env":{"ANTHROPIC_API_KEY":"sk-settings"}}');
+    assert.match((await as('subscription')).problem, /settings\.json/);
+  } finally { await quit(p); }
+});
+
+it('finds projects on this computer', async () => {
+  const [p, at] = await start({ INTERLINE_HOME: join(mkdtempSync(join(base, 'found-')), 'home') });
+  try {
+    const all = await api('GET', 'projects/found', null, at);
+    assert.ok(all.some((f) => f.path === realpathSync(repo)), 'this one is in the home folder');
+    assert.equal((await api('PUT', 'projects', { path: `~/${repo.split('/').pop()}` }, at)).path, realpathSync(repo));
+  } finally { await quit(p); }
+});
+
 // Remote access needs a real subscription, so these two stand in for the CLIs and only copy how they behave.
 test('remotes: started, watched, brought back, and stopped politely', async (t) => {
   const dir = mkdtempSync(join(base, 'stub-')), log = join(dir, 'log');
   const stub = (name, body) => { const f = join(dir, name); writeFileSync(f, `#!/bin/sh\necho "$0 $* in $PWD cfg=$CLAUDE_CONFIG_DIR" >> ${log}\n${body}\n`); chmodSync(f, 0o755); return f; };
-  const claude = stub('claude', `if [ "$1" = auth ]; then echo '{"loggedIn":true}'; exit 0; fi
+  const claude = stub('claude', `if [ "$1" = auth ]; then echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0; fi
+if [ "$PWD" = ${join(realpathSync(dir), 'new')} ] && [ ! -f ${dir}/trusted ]; then [ -f ${dir}/asking ] && touch ${dir}/trusted; echo 'Workspace not trusted'; exit 1; fi
 trap 'echo bye >> ${log}; exit 0' INT
 printf '\\033[2JReady\\r\\nhttps://claude.ai/code/session_%s\\r\\n' $$
 while [ ! -f ${dir}/die ]; do sleep 0.1; done; rm ${dir}/die; echo "network unreachable"; exit 1`);
@@ -289,6 +329,15 @@ while [ ! -f ${dir}/die ]; do sleep 0.1; done; rm ${dir}/die; echo "network unre
   await eventually(async () => (await api('GET', 'state', null, at)).remotes.some((r) => r.state === 'retrying'), 'notices');
   await api('POST', 'remotes/retry', { key: first.key }, at);
   assert.notEqual((await eventually(async () => { const r = await on('claude'); return r.url !== first.url && r; }, 'a new server')).url, first.url);
+
+  const fresh = join(realpathSync(dir), 'new'); mkdirSync(fresh);
+  await api('PUT', 'remotes', { agent: 'claude', account: 'claude', path: fresh, spawn: 'same-dir' }, at);
+  const you = await eventually(async () => (await api('GET', 'state', null, at)).remotes.find((r) => r.need === 'terminal'), 'the first time needs a terminal');
+  await api('POST', 'remotes/first', { key: you.key }, at);
+  writeFileSync(join(dir, 'asking'), '');
+  execFileSync(BIN, ['remote', 'claude', fresh], { env: { ...env, ...own }, stdio: 'ignore' }); // what the window runs
+  await eventually(async () => (await api('GET', 'state', null, at)).remotes.find((r) => r.path === fresh && r.state === 'on'), 'goes on by itself');
+  await api('DELETE', 'remotes', { key: you.key }, at);
 
   await quit(p);
   assert.match(readFileSync(log, 'utf8'), /bye/, 'the server was asked to stop, so its sessions can be resumed');

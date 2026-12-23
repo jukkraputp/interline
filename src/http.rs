@@ -47,6 +47,7 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 
 #[derive(Deserialize)] struct Text { source: String }
 #[derive(Deserialize)] struct NewAccount { agent: Agent, label: String, billing: Billing }
+#[derive(Deserialize)] struct Auth { billing: Billing, #[serde(default)] var: Option<String> }
 #[derive(Deserialize)] struct At { path: String }
 #[derive(Deserialize)] struct On { on: bool }
 #[derive(Deserialize)] struct Key { key: String }
@@ -73,6 +74,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
             let key = body::<Key>(&b)?.key;
             let r = e.remotes.list().into_iter().find(|r| r.key == key).ok_or_else(|| user("ไม่พบรีโมตนี้"))?;
             let line = accounts::own_command(&["remote", &r.remote.account, r.remote.path.as_deref().unwrap_or("")]);
+            e.remotes.after_first(key);
             ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line }))
         }))
         .route("/api/pipelines/check", post(|b: Bytes| async move { ok(library::parse_pipeline("check", &body::<Text>(&b)?.source, Source::Personal)?) }))
@@ -89,18 +91,25 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
             for r in e.remotes.list().into_iter().filter(|r| r.remote.account == id) { e.remotes.turn_off(&r.key).await?; }
             accounts::remove(&id)?;
             changed(&e)
+        }).put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move {
+            let n: Auth = body(&b)?;
+            let a = accounts::set_auth(&id, n.billing, n.var.as_deref())?;
+            accounts::read_shell(std::slice::from_ref(&a)).await;
+            e.remotes.restart(&id);
+            changed(&e)
         }))
         .route("/api/accounts/{id}/status", get(|Seg(id): Seg<String>| async move { ok(accounts::status(&accounts::get(&id)?).await) }))
         .route("/api/accounts/{id}/login", post(|Seg(id): Seg<String>| async move { let line = accounts::own_command(&["login", &accounts::get(&id)?.id]); ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
         .route("/api/accounts/{id}/bridge", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { accounts::set_bridge(&accounts::get(&id)?, body::<On>(&b)?.on).await?; changed(&e) }))
         .route("/api/accounts/{id}/pair", post(|Seg(id): Seg<String>| async move { ok(remote::pair(&accounts::get_for(&id, Agent::Codex)?).await?) }))
-        .route("/api/projects", put(|State(e): App, b: Bytes| async move { let mut p: Project = body(&b)?; p.path = git::inspect(&p.path).await?.root; let path = p.path.clone(); library::save_project(p)?; e.bridge.push(&Push::Library); ok(json!({ "path": path })) })
+        .route("/api/projects", put(|State(e): App, b: Bytes| async move { let mut p: Project = body(&b)?; p.path = git::inspect(&from_home(&p.path)).await?.root; let path = p.path.clone(); library::save_project(p)?; e.bridge.push(&Push::Library); ok(json!({ "path": path })) })
             .delete(|State(e): App, b: Bytes| async move {
                 let path = body::<At>(&b)?.path;
                 for r in e.remotes.list().into_iter().filter(|r| r.remote.path.as_ref() == Some(&path)) { e.remotes.turn_off(&r.key).await?; }
                 library::remove_project(&path)?;
                 changed(&e)
             }))
+        .route("/api/projects/found", get(|| async { ok(tokio::task::spawn_blocking(crate::found::projects).await?) }))
         .route("/api/folders", get(folders))
         .fallback(page)
         .layer(middleware::from_fn(move |r: Request, n: Next| guard(port, r, n)))
@@ -130,7 +139,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
 
 async fn state(State(e): App) -> Reply {
     let mut v = serde_json::to_value(library::load(None))?;
-    let more = json!({ "home": *HOME, "asks": e.bridge.asks(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos") });
+    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos") });
     if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
     Ok(Json(v))
 }
@@ -156,6 +165,9 @@ async fn live(State(e): App) -> Response {
     });
     ([(header::CONTENT_TYPE, "text/event-stream"), (header::CACHE_CONTROL, "no-store")], Body::from_stream(stream)).into_response()
 }
+
+/// `~/code/app`, the way people write it.
+fn from_home(p: &str) -> String { p.trim().strip_prefix("~/").map_or_else(|| p.trim().into(), |r| user_home().join(r).to_string_lossy().into_owned()) }
 
 async fn folders(Query(q): Q) -> Reply {
     let path = q.get("path").filter(|p| !p.is_empty()).map_or_else(user_home, Into::into);

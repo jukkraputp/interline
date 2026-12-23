@@ -90,7 +90,9 @@ pub struct Role { pub id: String, pub name: String, pub description: String, pub
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Billing { Subscription, Api }
+/// How an account proves who it is, which also decides who pays.
+/// `Api` and `Token` come from a variable in the person's shell. For Codex only the first two exist, both as logins.
+pub enum Billing { Subscription, Api, Token }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Account {
     pub id: String,
@@ -99,6 +101,8 @@ pub struct Account {
     #[serde(default = "subscription")] pub billing: Billing,
     /// None means the login this computer already uses.
     #[serde(default)] pub dir: Option<std::path::PathBuf>,
+    /// The shell variable that holds the key or token. None means Claude Code's own name for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub var: Option<String>,
 }
 fn subscription() -> Billing { Billing::Subscription }
 
@@ -109,6 +113,9 @@ pub struct Project {
     #[serde(default)] pub setup: String,
     #[serde(default)] pub test: String,
     #[serde(default)] pub copy: Vec<String>,
+    /// How its Claude remote opens: which account, and where new sessions work.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub account: Option<String>,
+    #[serde(default)] pub spawn: Spawn,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -169,8 +176,12 @@ impl Remote { pub fn key(&self) -> String { format!("{}:{}:{}", self.agent.id(),
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RemoteState { Starting, On, You, Retrying }
+/// Where the person has to go before a remote can open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Need { Terminal, Account, Update }
 #[derive(Debug, Clone, Serialize)]
-pub struct RemoteStatus { pub key: String, #[serde(flatten)] pub remote: Remote, pub state: RemoteState, pub detail: String, pub url: Option<String> }
+pub struct RemoteStatus { pub key: String, #[serde(flatten)] pub remote: Remote, pub state: RemoteState, pub detail: String, pub url: Option<String>, pub need: Option<Need> }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

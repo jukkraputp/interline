@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Account, AccountStatus, Agent } from './types.ts';
+import type { Account, AccountStatus, Agent, Billing } from './types.ts';
 import { api, useApp } from './api.ts';
 import { Action, Field } from './bits.tsx';
 import { agentName } from './LineMap.tsx';
@@ -15,14 +15,14 @@ export function Accounts({ statuses, check }: { statuses: Record<string, Account
   return (
     <main className="page">
       <h1>บัญชี</h1>
-      <p className="muted">แต่ละบัญชีมีโฟลเดอร์ของตัวเอง ล็อกอินทำผ่าน CLI ตัวจริง Interline ไม่อ่านหรือเก็บ token และไม่สลับบัญชีเองเมื่อโควตาหมด</p>
+      <p className="muted">แต่ละบัญชีมีโฟลเดอร์ของตัวเอง ล็อกอินทำผ่าน CLI ตัวจริง Interline ไม่บันทึก key หรือ token และไม่สลับบัญชีเองเมื่อโควตาหมด</p>
       {state.accounts.map((a) => <AccountRow key={a.id} account={a} s={statuses[a.id]} check={() => check(a.id)} />)}
       <form className="entry" onSubmit={(e) => { e.preventDefault(); api('POST', 'accounts', { agent, label, billing }).then(() => setLabel(''), fail); }}>
         <h2>เพิ่มบัญชี</h2>
         <div className="grid">
-          <Field label="CLI"><select value={agent} onChange={(e) => setAgent(e.target.value as Agent)}><option value="claude">Claude Code</option><option value="codex">Codex</option></select></Field>
+          <Field label="CLI"><select value={agent} onChange={(e) => { setAgent(e.target.value as Agent); setBilling('subscription'); }}><option value="claude">Claude Code</option><option value="codex">Codex</option></select></Field>
           <Field label="ชื่อที่จำง่าย"><input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="งาน" /></Field>
-          <Field label="จ่ายแบบ"><select value={billing} onChange={(e) => setBilling(e.target.value as Account['billing'])}><option value="subscription">Subscription</option><option value="api">API ตามที่ใช้ (เปิดรีโมตไม่ได้)</option></select></Field>
+          <Field label="วิธีล็อกอิน"><select value={billing} onChange={(e) => setBilling(e.target.value as Billing)}><option value="subscription">Subscription</option>{agent === 'claude' && <option value="token">OAuth token</option>}<option value="api">API key</option></select></Field>
         </div>
         <button disabled={!label.trim()}>เพิ่มบัญชี</button>
       </form>
@@ -49,14 +49,16 @@ function AccountRow({ account: a, s, check }: { account: Account; s: AccountStat
     <section className={`entry account b-${a.agent}`}>
       <div className="row grow">
         <h2>{a.label}</h2>
-        <span className={`status s-${!s ? 'stopped' : s.loggedIn ? 'merged' : 'waiting'}`}>{!s ? 'กำลังเช็ก' : s.loggedIn ? 'ล็อกอินแล้ว' : s.installed ? 'ยังไม่ได้ล็อกอิน' : 'ยังไม่ได้ติดตั้ง CLI'}</span>
+        <span className={`status s-${!s ? 'stopped' : s.loggedIn ? 'merged' : 'waiting'}`}>{!s ? 'กำลังเช็ก' : s.loggedIn ? 'ล็อกอินแล้ว' : s.problem ? 'ยังใช้ไม่ได้' : s.installed ? 'ยังไม่ได้ล็อกอิน' : 'ยังไม่ได้ติดตั้ง CLI'}</span>
         {s && <span className={`status s-${s.bridge ? 'merged' : 'stopped'}`}>{s.bridge ? 'ติดสะพานแล้ว' : 'ยังไม่ติดสะพาน'}</span>}
         {remote && <span className={`status s-${{ on: 'merged', you: 'waiting', starting: 'running', retrying: 'failed' }[remote.state]}`}>รีโมต{REMOTE[remote.state]}</span>}
       </div>
-      <p className="muted">{agentName(a.agent)}{a.billing === 'api' && ' แบบ API'}{s?.detail && `, ${s.detail}`}</p>
+      <p className="muted">{agentName(a.agent)}{a.agent === 'codex' && a.billing === 'api' && ' แบบ API key'}{s?.detail && `, ${s.detail}`}</p>
+      {a.agent === 'claude' && <Auth a={a} s={s} check={check} />}
+      {s?.problem && <p className="queued pre">{s.problem}</p>}
       {remote && remote.state !== 'starting' && remote.detail && <p className={remote.state === 'on' ? 'hint' : 'queued pre'}>{remote.detail}</p>}
       <div className="row">
-        {s?.installed && !s.loggedIn && <Action className="primary" run={async () => { try { const r = await api<{ opened: boolean; command: string }>('POST', `accounts/${a.id}/login`, {}); setCommand(r.command); toast(r.opened ? 'เปิดหน้าต่าง terminal ให้ล็อกอินแล้ว' : 'เปิด terminal ให้ไม่ได้ คัดลอกคำสั่งไปรันเอง'); } catch (e) { fail(e); } }}>ล็อกอิน</Action>}
+        {s?.installed && !s.loggedIn && (a.agent === 'codex' || a.billing === 'subscription' && !s.problem || a.billing === 'api' && a.dir) && <Action className="primary" run={async () => { try { const r = await api<{ opened: boolean; command: string }>('POST', `accounts/${a.id}/login`, {}); setCommand(r.command); toast(r.opened ? 'เปิดหน้าต่าง terminal ให้ล็อกอินแล้ว' : 'เปิด terminal ให้ไม่ได้ คัดลอกคำสั่งไปรันเอง'); } catch (e) { fail(e); } }}>{a.agent === 'claude' && a.billing === 'api' ? 'ล็อกอินผ่าน Console แทน' : 'ล็อกอิน'}</Action>}
         {s?.installed && <Action {...(s.loggedIn && !s.bridge ? { className: 'primary' } : {})} run={() => api('PUT', `accounts/${a.id}/bridge`, { on: !s.bridge }).then(() => { toast(s.bridge ? 'ถอดสะพานแล้ว' : 'ติดสะพานแล้ว session ที่เปิดอยู่ต้องเปิดใหม่ถึงจะเห็น'); return check(); }, fail)}>{s.bridge ? 'ถอดสะพาน' : 'ติดสะพาน'}</Action>}
         {a.agent === 'codex' && s?.loggedIn && !remote && a.billing === 'subscription' && <Action run={() => api('PUT', 'remotes', { agent: 'codex', account: a.id }).catch(fail)}>เปิดรีโมต Codex</Action>}
         {remote?.state === 'on' && <Action run={() => api<{ code: string }>('POST', `accounts/${a.id}/pair`, {}).then((r) => setCode(r.code), fail)}>จับคู่มือถือ</Action>}
@@ -68,5 +70,36 @@ function AccountRow({ account: a, s, check }: { account: Account; s: AccountStat
       {code && <p className="code">ในแอพ ChatGPT เปิดหน้า Remote แล้วใส่รหัสนี้ <b>{code}</b> รหัสใช้ได้ไม่นาน และให้สิทธิ์สั่ง Codex บนเครื่องนี้ อย่าส่งต่อ</p>}
       {command && !s?.loggedIn && <p className="hint">ถ้าไม่มีหน้าต่างขึ้นมา รันคำสั่งนี้ใน terminal: <code>{command}</code></p>}
     </section>
+  );
+}
+
+const WAYS: { id: Billing; name: string; say: string; var?: string }[] = [
+  { id: 'subscription', name: 'Subscription', say: 'ล็อกอินด้วยบัญชี claude.ai ใช้โควตาแพ็กเกจ เปิดรีโมตได้' },
+  { id: 'token', name: 'OAuth token', say: 'จาก claude setup-token ใช้โควตาแพ็กเกจ เปิดรีโมตไม่ได้', var: 'CLAUDE_CODE_OAUTH_TOKEN' },
+  { id: 'api', name: 'API key', say: 'จาก Claude Console คิดเงินตามที่ใช้ เปิดรีโมตไม่ได้', var: 'ANTHROPIC_API_KEY' },
+];
+/** How Claude signs in. The page only ever learns the name of a variable, never what is in it. */
+function Auth({ a, s, check }: { a: Account; s: AccountStatus | undefined; check: () => Promise<unknown> }) {
+  const { fail } = useApp();
+  const [busy, setBusy] = useState(false);
+  const way = WAYS.find((w) => w.id === a.billing)!;
+  const now = a.var ?? way.var ?? '';
+  const [name, setName] = useState(now);
+  useEffect(() => setName(now), [now]);
+  const save = async (billing: Billing, v?: string) => {
+    setBusy(true);
+    try { await api('PUT', `accounts/${a.id}`, { billing, var: v ?? null }); await check(); } catch (e) { fail(e); setName(now); } finally { setBusy(false); }
+  };
+  return (
+    <fieldset className="choices" disabled={busy}>
+      <legend className="label">วิธีล็อกอิน ใช้กับผู้ช่วยและรีโมตที่ Interline เปิดให้</legend>
+      {WAYS.map((w) => <label key={w.id}><input type="radio" name={`auth-${a.id}`} checked={a.billing === w.id} onChange={() => save(w.id)} /><span><b>{w.name}</b><small>{w.say}</small></span></label>)}
+      {way.var && (
+        <form className="from" onSubmit={(e) => { e.preventDefault(); void save(a.billing, name); }}>
+          <Field label="อ่านจากตัวแปรใน shell" hint={s?.keyFound ? 'เจอค่าใน shell แล้ว' : s?.keyFound === false ? 'ยังไม่เจอค่าใน shell' : 'กำลังเช็ก'}><input className="mono" value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} autoComplete="off" /></Field>
+          {name.trim() !== now && <button>ใช้ตัวแปรนี้</button>}
+        </form>
+      )}
+    </fieldset>
   );
 }

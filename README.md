@@ -41,7 +41,7 @@ If the shell cannot find `interline`, add `~/.cargo/bin` to your PATH. The setti
 ## Set up
 
 1. **Install the bridge.** On the accounts page (บัญชี), press ติดสะพาน for both Claude and Codex, then open new sessions. Sessions that are already open will not see the tools.
-2. **Claude remote.** On the projects page (โปรเจกต์), add a folder and turn its remote on. Each folder has its own. The first time, Claude Code asks whether you trust the folder and want remote access, which you answer once in a terminal. Then pick the session in the Code tab of the Claude app.
+2. **Claude remote.** On the projects page (โปรเจกต์), pick a project from the list of git repositories on this computer, or paste its path, then press เปิดรีโมต. Each project has its own remote. The first time, Claude Code asks whether you trust the folder and want remote access. Answer in the terminal window that opens, press Ctrl+C, and the remote goes on by itself. Then pick the session in the Code tab of the Claude app.
 3. **Codex remote.** OpenAI's documented way is to turn it on in the ChatGPT app on your Mac and pair your phone. If you do that, leave Codex's remote off in Interline. The button on the accounts page uses `codex remote-control`, which the CLI still marks as experimental. It suits a second account or a computer without the app. The first time, Codex copies about 420 MB of its own program.
 
 Both remotes need a subscription sign-in, not an API key, and a Mac that stays awake. The accounts page has a setting for that.
@@ -101,7 +101,19 @@ Roles are in `~/.interline/roles/*.md`. Rules given to every helper are in `~/.i
 
 ## Accounts
 
-Each account is a folder handed to the CLI through `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Interline does not read or copy tokens, and does not switch accounts when a quota runs out. A new account starts with empty settings and needs its own bridge.
+Each account is a folder handed to the CLI through `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Interline does not switch accounts when a quota runs out. A new account starts with empty settings and needs its own bridge.
+
+Each Claude account signs in one of three ways, chosen on the accounts page:
+
+| Way | Comes from | Paid by | Remote |
+|---|---|---|---|
+| Subscription (default) | The CLI's own login | Your plan | Yes |
+| OAuth token | `CLAUDE_CODE_OAUTH_TOKEN` in your shell, made with `claude setup-token` | Your plan | No |
+| API key | `ANTHROPIC_API_KEY` in your shell | Per use | No |
+
+To keep several keys apart, give an account another variable name. The choice covers the helpers and remotes that Interline starts, not sessions you open yourself. The other two are left out even if your shell sets them, and Interline refuses to start a helper that would be billed in another way than you chose.
+
+Interline never writes a key or token to disk or shows one. It reads the variable from its own environment or from your login shell, keeps it in memory, and hands it to `claude`.
 
 Installing the bridge changes that CLI's settings: through `claude mcp add --scope user` for Claude, and by adding `[mcp_servers.interline]` to `config.toml` for Codex, whose earlier file is kept as `config.toml.before-interline`. The remove button undoes both.
 
