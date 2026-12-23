@@ -196,7 +196,9 @@ th, td { padding: .4375rem .75rem .4375rem 0; border-bottom: 1px solid var(--rul
 .more summary { color: var(--soft); font-size: .875rem; width: fit-content; }
 .more .paper { margin-top: .5rem; }
 .ahead { padding-bottom: .5rem !important; }
-.idle { display: grid; gap: .5rem; } .idle li { display: flex; align-items: center; gap: .75rem; } .idle small { margin-inline-start: auto; }
+.idle { display: grid; gap: 1rem; } .idle li { display: flex; align-items: start; gap: .75rem; } .idle .bead { margin-top: .4375rem; } .idle .what { flex: 1; display: grid; gap: .25rem; grid-template-columns: minmax(0, 1fr); }
+.what .doing b { display: inline; }
+.what .title { color: var(--ink); }
 .ring { fill: none; stroke: var(--act); stroke-width: 3; }
 .here .who { fill: var(--act) !important; font-weight: 600 !important; }
 .station.ahead { --c: var(--rule) !important; } .station.ahead .dot, .station.ahead .branch { stroke: var(--rule); } .station.ahead .core { fill: var(--rule); } .station.ahead .name { fill: var(--soft); font-weight: 400; }

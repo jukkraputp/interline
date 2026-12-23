@@ -104,15 +104,21 @@ export interface Ask {
   status: AskStatus; activity: string; output: string; session: string | null; branch: string | null; changed: string; blocked: string[];
   usage: { input: number; cached: number; output: number } | null; peakMb: number | null; startedAt: number; endedAt: number | null;
 }
+/** A session as its own CLI knows it, with the bridge or without. */
+export interface Native {
+  id: string; agent: Agent; account: string; folder: string; name: string | null; asked: string | null; state: 'working' | 'waiting' | 'idle';
+  doing: string | null; waiting: string | null; pid: number | null; startedAt: number; background: boolean;
+}
 /** A session that has the bridge. What it does by itself is not known here. */
 export interface Run {
+  native?: string | null; pid?: number;
   id: string; from: string; agent: Agent; folder: string; openedAt: number; closedAt: number | null; used: boolean;
   playbook: { id: string; name: string; steps: Step[]; at: number } | null;
   marks: { step: string; at: number }[];
 }
 export interface Remote { agent: Agent; account: string; path?: string | null; spawn: 'same-dir' | 'worktree' }
 export interface RemoteStatus extends Remote { key: string; state: 'starting' | 'on' | 'you' | 'retrying'; detail: string; url: string | null; need: 'terminal' | 'account' | 'update' | null }
-export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean }
+export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean; hideSessions: boolean }
 
 /** In MB. Zero means Interline works it out from this computer. */
 export interface MemorySettings { budgetMb: number; stepLimitMb: number; reserveMb: number; maxAgents: number }
@@ -125,4 +131,4 @@ export interface Memory {
 }
 export interface DiskEstimate { worktreeMb: number; filesMb: number; ignoredMb: number; claudeWorktreesMb: number }
 
-export type Push = { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' };
+export type Push = { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' };

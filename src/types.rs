@@ -174,11 +174,36 @@ pub struct Run {
     pub folder: String,
     pub opened_at: u64,
     pub closed_at: Option<u64>,
+    /// The CLI's own name for the session, and the process that runs it.
+    #[serde(default)] pub native: Option<String>,
+    #[serde(default)] pub pid: u32,
     /// Whether it has used the bridge. The others are only shown while they are open.
     pub used: bool,
     pub playbook: Option<Book>,
     /// Steps the session said it was starting, in order.
     pub marks: Vec<Mark>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NativeState { Working, Waiting, Idle }
+/// A session as its own CLI knows it, with the bridge or without. Never stored.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Native {
+    pub id: String,
+    pub agent: Agent,
+    pub account: String,
+    pub folder: String,
+    pub name: Option<String>,
+    /// The first line of the person's latest request.
+    pub asked: Option<String>,
+    pub state: NativeState,
+    pub doing: Option<String>,
+    /// What it waits for, in Claude Code's words.
+    pub waiting: Option<String>,
+    pub pid: Option<u32>,
+    pub started_at: u64,
+    pub background: bool,
 }
 /// The playbook as it was when the session read it, without the prompts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -216,6 +241,8 @@ pub struct Settings {
     pub accounts: BTreeMap<Agent, String>,
     /// Keep a Mac from sleeping while a remote is on.
     pub keep_awake: bool,
+    /// Leave the CLIs' own records of sessions alone.
+    pub hide_sessions: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -223,6 +250,7 @@ pub struct Settings {
 pub enum Push<'a> {
     Ask { ask: &'a Ask },
     Run { run: &'a Run },
+    Sessions { sessions: &'a [Native] },
     Remotes { remotes: Vec<RemoteStatus> },
     Memory { memory: crate::memory::Snapshot },
     Library,

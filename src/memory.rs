@@ -302,6 +302,16 @@ impl Memory {
             tokio::select! { () = tokio::time::sleep(Duration::from_millis(if busy { 1000 } else { 5000 })) => {}, () = changed => tokio::time::sleep(Duration::from_millis(150)).await }
         }
     }
+    /// Returns once a page is open.
+    pub async fn watched(&self) {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if self.viewers.load(Ordering::Relaxed) > 0 { return; }
+            changed.await;
+        }
+    }
     pub fn viewer(&self, on: bool) {
         if on { self.viewers.fetch_add(1, Ordering::Relaxed); } else { self.viewers.fetch_sub(1, Ordering::Relaxed); }
         self.changed.notify_waiters();

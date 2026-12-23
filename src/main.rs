@@ -14,6 +14,7 @@ mod playbook;
 mod proc;
 mod remote;
 mod service;
+mod sessions;
 mod types;
 
 use anyhow::{Context, Result, bail};
@@ -95,6 +96,7 @@ async fn serve(port: u16, open: bool) -> Result<ExitCode> {
     mcp::listen(bridge.clone()).await?;
     let b = bridge.clone();
     tokio::spawn(bridge.memory.clone().watch(move |memory| b.push(&Push::Memory { memory })));
+    tokio::spawn(sessions::watch(bridge.clone()));
     accounts::read_shell(&accounts::load()?).await; // before the remotes and helpers that need it
     let all = Arc::new(http::All { remotes: remote::Remotes::new(bridge.clone()), bridge });
     let url = format!("http://127.0.0.1:{port}");

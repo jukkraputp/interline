@@ -56,7 +56,7 @@ pub struct AskArgs {
 }
 /// The session a call came from.
 #[derive(Debug, Clone, Default)]
-pub struct Caller { pub run: String, pub cwd: String }
+pub struct Caller { pub run: String, pub cwd: String, pub native: Option<String>, pub pid: u32 }
 #[derive(Debug, Default, Deserialize)]
 pub struct PlaybookArgs { pub name: Option<String>, pub folder: Option<String>, pub step: Option<String> }
 
@@ -67,6 +67,7 @@ pub struct Bridge {
     runs: Mutex<VecDeque<Run>>,
     /// Sessions whose line to here is open right now.
     here: Mutex<HashSet<String>>,
+    natives: Mutex<Vec<Native>>,
     live: Mutex<HashMap<String, CancellationToken>>,
     settings: Mutex<Settings>,
 }
@@ -94,7 +95,7 @@ impl Bridge {
         for r in runs.iter_mut().filter(|r| r.closed_at.is_none()) { r.closed_at = Some(now()); } // one that is still open says so again
         let peaks: Vec<_> = asks.iter().rev().filter_map(|a| Some((a.agent.id(), a.peak_mb?))).collect();
         let settings = std::fs::read_to_string(at("bridge.yaml")).ok().and_then(|t| serde_yaml_ng::from_str(&t).ok()).unwrap_or_default();
-        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), live: Mutex::default(), settings: Mutex::new(settings) })
+        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), natives: Mutex::default(), live: Mutex::default(), settings: Mutex::new(settings) })
     }
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> { self.bus.subscribe() }
     pub fn push(&self, m: &Push) {
@@ -108,9 +109,11 @@ impl Bridge {
         if c.run.is_empty() || c.run.len() > 64 { return; }
         let mut all = self.runs.lock().unwrap();
         if !all.iter().any(|r| r.id == c.run) {
-            all.push_front(Run { id: c.run.clone(), from: from.id.clone(), agent: from.agent, folder: c.cwd.clone(), opened_at: now(), closed_at: None, used: false, playbook: None, marks: vec![] });
+            all.push_front(Run { id: c.run.clone(), from: from.id.clone(), agent: from.agent, folder: c.cwd.clone(), opened_at: now(), closed_at: None, used: false, playbook: None, marks: vec![], native: None, pid: 0 });
         }
         let r = all.iter_mut().find(|r| r.id == c.run).expect("just added");
+        if c.native.is_some() { r.native.clone_from(&c.native); }
+        if c.pid != 0 { r.pid = c.pid; }
         f(r);
         self.push(&Push::Run { run: r });
         all.retain(|r| r.used || r.closed_at.is_none());
@@ -119,9 +122,21 @@ impl Bridge {
         if let Err(e) = serde_json::to_string(&used).map_err(Into::into).and_then(|t| write_atomic(&at("sessions.json"), &t)) { eprintln!("บันทึกประวัติ session ไม่ได้: {e}"); }
     }
     pub fn opened(&self, from: &Account, c: &Caller) { self.here.lock().unwrap().insert(c.run.clone()); self.change_run(from, c, |r| r.closed_at = None); }
-    pub fn closed(&self, from: &Account, c: &Caller) { self.here.lock().unwrap().remove(&c.run); self.change_run(from, c, |r| r.closed_at = Some(now())); }
+    pub fn closed(&self, from: &Account, c: &Caller) {
+        self.here.lock().unwrap().remove(&c.run);
+        // One program of Codex may have served several sessions.
+        let all: Vec<String> = self.runs.lock().unwrap().iter().filter(|r| r.closed_at.is_none() && base_of(&r.id) == c.run).map(|r| r.id.clone()).collect();
+        for run in all { self.change_run(from, &Caller { run, cwd: c.cwd.clone(), native: None, pid: 0 }, |r| r.closed_at = Some(now())); }
+    }
     /// After a call: a session that never said it was open may be gone already.
-    pub fn after_call(&self, from: &Account, c: &Caller) { if !self.here.lock().unwrap().contains(&c.run) { self.change_run(from, c, |r| r.closed_at = Some(now())); } }
+    pub fn after_call(&self, from: &Account, c: &Caller) { if !self.here.lock().unwrap().contains(base_of(&c.run)) { self.change_run(from, c, |r| r.closed_at = Some(now())); } }
+    pub fn sessions(&self) -> Vec<Native> { self.natives.lock().unwrap().clone() }
+    /// Takes in what runs on this computer now, without the helpers started from here.
+    pub fn see(&self, mut found: Vec<Native>) {
+        { let asks = self.asks.lock().unwrap(); found.retain(|n| !asks.iter().any(|a| a.session.as_ref() == Some(&n.id))); }
+        let mut known = self.natives.lock().unwrap();
+        if *known != found { self.push(&Push::Sessions { sessions: &found }); *known = found; }
+    }
     pub fn settings(&self) -> Settings { self.settings.lock().unwrap().clone() }
     pub fn set_settings(&self, s: Settings) -> Result<()> {
         for (agent, id) in &s.accounts { accounts::get_for(id, *agent)?; }
@@ -312,6 +327,8 @@ impl Drop for Closing {
         self.bridge.change(&self.id, |a| if a.ended_at.is_none() { a.status = AskStatus::Stopped; a.activity.clear(); a.ended_at = Some(now()); });
     }
 }
+/// Sessions that share one program get its name with their own behind it.
+fn base_of(run: &str) -> &str { run.split('~').next().unwrap_or(run) }
 /// What to remember of a playbook: its shape, not its prompts.
 fn book(p: &Pipeline) -> Book {
     let steps = p.steps.iter().cloned().map(|mut s| { match &mut s { Step::Agent(a) => a.prompt.clear(), Step::Race(r) => r.prompt.clear(), _ => {} } s }).collect();

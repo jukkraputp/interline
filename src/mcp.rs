@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 struct Door { port: u16, token: String }
 #[derive(Serialize, Deserialize)]
 struct Knock { token: String, from: String, tool: String, args: Value, /// Tells one session of an account from another.
-    #[serde(default)] run: String, #[serde(default)] cwd: String }
+    #[serde(default)] run: String, #[serde(default)] cwd: String, #[serde(default)] native: Option<String>, #[serde(default)] pid: u32 }
 /// The "tool" a session calls once, only to say that it is there. The line stays open as long as it is.
 const HELLO: &str = "hello";
 
@@ -48,7 +48,7 @@ async fn answer(bridge: Arc<Bridge>, token: &str, s: TcpStream) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(10), r.read_line(&mut line)).await??;
     let Ok(k) = serde_json::from_str::<Knock>(&line) else { return Ok(()) };
     if k.token != token { return Ok(()); }
-    let caller = Caller { run: k.run.clone(), cwd: k.cwd.clone() };
+    let caller = Caller { run: k.run.clone(), cwd: k.cwd.clone(), native: k.native.clone(), pid: k.pid };
     if k.tool == HELLO {
         let from = accounts::get(&k.from)?;
         bridge.opened(&from, &caller);
@@ -127,7 +127,8 @@ pub async fn serve(from: String) -> Result<()> {
     let peer = match agent { Some(crate::types::Agent::Codex) => "Claude Code", _ => "Codex" };
     // A helper that was itself started by the bridge gets no tools, so jobs cannot go round in circles.
     let helper = std::env::var_os("INTERLINE_HELPER").is_some();
-    let me = Caller { run: crate::bridge::new_id(), cwd: std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default() };
+    let me = Caller { run: crate::bridge::new_id(), cwd: std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(), native: std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|_| agent == Some(crate::types::Agent::Claude)), pid: parent() };
+    let mut thread: Option<String> = None;
     let (out, mut lines_out) = mpsc::unbounded_channel::<Value>();
     let writer = tokio::spawn(async move {
         let mut o = tokio::io::stdout();
@@ -148,7 +149,12 @@ pub async fn serve(from: String) -> Result<()> {
             "tools/call" if !helper => {
                 let stop = CancellationToken::new();
                 calls.lock().unwrap().insert(id.to_string(), stop.clone());
-                let (out, calls, from, me) = (out.clone(), calls.clone(), from.clone(), me.clone());
+                let (out, calls, from, mut me) = (out.clone(), calls.clone(), from.clone(), me.clone());
+                // Codex says which session a call is from. One program may serve several.
+                if let Some(t) = p["_meta"]["threadId"].as_str().filter(|t| t.len() <= 40) {
+                    if thread.get_or_insert_with(|| t.into()) != t { me.run = format!("{}~{t}", me.run); }
+                    me.native = Some(t.into());
+                }
                 let (tool, args, progress) = (p["name"].as_str().unwrap_or_default().to_string(), p["arguments"].clone(), p["_meta"]["progressToken"].clone());
                 tokio::spawn(async move {
                     let (text, bad) = tokio::select! {
@@ -167,13 +173,14 @@ pub async fn serve(from: String) -> Result<()> {
     writer.abort(); // running calls end with this program, and Interline notices
     Ok(())
 }
+fn parent() -> u32 { #[cfg(unix)] { std::os::unix::process::parent_id() } #[cfg(not(unix))] { 0 } }
 /// Lets Interline know that this session is open, and again whenever Interline has been away.
 async fn stay(from: String, me: Caller) {
     tokio::time::sleep(Duration::from_secs(2)).await; // a CLI also starts this for a moment just to look at it
     loop {
         let door = std::fs::read_to_string(at("bridge.json")).ok().and_then(|t| serde_json::from_str::<Door>(&t).ok());
         if let Some(d) = door && let Ok(mut s) = TcpStream::connect(("127.0.0.1", d.port)).await {
-            let hello = Knock { token: d.token, from: from.clone(), tool: HELLO.into(), args: json!({}), run: me.run.clone(), cwd: me.cwd.clone() };
+            let hello = Knock { token: d.token, from: from.clone(), tool: HELLO.into(), args: json!({}), run: me.run.clone(), cwd: me.cwd.clone(), native: me.native.clone(), pid: me.pid };
             if let Ok(l) = serde_json::to_string(&hello) && s.write_all(format!("{l}\n").as_bytes()).await.is_ok() { let _ = BufReader::new(s).read_line(&mut String::new()).await; }
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -183,7 +190,7 @@ async fn call(from: String, me: &Caller, tool: String, args: Value, out: &mpsc::
     const CLOSED: &str = "Interline is not running on this computer. Tell the person to start it with the command `interline`. Until then, go on without the bridge.";
     let door: Door = std::fs::read_to_string(at("bridge.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).context(CLOSED)?;
     let mut s = TcpStream::connect(("127.0.0.1", door.port)).await.context(CLOSED)?;
-    s.write_all(format!("{}\n", serde_json::to_string(&Knock { token: door.token, from, tool, args: if args.is_null() { json!({}) } else { args }, run: me.run.clone(), cwd: me.cwd.clone() })?).as_bytes()).await?;
+    s.write_all(format!("{}\n", serde_json::to_string(&Knock { token: door.token, from, tool, args: if args.is_null() { json!({}) } else { args }, run: me.run.clone(), cwd: me.cwd.clone(), native: me.native.clone(), pid: me.pid })?).as_bytes()).await?;
     let mut lines = BufReader::new(s).lines();
     let (mut n, mut doing) = (0u64, "Working".to_string());
     loop {

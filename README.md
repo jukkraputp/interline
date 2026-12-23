@@ -15,7 +15,7 @@ It does four things:
 3. Keeps several accounts apart.
 4. Limits the memory and disk used by the helpers it starts.
 
-Your conversations do not pass through Interline. It sees only the jobs and reports that cross the bridge, and keeps everything in `~/.interline`. The settings page and the command line are in Thai.
+Your conversations do not pass through Interline. It keeps the jobs and reports that cross the bridge in `~/.interline`. To show what each session is doing it also looks at the CLIs' own records on this computer, which you can turn off. The settings page and the command line are in Thai.
 
 > **Status:** tested on macOS (Apple silicon) and Linux with Claude Code 2.1.357 and Codex 0.180.0, against fake model APIs. Remote access has not been tried with real accounts, and neither has starting at login.
 
@@ -69,7 +69,11 @@ Helpers have no network and cannot commit. They report anything beyond that back
 
 The routes page (เส้นทางงาน) draws one line for each session you have open. A job leaves the line for a helper and comes back to it, in the order things happened. For each one you see who sent it, what the helper is doing now, what it reported, and where the work goes next.
 
-What a session does by itself is not visible to Interline. When it follows a playbook it reports each step it starts, so the page knows where it is and what follows. Without one, the page says that the session decides.
+When a session follows a playbook it reports each step it starts, so the page knows where it is and what follows. Without one, the session decides, and the page can only show what it does now.
+
+The page also lists the other Claude Code and Codex sessions open on this computer: your latest request, the command or file it is on, and whether it works, waits for you or is idle. Claude Code's come from `claude agents --json`, Codex's from the session files its programs hold open, found with `lsof`. The details come from the end of either CLI's own session file, whose form may change with any release, in which case they are left out. Interline looks only while its page is open, and stores and sends none of it. A checkbox on the page turns it off.
+
+Not included: sessions in the cloud, ordinary chats in the Claude and ChatGPT apps, and whether Codex is waiting for your approval, which its files do not say.
 
 ## Playbooks
 

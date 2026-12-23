@@ -35,11 +35,12 @@ function Shell({ app, error }: { app: AppValue; error: string }) {
   const ids = app.state.accounts.map((a) => a.id).join();
   useEffect(() => { for (const a of ids.split(',')) if (a) void check(a); }, [ids, check]);
   const has = (agent: string) => app.state.accounts.some((a) => a.agent === agent && statuses[a.id]?.bridge);
+  const waits = app.state.sessions.filter((s) => s.state === 'waiting').length;
   const busy = app.state.asks.filter((a) => a.status === 'running').length;
   return (
     <div className="shell">
       <nav className="side" aria-label="หลัก">
-        <ul className="links">{NAV.map(([k, t]) => <li key={k}><a href={`#/${k}`} aria-current={page === k ? 'page' : undefined}>{t}{k === 'routes' && busy > 0 && <span className="you"> {busy} งานกำลังทำ</span>}</a></li>)}</ul>
+        <ul className="links">{NAV.map(([k, t]) => <li key={k}><a href={`#/${k}`} aria-current={page === k ? 'page' : undefined}>{t}{k === 'routes' && (waits > 0 || busy > 0) && <span className="you"> {waits > 0 ? `${waits} รอคุณ` : `${busy} งานกำลังทำ`}</span>}</a></li>)}</ul>
         <Meter />
       </nav>
       <div className="content">

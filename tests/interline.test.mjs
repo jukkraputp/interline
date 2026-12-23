@@ -210,6 +210,35 @@ it('the route: which session asked, for which step, and where it stands', async 
   await eventually(async () => { const all = await runs(); return all.find((r) => r.id === mine.id)?.closedAt && both.every((b) => b.id === mine.id || !all.some((r) => r.id === b.id)); }, 'closed, and the unused one is forgotten');
 });
 
+const hasLsof = [...process.env.PATH.split(':'), '/usr/sbin'].some((d) => existsSync(join(d, 'lsof')));
+it('sees sessions at work, with what they do themselves, and ties them to their jobs', async () => {
+  let helped; const gate = new Promise((ok) => (helped = ok)); let end; const over = new Promise((ok) => (end = ok));
+  const page = await fetch(`http://127.0.0.1:${port}/api/live`); // it only looks while someone is
+  const sessions = async () => (await api('GET', 'state')).sessions;
+  models.brain = async (c) => {
+    if (c.helper) { await gate; return { text: 'helped' }; }
+    if (!c.after) return { call: c.cli === 'claude' ? ['Bash', { command: 'echo own-work && sleep 9' }] : ['exec_command', { cmd: 'echo own-work && sleep 9' }] };
+    await over; return { text: 'bye' };
+  };
+  const a = session(CLAUDE, ['-p', 'look at the retry', '--allowedTools', 'Bash']), b = hasLsof ? session(CODEX, ['exec', '--dangerously-bypass-approvals-and-sandbox', 'check the cooldown']) : null;
+  const of = (agent, f) => eventually(async () => (await sessions()).find((s) => s.agent === agent && s.folder === realpathSync(repo) && f(s)), `${agent} is seen`);
+  const one = await of('claude', (s) => s.doing);
+  assert.deepEqual([one.asked, one.state, one.account], ['look at the retry', 'working', 'claude']); assert.match(one.doing, /own-work/);
+  if (b) { const two = await of('codex', (s) => s.doing); assert.deepEqual([two.asked, two.state], ['check the cooldown', 'working']); assert.match(two.doing, /own-work/); }
+  const known = await eventually(async () => (await api('GET', 'state')).runs.find((r) => r.native === one.id), 'the bridge knows whose it is');
+  assert.equal(known.pid, one.pid);
+  // Helpers are Interline's own and are shown as jobs, not as sessions.
+  const c = client('claude'), job = c.tool('ask', { task: 'help', folder: repo });
+  await eventually(async () => (await api('GET', 'state')).asks[0].session, 'the helper runs'); await wait(4500);
+  assert.equal((await sessions()).length, b ? 2 : 1);
+  await api('PUT', 'settings', { accounts: {}, keepAwake: false, hideSessions: true });
+  await eventually(async () => !(await sessions()).length, 'left alone when told to');
+  await api('PUT', 'settings', { accounts: {}, keepAwake: false, hideSessions: false });
+  helped(); await job; c.close(); end(); await a; await b;
+  await eventually(async () => !(await sessions()).length, 'gone when closed');
+  await page.body.cancel();
+});
+
 it('bad requests are refused with a reason', async () => {
   const c = client('claude'), plain = mkdtempSync(join(base, 'plain-'));
   for (const [args, want] of [

@@ -1,0 +1,237 @@
+//! Sees the sessions that run on this computer: which are open, whether they work or wait, and what
+//! they do at the moment. It only looks while a page is open, and keeps nothing.
+//!
+//! Which Claude Code sessions are open comes from `claude agents --json`, made for scripts. Codex has
+//! no such command, so its sessions are the record files its programs hold open. What a session is
+//! doing is read from the end of either CLI's record. Their form is not promised to stay the same, so
+//! anything that cannot be read is left out rather than guessed.
+use crate::accounts;
+use crate::bridge::Bridge;
+use crate::paths::HOME;
+use crate::proc::{self, Keep, clip};
+use crate::types::*;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+const EVERY: Duration = Duration::from_secs(4);
+/// How much of the end of a record is read. One turn can hold long outputs.
+const TAIL: u64 = 512 * 1024;
+
+pub async fn watch(b: Arc<Bridge>) {
+    let mut read = Reader::default();
+    loop {
+        b.memory.watched().await;
+        let found = if b.settings().hide_sessions { vec![] } else { look(&mut read).await };
+        b.see(found);
+        tokio::time::sleep(EVERY).await;
+    }
+}
+async fn look(read: &mut Reader) -> Vec<Native> {
+    let all = accounts::load().unwrap_or_default();
+    let mut out = vec![];
+    for a in all.iter().filter(|a| a.agent == Agent::Claude) { out.extend(claude(a, read).await); }
+    out.extend(codex(&all, read).await);
+    // A CLI may be pointed at the same folder by two accounts.
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|n: &Native| seen.insert(n.id.clone()));
+    read.0.retain(|_, v| std::mem::take(&mut v.used));
+    out.sort_by_key(|n| std::cmp::Reverse(n.started_at));
+    out
+}
+
+async fn claude(a: &Account, read: &mut Reader) -> Vec<Native> {
+    let mut c = proc::command(accounts::bin(Agent::Claude), &HOME, &accounts::env_for(a));
+    c.args(["agents", "--json"]);
+    let Ok(Ok(d)) = tokio::time::timeout(Duration::from_secs(8), proc::run(c, Keep::Head(400_000))).await else { return vec![] };
+    let list: Vec<Value> = serde_json::from_str(d.out.trim()).unwrap_or_default();
+    let projects = accounts::home(a).join("projects");
+    list.iter().filter_map(|v| {
+        let (id, folder) = (v["sessionId"].as_str()?, v["cwd"].as_str()?);
+        // The folder's name is the path with everything but letters and digits as a dash.
+        let slug: String = folder.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let file = Some(projects.join(slug).join(format!("{id}.jsonl"))).filter(|f| f.exists()).or_else(|| find(&projects, 1, &|n| n == format!("{id}.jsonl")));
+        let seen = file.map(|f| read.last(&f, claude_record)).unwrap_or_default();
+        let state = match v["status"].as_str().or(v["state"].as_str()) { Some("busy" | "working") => NativeState::Working, Some("waiting" | "blocked") => NativeState::Waiting, _ => NativeState::Idle };
+        // An unnamed session is called after its folder, which says nothing new.
+        let base = Path::new(folder).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let name = v["name"].as_str().filter(|n| !(n.len() == base.len() + 3 && n.to_lowercase().starts_with(&base)));
+        Some(Native {
+            id: id.into(), agent: Agent::Claude, account: a.id.clone(), folder: folder.into(), name: name.map(|n| clip(n, 120)), asked: seen.asked, state,
+            doing: if state == NativeState::Working { seen.doing } else { None }, waiting: v["waitingFor"].as_str().map(String::from),
+            pid: v["pid"].as_u64().map(|p| p as u32), started_at: v["startedAt"].as_u64().unwrap_or(0), background: v["kind"] == "background",
+        })
+    }).collect()
+}
+
+async fn codex(all: &[Account], read: &mut Reader) -> Vec<Native> {
+    let homes: Vec<(PathBuf, &Account)> = all.iter().filter(|a| a.agent == Agent::Codex).filter_map(|a| Some((accounts::home(a).canonicalize().ok()?.join("sessions"), a))).collect();
+    if homes.is_empty() { return vec![]; }
+    // Where macOS keeps it, which a program started at login may not search.
+    let lsof = if Path::new("/usr/sbin/lsof").exists() { "/usr/sbin/lsof" } else { "lsof" };
+    let mut c = proc::command(lsof, &HOME, &vec![]);
+    c.args(["-w", "-n", "-P", "-F", "pn", "-c", "codex"]);
+    let Ok(Ok(d)) = tokio::time::timeout(Duration::from_secs(8), proc::run(c, Keep::Head(4_000_000))).await else { return vec![] };
+    open_records(&d.out).into_iter().filter_map(|(pid, file)| {
+        let (_, a) = homes.iter().find(|(h, _)| file.starts_with(h))?;
+        let seen = read.last(&file, codex_record);
+        let head = first_line(&file).filter(|v| v["type"] == "session_meta")?;
+        let m = &head["payload"];
+        if !m["parent_thread_id"].is_null() || m["thread_source"] == "subagent" { return None; } // part of another session's work
+        Some(Native {
+            id: m["id"].as_str()?.into(), agent: Agent::Codex, account: a.id.clone(), folder: seen.folder.or_else(|| m["cwd"].as_str().map(String::from))?, name: None, asked: seen.asked,
+            state: if seen.working { NativeState::Working } else { NativeState::Idle }, doing: if seen.working { seen.doing } else { None }, waiting: None,
+            pid: Some(pid), started_at: file.metadata().ok().and_then(|x| x.created().or_else(|_| x.modified()).ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64), background: false,
+        })
+    }).collect()
+}
+/// Process and file, out of what `lsof -F pn` prints.
+fn open_records(out: &str) -> Vec<(u32, PathBuf)> {
+    let (mut pid, mut found) = (0, vec![]);
+    for l in out.lines() {
+        if let Some(p) = l.strip_prefix('p') { pid = p.parse().unwrap_or(0); }
+        else if let Some(n) = l.strip_prefix('n') && n.ends_with(".jsonl") && n.contains("/rollout-") && !found.iter().any(|(_, f)| f == Path::new(n)) { found.push((pid, PathBuf::from(n))); }
+    }
+    found
+}
+
+/// What the end of a record says.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Seen { asked: Option<String>, doing: Option<String>, working: bool, folder: Option<String> }
+struct Read1 { size: u64, seen: Seen, used: bool }
+/// Reads a record again only when it has grown.
+#[derive(Default)]
+struct Reader(HashMap<PathBuf, Read1>);
+impl Reader {
+    fn last(&mut self, file: &Path, parse: fn(&[Value]) -> Seen) -> Seen {
+        let size = file.metadata().map_or(0, |m| m.len());
+        if let Some(r) = self.0.get_mut(file) && r.size == size { r.used = true; return r.seen.clone(); }
+        let mut seen = tail(file, size).map(|t| parse(&t)).unwrap_or_default();
+        // A long turn may have pushed the request out of the part that was read.
+        if let Some(old) = self.0.get(file) && seen.asked.is_none() { seen.asked.clone_from(&old.seen.asked); }
+        self.0.insert(file.into(), Read1 { size, seen: seen.clone(), used: true });
+        seen
+    }
+}
+fn tail(file: &Path, size: u64) -> Option<Vec<Value>> {
+    let mut f = std::fs::File::open(file).ok()?;
+    let from = size.saturating_sub(TAIL);
+    f.seek(SeekFrom::Start(from)).ok()?;
+    let mut b = Vec::new();
+    f.take(TAIL * 2).read_to_end(&mut b).ok()?;
+    let text = String::from_utf8_lossy(&b);
+    Some(text.lines().skip(usize::from(from > 0)).filter_map(|l| serde_json::from_str(l).ok()).collect())
+}
+fn first_line(file: &Path) -> Option<Value> {
+    use std::io::BufRead;
+    let mut l = String::new();
+    std::io::BufReader::new(std::fs::File::open(file).ok()?.take(1 << 20)).read_line(&mut l).ok()?;
+    serde_json::from_str(&l).ok()
+}
+fn find(dir: &Path, depth: usize, is: &dyn Fn(&str) -> bool) -> Option<PathBuf> {
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|d| {
+        if d.file_name().to_str().is_some_and(is) { return Some(d.path()); }
+        if depth > 0 && d.path().is_dir() { find(&d.path(), depth - 1, is) } else { None }
+    })
+}
+fn line(s: &str, max: usize) -> Option<String> { s.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| clip(l, max)) }
+/// What the person typed. Both CLIs also file their own notes as if the person had said them.
+fn typed(s: &str) -> Option<String> { let s = s.trim(); if s.starts_with('<') || s.starts_with("Caveat:") || s.starts_with("[Request interrupted") { None } else { line(s, 300) } }
+
+fn claude_record(rows: &[Value]) -> Seen {
+    let mut s = Seen::default();
+    let mut open: Vec<(String, String)> = vec![];
+    for r in rows.iter().filter(|r| r["isSidechain"] != true && r["isMeta"] != true) {
+        let content = &r["message"]["content"];
+        match r["type"].as_str() {
+            Some("user") => {
+                if let Some(t) = content.as_str().and_then(typed) { s.asked = Some(t); open.clear(); }
+                for c in content.as_array().into_iter().flatten() {
+                    if c["type"] == "tool_result" { open.retain(|(id, _)| c["tool_use_id"].as_str() != Some(id)); }
+                    if c["type"] == "text" && let Some(t) = c["text"].as_str().and_then(typed) { s.asked = Some(t); open.clear(); }
+                }
+            }
+            Some("assistant") => for c in content.as_array().into_iter().flatten().filter(|c| c["type"] == "tool_use") {
+                open.push((c["id"].as_str().unwrap_or_default().into(), act(c["name"].as_str().unwrap_or_default(), &c["input"])));
+            },
+            _ => {}
+        }
+    }
+    s.doing = open.pop().map(|(_, t)| t);
+    s
+}
+fn codex_record(rows: &[Value]) -> Seen {
+    let mut s = Seen::default();
+    let mut open: Vec<(String, String)> = vec![];
+    for r in rows {
+        let p = &r["payload"];
+        match (r["type"].as_str().unwrap_or_default(), p["type"].as_str().unwrap_or_default()) {
+            ("event_msg", "task_started") => { s.working = true; open.clear(); }
+            ("event_msg", "task_complete" | "turn_aborted") => { s.working = false; open.clear(); }
+            ("event_msg", "item_completed") if p["item"]["type"] == "UserMessage" => if let Some(t) = p["item"]["content"].as_array().into_iter().flatten().find_map(|c| typed(c["text"].as_str()?)) { s.asked = Some(t); },
+            ("event_msg", "user_message") => if let Some(t) = p["message"].as_str().and_then(typed) { s.asked = Some(t); },
+            ("turn_context", _) => if let Some(c) = p["cwd"].as_str() { s.folder = Some(c.into()); },
+            ("response_item", "function_call" | "custom_tool_call" | "local_shell_call") => {
+                let args = p["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_else(|| p["action"].clone());
+                let name = match p["namespace"].as_str() { Some(n) => format!("{n}__{}", p["name"].as_str().unwrap_or_default()), None => p["name"].as_str().unwrap_or("shell").into() };
+                open.push((p["call_id"].as_str().unwrap_or_default().into(), act(&name, &args)));
+                s.working = true; // seen from the middle of a turn
+            }
+            ("response_item", "function_call_output" | "custom_tool_call_output") => open.retain(|(id, _)| p["call_id"].as_str() != Some(id)),
+            _ => {}
+        }
+    }
+    s.doing = open.pop().map(|(_, t)| t);
+    s
+}
+/// One tool call in a few words: a command, or the tool and the file or thing it is used on.
+fn act(name: &str, input: &Value) -> String {
+    let text = |k: &str| input[k].as_str().map(String::from).or_else(|| input[k].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")));
+    if let Some(c) = ["command", "cmd"].iter().find_map(|k| text(k)).and_then(|c| line(&c, 160)) { return c; }
+    let short = name.rsplit("__").next().unwrap_or(name);
+    let on = ["file_path", "path", "notebook_path", "pattern", "query", "url", "description", "name"].iter().find_map(|k| text(k)).and_then(|t| line(&t, 120));
+    let who = match name.strip_prefix("mcp__").and_then(|n| n.split("__").next()) { Some(server) => format!("{server} {short}"), None => short.to_string() };
+    match on { Some(o) => format!("{who} {o}"), None => who }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn reads_what_claude_is_doing() {
+        let mut rows = vec![
+            json!({ "type": "user", "message": { "content": "<command-name>/clear</command-name>" } }),
+            json!({ "type": "user", "message": { "content": "fix the retry\nplease" } }),
+            json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "1", "name": "Bash", "input": { "command": "npm test", "description": "Run tests" } }] } }),
+            json!({ "type": "assistant", "isSidechain": true, "message": { "content": [{ "type": "tool_use", "id": "9", "name": "Read", "input": {} }] } }),
+        ];
+        let s = claude_record(&rows);
+        assert_eq!((s.asked.as_deref(), s.doing.as_deref()), (Some("fix the retry"), Some("npm test")));
+        rows.push(json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "1", "content": "ok" }] } }));
+        assert_eq!(claude_record(&rows).doing, None);
+        rows.push(json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "2", "name": "mcp__interline__ask", "input": { "task": "x" } }] } }));
+        assert_eq!(claude_record(&rows).doing.as_deref(), Some("interline ask"));
+        assert_eq!(claude_record(&[json!({ "type": "something-new" }), json!(3)]), Seen::default(), "a new form is skipped, not guessed at");
+    }
+    #[test]
+    fn reads_what_codex_is_doing() {
+        let e = |t: &str, p: Value| { let mut p = p; p["type"] = json!(t); json!({ "type": if ["function_call", "function_call_output"].contains(&t) { "response_item" } else { "event_msg" }, "payload": p }) };
+        let mut rows = vec![
+            e("task_started", json!({})),
+            e("item_completed", json!({ "item": { "type": "UserMessage", "content": [{ "type": "text", "text": "review it" }] } })),
+            e("function_call", json!({ "call_id": "1", "name": "exec_command", "arguments": "{\"cmd\":\"cargo test\"}" })),
+        ];
+        let s = codex_record(&rows);
+        assert_eq!((s.working, s.asked.as_deref(), s.doing.as_deref()), (true, Some("review it"), Some("cargo test")));
+        rows.push(e("task_complete", json!({})));
+        assert_eq!((codex_record(&rows).working, codex_record(&rows).doing), (false, None));
+    }
+    #[test]
+    fn finds_open_records() {
+        assert_eq!(open_records("p12\nf43\nn/h/.codex/thread-writer-locks/a.lock\nn/h/.codex/sessions/2026/12/23/rollout-x.jsonl\nn/h/.codex/sessions/2026/12/23/rollout-x.jsonl\np13\nn/tmp/other.jsonl\n"), [(12, PathBuf::from("/h/.codex/sessions/2026/12/23/rollout-x.jsonl"))]);
+    }
+}
