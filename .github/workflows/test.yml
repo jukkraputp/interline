@@ -1,0 +1,38 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      # The versions named in the README. Without them the bridge tests would skip, so check that they start.
+      - name: Install Claude Code and Codex
+        run: |
+          npm install --global @anthropic-ai/claude-code@2.1.357 @openai/codex@0.180.0
+          claude --version
+          codex --version
+      - name: Build
+        run: cargo build --locked
+      - name: Unit tests
+        run: cargo test --locked
+      - name: Bridge tests, with the real CLIs against fake model APIs
+        run: node --test --test-concurrency=1 --test-reporter=spec tests/interline.test.mjs
