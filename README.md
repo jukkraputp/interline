@@ -49,7 +49,7 @@ Both remotes need a subscription sign-in, not an API key, and a Mac that stays a
 
 ## Run sessions
 
-Press session ใหม่, pick Claude Code or Codex, a project and how freely it may act, then type. Each session is the real CLI with your own settings, skills, MCP servers and CLAUDE.md or AGENTS.md. The model and effort are the ones set in that CLI.
+Press session ใหม่, pick Claude Code or Codex, a project and how freely it may act, then type. Each session is the real CLI with your own settings, skills, MCP servers and CLAUDE.md or AGENTS.md. The model list comes from the CLI itself, for the account you picked. You can change the model later in the same session: Claude Code switches at its next step, Codex with your next message. If you pick none, the CLI's own setting applies, as it always does for effort.
 
 | Setting | Claude Code | Codex |
 |---|---|---|

@@ -104,9 +104,11 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .picker { position: relative; }
 .picker > button { font-size: .875rem; max-width: 15rem; } .picker > button span { overflow: hidden; text-overflow: ellipsis; }
 .pop { position: absolute; z-index: 5; inset-block-start: calc(100% + 8px); inset-inline-start: 0; width: min(24rem, calc(100vw - 48px)); background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 8px; box-shadow: var(--lift); animation: rise 180ms var(--ease); }
-.pop ul { max-height: 17rem; overflow-y: auto; margin-top: 8px; }
+.pop.up { inset-block: auto calc(100% + 8px); } .pop > p { padding: 8px; }
+.pop > ul:first-child { margin-top: 0; } .pop li button > svg { margin-inline-start: auto; color: var(--link); } .picker .chev { width: 16px; height: 16px; }
+.pop ul { max-height: min(24rem, 45dvh); overflow-y: auto; margin-top: 8px; }
 .pop li button { width: 100%; justify-content: start; border: 0; background: none; border-radius: 4px; padding: 4px 8px; min-height: 48px; text-align: start; } .pop li button:hover, .pop li button:focus-visible { background: var(--sunk); }
-.pop li span { min-width: 0; } .pop li small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.pop li span { min-width: 0; } .pop li small { display: block; overflow: hidden; text-overflow: ellipsis; } .pop li button { white-space: normal; }
 @keyframes rise { from { opacity: 0; transform: translateY(-4px); } }
 .now li { border-top: 1px solid var(--rule); } .now a { display: flex; align-items: center; gap: 12px; padding: 12px 0; color: inherit; text-decoration: none; } .now a:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .now .what { flex: 1; } .now small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -236,6 +238,8 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
   .side.open > :not(.brand, .menu) { display: block; grid-column: 1 / -1; margin-inline: 0; } .side.open > .start { display: flex; } .side.open > .meter { display: grid; }
   button, .button, .links a, .tabs a, .composer select, .pair label { min-height: 44px; } .composer .send { width: 44px; } .tabs a { padding-block: 10px; }
   .does summary { min-height: 44px; }
+  /* The panel takes the width of the message box, wherever its button is. */
+  .composer { position: relative; } .picker { position: static; } .pop { inset-inline: 8px; width: auto; }
   .session { height: calc(100dvh - 52px); } .page { padding: 24px 16px 64px; } .home { padding-top: 32px; } .tabs { padding: 4px 16px 0; } .offline { margin-inline: 16px; }
   .head { padding: 8px 16px; } .head .button-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .head button { width: 44px; padding: 0; } .view { padding: 24px 16px 16px; } .dock { padding: 0 8px 8px; }
 }

@@ -47,7 +47,7 @@ interline
 
 ## คุม session
 
-กด session ใหม่ เลือก Claude Code หรือ Codex เลือกโปรเจกต์และขอบเขตที่ทำเองได้ แล้วพิมพ์ แต่ละ session คือ CLI ตัวจริงที่ใช้การตั้งค่า, skills, MCP และ CLAUDE.md หรือ AGENTS.md ของคุณ โมเดลและ effort ใช้ตามที่ตั้งใน CLI นั้น
+กด session ใหม่ เลือก Claude Code หรือ Codex เลือกโปรเจกต์และขอบเขตที่ทำเองได้ แล้วพิมพ์ แต่ละ session คือ CLI ตัวจริงที่ใช้การตั้งค่า, skills, MCP และ CLAUDE.md หรือ AGENTS.md ของคุณ รายชื่อโมเดลมาจาก CLI ของบัญชีที่เลือก และเปลี่ยนกลาง session ได้: Claude Code เปลี่ยนใน step ถัดไป ส่วน Codex เปลี่ยนเมื่อคุณส่งข้อความถัดไป ถ้าไม่เลือก จะใช้ตามที่ตั้งใน CLI ส่วน effort ใช้ตาม CLI เสมอ
 
 | เลือก | Claude Code | Codex |
 |---|---|---|

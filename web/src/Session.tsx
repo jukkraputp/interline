@@ -5,6 +5,7 @@
 import { ArrowDown, ArrowUp, CircleHelp, Eye, FilePen, FileText, ListChecks, Search, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Agent, Ask, Item, Mode, Native, Pending, Talk } from './types.ts';
+import { ModelPick } from './Models.tsx';
 import { api, useApp, useTalk, usePlace } from './api.ts';
 import { Action, Diff, Markdown, cliName, gist, ram, took } from './bits.tsx';
 
@@ -171,6 +172,7 @@ function Dock({ talk }: { talk: Talk }) {
       <Words value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={p ? (p.kind === 'plan' ? 'บอกว่าอยากให้ปรับแผนตรงไหน' : p.kind === 'question' ? 'หรือไม่ตอบ แล้วบอกอย่างอื่นแทน' : 'ไม่อนุญาต และบอกว่าให้ทำอะไรแทน') : busy ? 'บอกเพิ่มระหว่างที่ทำอยู่' : talk.forkFrom ? 'บอกว่าจะให้ทำอะไรต่อจากบทสนทนานี้' : 'สั่งต่อ'} />
       <div className="row">
         <select aria-label="ทำได้แค่ไหนโดยไม่ต้องถาม" value={talk.mode} onChange={(e) => { void api('PUT', `talks/${talk.id}/mode`, { mode: e.target.value }).catch(fail); }}>{MODES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+        <ModelPick up account={talk.account} value={talk.model} using={talk.using} onPick={(m) => { if (m) void api('PUT', `talks/${talk.id}/model`, { model: m }).catch(fail); }} />
         <span className="push" />
         {busy && <Action run={stop}><Square aria-hidden="true" />หยุด <kbd>Esc</kbd></Action>}
         <button className="primary send" disabled={!text.trim()} aria-label="ส่ง"><ArrowUp aria-hidden="true" /></button>

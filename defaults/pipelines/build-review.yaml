@@ -1,16 +1,16 @@
 name: ทำแล้วตรวจ
-description: เริ่มจาก Codex เขียนเอง แล้วให้ Claude รีวิว ไม่ผ่านก็แก้ใน session เดิม
+description: เริ่มจาก Claude เขียนเอง แล้วให้ Codex รีวิว ไม่ผ่านก็แก้ใน session เดิม
 steps:
   - id: code
     title: เขียน
     kind: agent
-    agent: codex
+    agent: claude
     access: write
     prompt: Do the task.
   - id: review
     title: รีวิว
     kind: agent
-    agent: claude
+    agent: codex
     role: code-reviewer
     inputs: [diff]
     prompt: Review the diff against the task.

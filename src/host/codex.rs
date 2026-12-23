@@ -10,7 +10,7 @@ use std::path::Path;
 use tokio::process::Command;
 
 struct Codex {
-    folder: String, mode: Mode, open: (&'static str, Value),
+    folder: String, mode: Mode, model: Option<String>, open: (&'static str, Value),
     thread: Option<String>, turn: Option<String>,
     /// Messages that wait for the thread, or for a turn that would not take them.
     queue: VecDeque<String>,
@@ -25,12 +25,13 @@ pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
     c.arg("app-server");
     // What it may touch goes with each turn. Asked for here, it would mark the folder as trusted in the person's settings.
     let mut p = json!({ "cwd": t.folder, "sandbox": "read-only", "approvalPolicy": "on-request" });
+    if let Some(m) = &t.model { p["model"] = json!(m); }
     let method = match (&t.fork_from, &t.native) {
         (Some(n), _) => { p["threadId"] = json!(n); "thread/fork" }
         (None, Some(n)) => { p["threadId"] = json!(n); "thread/resume" }
         _ => "thread/start",
     };
-    (c, Box::new(Codex { folder: t.folder.clone(), mode: t.mode, open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new() }))
+    (c, Box::new(Codex { folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new() }))
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
 fn input(t: &str) -> Value { json!([{ "type": "text", "text": t, "text_elements": [] }]) }
@@ -51,7 +52,9 @@ impl Codex {
         let approval = if self.mode == Mode::Plan { "never" } else { "on-request" };
         let t = if self.mode == Mode::Plan { format!("{t}\n\n(Plan only: look around and answer with a plan. Do not change anything yet.)") } else { t };
         self.said.insert(t.clone());
-        self.ask(say, Sent::Turn, "turn/start", &json!({ "threadId": thread, "input": input(&t), "sandboxPolicy": policy, "approvalPolicy": approval }));
+        let mut p = json!({ "threadId": thread, "input": input(&t), "sandboxPolicy": policy, "approvalPolicy": approval });
+        if let Some(m) = &self.model { p["model"] = json!(m); }
+        self.ask(say, Sent::Turn, "turn/start", &p);
     }
     fn answered(&mut self, id: u64, m: &Value, say: &Say) -> Vec<Change> {
         let failed = m["error"]["message"].as_str().map(String::from);
@@ -67,7 +70,7 @@ impl Codex {
                 let t = text(&m["result"]["thread"]["id"]);
                 self.thread = Some(t.clone());
                 self.go(say);
-                vec![Change::Native(t)]
+                vec![Change::Native(t), Change::Using(text(&m["result"]["model"]))]
             }
             Some(Sent::Turn) => match failed {
                 Some(e) => { self.turn = None; vec![Change::Done(Some(e))] }
@@ -134,7 +137,9 @@ impl Driver for Codex {
     fn stop(&mut self, say: &Say) {
         if let (Some(th), Some(tu)) = (&self.thread, &self.turn) { let p = json!({ "threadId": th, "turnId": tu }); self.ask(say, Sent::Other, "turn/interrupt", &p); }
     }
-    fn mode(&mut self, m: Mode, _: &Say) { self.mode = m; } // goes with the next turn
+    // Both go with the next turn.
+    fn mode(&mut self, m: Mode, _: &Say) { self.mode = m; }
+    fn model(&mut self, m: &str, _: &Say) { self.model = Some(m.into()); }
     fn answer(&mut self, a: &Answer, say: &Say) {
         let Some((id, method, p)) = self.asked.remove(&a.id) else { return };
         let r = match method.as_str() {

@@ -4,6 +4,7 @@
 mod claude;
 mod codex;
 pub mod history;
+pub mod models;
 
 use crate::accounts;
 use crate::agents::{Say, writer};
@@ -39,6 +40,10 @@ pub enum Change {
     /// A question the CLI no longer needs an answer to.
     Unask(String),
     Mode(Mode),
+    /// The model it runs on, by its full name.
+    Using(String),
+    /// It would not change to another model: the one it stays with, and why.
+    Kept(Option<String>, String),
     Done(Option<String>),
 }
 /// What the person decided about a `Pending`.
@@ -61,16 +66,17 @@ trait Driver: Send {
     fn send(&mut self, text: &str, say: &Say);
     fn stop(&mut self, say: &Say);
     fn mode(&mut self, m: Mode, say: &Say);
+    fn model(&mut self, m: &str, say: &Say);
     fn answer(&mut self, a: &Answer, say: &Say);
     fn line(&mut self, m: Value, say: &Say) -> Vec<Change>;
 }
 
-enum Do { Send(String), Stop, Answer(Answer), Mode(Mode), Close }
+enum Do { Send(String), Stop, Answer(Answer), Mode(Mode), Model(String), Close }
 struct Live { talk: Talk, items: Option<VecDeque<Item>>, words: String, tx: Option<mpsc::UnboundedSender<Do>> }
 pub struct Hosts { bridge: Arc<Bridge>, all: Mutex<HashMap<String, Live>> }
 
 #[derive(Deserialize)]
-pub struct NewTalk { pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub mode: Mode }
+pub struct NewTalk { pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub mode: Mode, #[serde(default)] pub model: Option<String> }
 
 impl Hosts {
     pub fn new(bridge: Arc<Bridge>) -> Arc<Hosts> {
@@ -112,7 +118,7 @@ impl Hosts {
         let folder = PathBuf::from(&n.folder).canonicalize().ok().filter(|f| f.is_dir()).ok_or_else(|| user(format!("ไม่พบโฟลเดอร์ {}", n.folder)))?;
         let account = accounts::get_for(n.account.as_deref().unwrap_or(n.agent.id()), n.agent)?;
         accounts::ready(&account).await?;
-        let id = self.add(&account, &folder.to_string_lossy(), &n.text, n.mode, None);
+        let id = self.add(&account, &folder.to_string_lossy(), &n.text, (n.mode, n.model.filter(|m| !m.trim().is_empty())), None);
         self.send(&id, n.text)?;
         Ok(id)
     }
@@ -120,11 +126,11 @@ impl Hosts {
     pub fn fork(self: &Arc<Self>, native: &str) -> Result<String> {
         let n = self.bridge.sessions().into_iter().find(|n| n.id == native).ok_or_else(|| user("session นี้ปิดไปแล้ว หรือมองไม่เห็นแล้ว"))?;
         let a = accounts::get(&n.account)?;
-        Ok(self.add(&a, &n.folder, n.name.as_deref().or(n.asked.as_deref()).unwrap_or("แยกมาทำต่อ"), Mode::Ask, Some(native.into())))
+        Ok(self.add(&a, &n.folder, n.name.as_deref().or(n.asked.as_deref()).unwrap_or("แยกมาทำต่อ"), (Mode::Ask, None), Some(native.into())))
     }
-    fn add(&self, a: &Account, folder: &str, about: &str, mode: Mode, fork_from: Option<String>) -> String {
+    fn add(&self, a: &Account, folder: &str, about: &str, (mode, model): (Mode, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, error: None, created_at: now(), last_at: now() };
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, using: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, error: None, created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
         self.all.lock().unwrap().insert(id.clone(), Live { talk, items, words: String::new(), tx: None });
@@ -169,6 +175,15 @@ impl Hosts {
         self.change(id, |t| t.mode = m);
         self.save();
         let _ = self.hand(id, Do::Mode(m)); // a quiet session takes it with its next message
+        Ok(())
+    }
+    /// Claude Code changes with its next step, Codex with its next turn.
+    pub fn model(self: &Arc<Self>, id: &str, m: String) -> Result<()> {
+        if m.trim().is_empty() { return Err(user("ยังไม่ได้เลือกโมเดล")); }
+        self.get(id)?;
+        self.change(id, |t| t.model = Some(m.clone()));
+        self.save();
+        let _ = self.hand(id, Do::Model(m));
         Ok(())
     }
     /// Lets go of a session. The CLI keeps its record, so it can still be resumed elsewhere.
@@ -222,6 +237,8 @@ impl Hosts {
             Change::Ask(p) => self.change(id, |t| { t.pending.retain(|x| x.id != p.id); t.pending.push(p); t.state = TalkState::Waiting; }),
             Change::Unask(p) => self.change(id, |t| { t.pending.retain(|x| x.id != p); if t.pending.is_empty() && t.state == TalkState::Waiting { t.state = TalkState::Working; } }),
             Change::Mode(m) => self.change(id, |t| t.mode = m),
+            Change::Using(m) => if self.get(id).is_ok_and(|t| t.using.as_ref() != Some(&m)) { self.change(id, |t| t.using = Some(m)); },
+            Change::Kept(m, why) => { self.change(id, |t| t.model = m); self.item(id, Item::note(&new_id(), &format!("เปลี่ยนโมเดลไม่ได้: {why}"))); self.save(); }
             Change::Done(why) => { self.over(id, why); self.save(); }
         }
     }
@@ -276,6 +293,7 @@ impl Hosts {
                     Some(Do::Stop) => driver.stop(&say),
                     Some(Do::Answer(a)) => driver.answer(&a, &say),
                     Some(Do::Mode(m)) => driver.mode(m, &say),
+                    Some(Do::Model(m)) => driver.model(&m, &say),
                     Some(Do::Close) | None => break Ok(()),
                 },
                 n = out.read_until(b'\n', &mut buf) => match n {

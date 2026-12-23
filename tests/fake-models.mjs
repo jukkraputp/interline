@@ -19,7 +19,7 @@ export async function fakeModels() {
         const results = parts.filter((c) => c.type === 'tool_result');
         const said = parts.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
         const c = {
-          cli: 'claude', step: b.split('"type":"tool_use"').length - 1, body: b, helper: b.includes('You are helping another coding agent'), after: results.length > 0 && !said, prompt: said, turns: users.length, system: JSON.stringify(j.system ?? '') + JSON.stringify(j.messages.filter((m) => m.role === 'system')),
+          cli: 'claude', model: j.model, step: b.split('"type":"tool_use"').length - 1, body: b, helper: b.includes('You are helping another coding agent'), after: results.length > 0 && !said, prompt: said, turns: users.length, system: JSON.stringify(j.system ?? '') + JSON.stringify(j.messages.filter((m) => m.role === 'system')),
           result: results.map((x) => (typeof x.content === 'string' ? x.content : (x.content ?? []).map((y) => y.text).join('\n'))).join('\n'), tools: (j.tools ?? []).map((t) => t.name), cwd: /Primary working directory: ([^\\\n"]+)/.exec(b)?.[1],
         };
         calls.push(c);
@@ -39,7 +39,7 @@ export async function fakeModels() {
         const last = j.input.at(-1), after = !!last?.type?.endsWith('_output');
         const users = j.input.filter((i) => i.role === 'user').map((i) => i.content.map((c) => c.text ?? '').join('')).filter((t) => !t.startsWith('<environment_context>'));
         const c = {
-          cli: 'codex', step: b.split('"type":"function_call"').length - 1, body: b, helper: b.includes('You are helping another coding agent'), after, prompt: users.at(-1), turns: users.length, system: JSON.stringify(j.input.filter((i) => i.role === 'developer')) + (j.instructions ?? ''),
+          cli: 'codex', model: j.model, step: b.split('"type":"function_call"').length - 1, body: b, helper: b.includes('You are helping another coding agent'), after, prompt: users.at(-1), turns: users.length, system: JSON.stringify(j.input.filter((i) => i.role === 'developer')) + (j.instructions ?? ''),
           result: after ? (typeof last.output === 'string' ? last.output : last.output.map((o) => o.text).join('\n')) : '', tools: (j.tools ?? []).map((t) => t.name ?? t.type),
         };
         calls.push(c);

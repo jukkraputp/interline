@@ -11,7 +11,11 @@ use std::collections::HashMap;
 use std::path::Path;
 use tokio::process::Command;
 
-struct Claude { asked: HashMap<String, Value>, stopped: bool }
+struct Claude {
+    asked: HashMap<String, Value>, stopped: bool,
+    /// The model it was last known to take, and those asked for since, by request.
+    model: Option<String>, wanted: HashMap<String, String>,
+}
 
 fn word(m: Mode) -> &'static str { match m { Mode::Ask => "default", Mode::Edit => "acceptEdits", Mode::Plan => "plan" } }
 
@@ -23,15 +27,21 @@ pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
         (None, Some(n)) => { c.args(["--resume", n]); }
         _ => {}
     }
-    (c, Box::new(Claude { asked: HashMap::new(), stopped: false }))
+    if let Some(m) = &t.model { c.args(["--model", m]); }
+    (c, Box::new(Claude { asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new() }))
 }
-fn control(say: &Say, request: &Value) { say.send(&json!({ "type": "control_request", "request_id": new_id(), "request": request })); }
+fn control(say: &Say, request: &Value) -> String {
+    let id = new_id();
+    say.send(&json!({ "type": "control_request", "request_id": id, "request": request }));
+    id
+}
 
 impl Driver for Claude {
     fn begin(&mut self, _: &Say) {}
     fn send(&mut self, text: &str, say: &Say) { say.send(&json!({ "type": "user", "message": { "role": "user", "content": text }, "parent_tool_use_id": null, "session_id": "" })); }
     fn stop(&mut self, say: &Say) { self.stopped = true; control(say, &json!({ "subtype": "interrupt" })); }
     fn mode(&mut self, m: Mode, say: &Say) { control(say, &json!({ "subtype": "set_permission_mode", "mode": word(m) })); }
+    fn model(&mut self, m: &str, say: &Say) { let id = control(say, &json!({ "subtype": "set_model", "model": m })); self.wanted.insert(id, m.into()); }
     fn answer(&mut self, a: &Answer, say: &Say) {
         let Some(r) = self.asked.remove(&a.id) else { return };
         let mut input = r["input"].clone();
@@ -55,7 +65,7 @@ impl Driver for Claude {
         let inner = !m["parent_tool_use_id"].is_null();
         match m["type"].as_str().unwrap_or_default() {
             "system" => match m["subtype"].as_str().unwrap_or_default() {
-                "init" => vec![Change::Native(text(&m["session_id"]))],
+                "init" => vec![Change::Native(text(&m["session_id"])), Change::Using(text(&m["model"]))],
                 "compact_boundary" => vec![Change::Item(Item::note(&new_id(), "ย่อบทสนทนาก่อนหน้าแล้ว เพื่อให้มีที่ทำงานต่อ"))],
                 "status" => match m["permissionMode"].as_str() { Some("default") => vec![Change::Mode(Mode::Ask)], Some("acceptEdits") => vec![Change::Mode(Mode::Edit)], Some("plan") => vec![Change::Mode(Mode::Plan)], _ => vec![] },
                 _ => vec![],
@@ -67,6 +77,13 @@ impl Driver for Claude {
                 let p = pending(&id, &r);
                 self.asked.insert(id, r);
                 vec![Change::Ask(p)]
+            }
+            "control_response" => {
+                let r = &m["response"];
+                let Some(wanted) = r["request_id"].as_str().and_then(|i| self.wanted.remove(i)) else { return vec![] };
+                if r["subtype"] == "error" { return vec![Change::Kept(self.model.clone(), text(&r["error"]))]; }
+                self.model = Some(wanted);
+                vec![]
             }
             "control_cancel_request" => { let id = text(&m["request_id"]); self.asked.remove(&id); vec![Change::Unask(id)] }
             "result" => {

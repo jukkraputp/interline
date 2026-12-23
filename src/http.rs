@@ -5,7 +5,7 @@ use crate::library::{self, Kind};
 use crate::memory::Settings;
 use crate::paths::{HOME, at, user_home, write_atomic};
 use crate::remote::{self, Remotes};
-use crate::host::{Answer, Hosts, NewTalk, history};
+use crate::host::{Answer, Hosts, NewTalk, history, models};
 use crate::types::{Mode, Agent, Billing, Project, Push, Remote, Source};
 use crate::{accounts, disk, git};
 use anyhow::Result;
@@ -52,6 +52,7 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Say { text: String }
 #[derive(Deserialize)] struct Fork { native: String }
 #[derive(Deserialize)] struct Set { mode: Mode }
+#[derive(Deserialize)] struct Pick { model: String }
 #[derive(Deserialize)] struct At { path: String }
 #[derive(Deserialize)] struct On { on: bool }
 #[derive(Deserialize)] struct Key { key: String }
@@ -79,6 +80,8 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/stop", post(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.stop(&id)?; done() }))
         .route("/api/talks/{id}/answer", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.answer(&id, body::<Answer>(&b)?)?; done() }))
         .route("/api/talks/{id}/mode", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.mode(&id, body::<Set>(&b)?.mode)?; done() }))
+        .route("/api/talks/{id}/model", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.model(&id, body::<Pick>(&b)?.model)?; done() }))
+        .route("/api/accounts/{id}/models", get(|Seg(id): Seg<String>| async move { ok(models::list(&accounts::get(&id)?).await?) }))
         .route("/api/talks/{id}/terminal", post(|State(e): App, Seg(id): Seg<String>| async move { let line = e.hosts.to_terminal(&id)?; ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
         .route("/api/sessions/{id}", get(|State(e): App, Seg(id): Seg<String>| async move {
             let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?;
@@ -114,6 +117,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
             let a = accounts::set_auth(&id, n.billing, n.var.as_deref())?;
             accounts::read_shell(std::slice::from_ref(&a)).await;
             e.remotes.restart(&id);
+            models::forget(&id);
             changed(&e)
         }))
         .route("/api/accounts/{id}/status", get(|Seg(id): Seg<String>| async move { ok(accounts::status(&accounts::get(&id)?).await) }))

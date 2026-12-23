@@ -222,6 +222,10 @@ pub struct Talk {
     pub folder: String,
     pub title: String,
     pub mode: Mode,
+    /// None leaves it to what is set in the CLI.
+    #[serde(default)] pub model: Option<String>,
+    /// The model the CLI says it runs on.
+    #[serde(default)] pub using: Option<String>,
     #[serde(skip_deserializing)] pub state: TalkState,
     /// The CLI's own name for it, once it has one.
     pub native: Option<String>,
@@ -236,6 +240,9 @@ pub struct Talk {
     pub created_at: u64,
     pub last_at: u64,
 }
+/// `id` is what the CLI is given, `full` what it then says it uses.
+#[derive(Debug, Clone, Serialize)]
+pub struct Model { pub id: String, pub full: String, pub name: String, pub about: String }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PendingKind { Command, Edit, Helper, Plan, Question, #[default] Tool }

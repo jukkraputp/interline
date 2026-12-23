@@ -356,6 +356,39 @@ it('copies a Claude Code session that is open elsewhere and leaves it alone', as
   await assert.rejects(api('GET', 'sessions/..%2F..%2Fx'), /ปิดไปแล้ว/);
 });
 
+it('lists the models each CLI offers, and changes a session to another one', async () => {
+  const offers = async (id) => (await api('GET', `accounts/${id}/models`)).map((m) => m.id);
+  const c = await offers('claude'), x = await offers('codex');
+  assert.ok(c.includes('sonnet') && c.includes('haiku') && !c.includes('default'), String(c)); assert.ok(x.length > 1, String(x));
+  models.brain = (m) => ({ text: `on ${m.model}` });
+  const said = async (id) => { await settled(id); return (await items(id)).filter((i) => i.kind === 'text').at(-1).text; };
+  const { id } = await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'hi', model: 'haiku' });
+  assert.match(await said(id), /haiku/); assert.match((await talk(id)).using, /haiku/);
+  await api('PUT', `talks/${id}/model`, { model: 'sonnet' }); await api('POST', `talks/${id}/send`, { text: 'and now' });
+  assert.match(await said(id), /sonnet/); assert.match((await talk(id)).using, /sonnet/);
+  // Kept when the program behind it has gone.
+  await quit(app); [app, port] = await start();
+  await api('POST', `talks/${id}/send`, { text: 'still' }); assert.match(await said(id), /sonnet/);
+  await api('DELETE', `talks/${id}`, {});
+
+  const two = (await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'hi' })).id;
+  assert.equal(await said(two), 'on mock'); assert.equal((await talk(two)).using, 'mock'); assert.equal((await talk(two)).model, null);
+  await api('PUT', `talks/${two}/model`, { model: x[1] }); await api('POST', `talks/${two}/send`, { text: 'and now' });
+  assert.equal(await said(two), `on ${x[1]}`);
+  await api('DELETE', `talks/${two}`, {});
+});
+
+it('brings a playbook that was never changed up to date, and leaves a changed one alone', async () => {
+  const mine = join(home, 'pipelines/build-review.yaml'), old = readFileSync(new URL('../defaults/old/build-review.yaml', import.meta.url), 'utf8');
+  const steps = async () => (await api('GET', 'state')).pipelines.find((p) => p.id === 'build-review').steps.map((s) => `${s.title} ${s.agent}`);
+  assert.deepEqual(await steps(), ['เขียน claude', 'รีวิว codex']);
+  for (const [text, want] of [[old, 'เขียน claude'], [old.replace('max: 3', 'max: 2'), 'เขียน codex']]) {
+    await quit(app); writeFileSync(mine, text); [app, port] = await start();
+    assert.equal((await steps())[0], want);
+  }
+  writeFileSync(mine, readFileSync(new URL('../defaults/pipelines/build-review.yaml', import.meta.url)));
+});
+
 it('shows a plan and starts on it when told to', async () => {
   // The way the model is told to do it: the plan goes into a file of Claude Code's own, and then the tool shows it.
   models.brain = (c) => (c.step === 0 ? { call: ['Write', { file_path: /[^\s"'`\\]+\/plans\/[\w-]+\.md/.exec(c.body)[0], content: '1. first' }] } : c.step === 1 ? { call: ['ExitPlanMode', {}] } : { text: 'on it' });

@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Agent } from './types.ts';
 
 export function ago(t: number): string {
@@ -27,6 +27,23 @@ export const tokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100
 
 export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return <label className="field"><span className="label">{label}</span>{children}{hint && <span className="hint">{hint}</span>}</label>;
+}
+/** A quiet button with a panel. It closes on a choice, on Escape and on a press anywhere else. */
+export function Popover({ label, button, title, up, children }: { label: string; button: ReactNode; title?: string; up?: boolean; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const close = () => { setOpen(false); box.current?.querySelector('button')?.focus(); };
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    addEventListener('pointerdown', away); return () => removeEventListener('pointerdown', away);
+  }, [open]);
+  return (
+    <div className="picker" ref={box} onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.preventDefault(); close(); } }}>
+      <button type="button" className="quiet" aria-expanded={open} aria-haspopup="dialog" aria-label={typeof button === 'string' ? `${label}: ${button}` : undefined} title={title} onClick={() => setOpen(!open)}>{button}</button>
+      {open && <div className={`pop${up ? ' up' : ''}`} role="dialog" aria-label={label}>{children(close)}</div>}
+    </div>
+  );
 }
 /** A button that says it is busy and cannot be pressed twice. */
 export function Action({ run, children, className = '', disabled }: { run: () => Promise<unknown>; children: ReactNode; className?: string; disabled?: boolean }) {

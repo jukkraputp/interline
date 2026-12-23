@@ -2,11 +2,12 @@ import { ArrowUp, Folder } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { AccountStatus, Agent, Found, Mode } from './types.ts';
 import { api, useApp } from './api.ts';
-import { base, cliName } from './bits.tsx';
+import { Popover, base, cliName } from './bits.tsx';
+import { ModelPick, useModels } from './Models.tsx';
 import { MODES, Words } from './Session.tsx';
 import { useSessions } from './Shell.tsx';
 
-interface Last { agent: Agent; folder: string; mode: Mode }
+interface Last { agent: Agent; folder: string; mode: Mode; models: Partial<Record<Agent, string | null>> }
 const KEY = 'interline.last';
 const last = (): Partial<Last> => { try { return JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Last>; } catch { return {}; } };
 
@@ -17,16 +18,20 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
   const [agent, setAgent] = useState<Agent>(was.agent ?? 'claude');
   const [folder, setFolder] = useState(was.folder ?? state.projects[0]?.path ?? state.sessions[0]?.folder ?? '');
   const [mode, setMode] = useState<Mode>(was.mode ?? 'ask');
+  const [models, setModels] = useState<Last['models']>(was.models ?? {});
   const [account, setAccount] = useState('');
   const [busy, setBusy] = useState(false);
   const mine = state.accounts.filter((a) => a.agent === agent), used = mine.find((a) => a.id === account) ?? mine.find((a) => a.id === state.settings.accounts[agent]) ?? mine[0];
+  const { list } = useModels(used?.id);
+  // One remembered from another account, or since retired, is not sent.
+  const picked = models[agent] ?? null, model = picked && list && !list.some((m) => m.id === picked) ? null : picked;
   const s = used && statuses[used.id], out = s && !s.loggedIn;
   const go = async () => {
     if (!text.trim() || busy) return;
     if (!folder) { fail(new Error('เลือกโปรเจกต์ก่อน')); return; }
     setBusy(true);
-    try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, mode })); } catch { /* the choice is only a convenience */ }
-    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder, text, mode }); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
+    try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, mode, models })); } catch { /* the choice is only a convenience */ }
+    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder, text, mode, model }); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
   };
   const open = useSessions().filter((x) => x.state !== 'idle').sort((a, b) => Number(b.state === 'waiting') - Number(a.state === 'waiting'));
   const bare = (['claude', 'codex'] as Agent[]).filter((g) => { const all = state.accounts.filter((a) => a.agent === g && statuses[a.id]); return all.length > 0 && !all.some((a) => statuses[a.id]!.bridge); });
@@ -37,6 +42,7 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
         <Words value={text} onChange={setText} onSend={() => void go()} rows={3} label="งานที่จะให้ทำ" placeholder={`ให้ ${cliName(agent)} ทำอะไร`} />
         <div className="row">
           <span className="pair" role="radiogroup" aria-label="ใช้อะไร">{(['claude', 'codex'] as Agent[]).map((a) => <label key={a}><input type="radio" name="agent" checked={agent === a} onChange={() => { setAgent(a); setAccount(''); }} /><i className={`bead c-${a}`} />{cliName(a)}</label>)}</span>
+          <ModelPick key={used?.id} account={used?.id} value={model} onPick={(m) => setModels({ ...models, [agent]: m })} />
           <Picker folder={folder} onPick={setFolder} />
           <select aria-label="ทำได้แค่ไหนโดยไม่ต้องถาม" value={mode} onChange={(e) => setMode(e.target.value as Mode)}>{MODES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
           {mine.length > 1 && <select aria-label="บัญชี" value={used?.id} onChange={(e) => setAccount(e.target.value)}>{mine.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}</select>}
@@ -54,29 +60,19 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
 
 /** Projects first, then other git folders on this computer. A path can be pasted. */
 function Picker({ folder, onPick }: { folder: string; onPick: (p: string) => void }) {
+  return <Popover label="เลือกโปรเจกต์" title={folder} button={<><Folder aria-hidden="true" /><span>{folder ? base(folder) : 'เลือกโปรเจกต์'}</span></>}>{(close) => <Folders folder={folder} onPick={(p) => { onPick(p); close(); }} />}</Popover>;
+}
+function Folders({ folder, onPick }: { folder: string; onPick: (p: string) => void }) {
   const { state } = useApp();
-  const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [found, setFound] = useState<Found[]>([]);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    api<Found[]>('GET', 'projects/found').then(setFound, () => {});
-    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    addEventListener('pointerdown', away); return () => removeEventListener('pointerdown', away);
-  }, [open]);
+  useEffect(() => { api<Found[]>('GET', 'projects/found').then(setFound, () => {}); }, []);
   const short = (p: string) => (p.startsWith(`${state.userHome}/`) ? `~${p.slice(state.userHome.length)}` : p);
   const typed = q.trim(), path = /^(\/|~\/|[A-Za-z]:\\)/.test(typed) ? typed.replace(/^~/, state.userHome) : '';
   const all = [...new Set([...state.projects.map((p) => p.path), ...state.talks.map((t) => t.folder), ...state.sessions.map((s) => s.folder), ...found.map((f) => f.path)])];
   const match = [...(path && !all.includes(path) ? [path] : []), ...all.filter((p) => typed.toLowerCase().split(/\s+/).every((w) => short(p).toLowerCase().includes(w) || p.toLowerCase().includes(w)))].slice(0, 40);
-  const pick = (p: string) => { onPick(p); setOpen(false); setQ(''); };
-  return (
-    <div className="picker" ref={box} onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.preventDefault(); setOpen(false); box.current?.querySelector('button')?.focus(); } }}>
-      <button type="button" className="quiet" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)} title={folder}><Folder aria-hidden="true" /><span>{folder ? base(folder) : 'เลือกโปรเจกต์'}</span></button>
-      {open && <div className="pop" role="dialog" aria-label="เลือกโปรเจกต์">
-        <input autoFocus type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นชื่อ หรือวาง path" aria-label="ค้นโปรเจกต์" spellCheck={false} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (match[0]) pick(match[0]); } }} />
-        <ul>{match.map((p) => <li key={p}><button type="button" onClick={() => pick(p)} aria-current={p === folder || undefined}><span>{base(p)}<small>{short(p)}</small></span></button></li>)}{!match.length && <li className="muted">ไม่เจอ วาง path ของโฟลเดอร์ได้เลย</li>}</ul>
-      </div>}
-    </div>
-  );
+  return <>
+    <input autoFocus type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นชื่อ หรือวาง path" aria-label="ค้นโปรเจกต์" spellCheck={false} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (match[0]) onPick(match[0]); } }} />
+    <ul>{match.map((p) => <li key={p}><button type="button" onClick={() => onPick(p)} aria-current={p === folder || undefined}><span>{base(p)}<small>{short(p)}</small></span></button></li>)}{!match.length && <li className="muted">ไม่เจอ วาง path ของโฟลเดอร์ได้เลย</li>}</ul>
+  </>;
 }

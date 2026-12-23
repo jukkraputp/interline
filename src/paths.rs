@@ -29,7 +29,7 @@ pub fn write_atomic(file: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Creates ~/.interline on first use. Files that exist are never overwritten.
+/// Creates ~/.interline on first use. Files that the person has changed are never overwritten.
 pub fn ensure_home() -> Result<()> {
     for d in ["", "accounts", "runs", "helpers"] { private_dir(&at(d))?; }
     for kind in ["roles", "pipelines"] {
@@ -37,6 +37,12 @@ pub fn ensure_home() -> Result<()> {
         if dir.read_dir().is_ok_and(|mut d| d.next().is_some()) { continue; }
         fs::create_dir_all(&dir)?;
         for f in DEFAULTS.get_dir(kind).into_iter().flat_map(|d| d.files()) { fs::write(HOME.join(f.path()), f.contents())?; }
+    }
+    // A default that has changed since reaches those who left theirs as it came.
+    for old in DEFAULTS.get_dir("old").into_iter().flat_map(|d| d.files()) {
+        let Some(name) = old.path().file_name() else { continue };
+        let (mine, new) = (at("pipelines").join(name), DEFAULTS.get_file(Path::new("pipelines").join(name)));
+        if let Some(new) = new && fs::read(&mine).is_ok_and(|t| t == old.contents()) { fs::write(&mine, new.contents())?; }
     }
     let put = |name: &str, text: &[u8]| -> Result<()> { let p = at(name); if !p.exists() { fs::write(p, text)?; } Ok(()) };
     put("rules.md", DEFAULTS.get_file("rules.md").map_or(b"" as &[u8], |f| f.contents()))?;

@@ -120,9 +120,11 @@ export type Mode = 'ask' | 'edit' | 'plan';
 export interface Question { id: string; text: string; many: boolean; secret: boolean; options: { label: string; about: string }[] }
 /** Something a session waits for the person to decide. `always` is what "do not ask again" would cover. */
 export interface Pending { id: string; kind: 'command' | 'edit' | 'helper' | 'plan' | 'question' | 'tool'; title: string; detail: string; why: string; always: string | null; questions: Question[] }
+/** `id` is what the CLI is given, `full` what it then says it uses. */
+export interface Model { id: string; full: string; name: string; about: string }
 /** A session run from this page. */
 export interface Talk {
-  id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
+  id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
   pending: Pending[]; doing: string | null; pid: number | null; error: string | null; createdAt: number; lastAt: number;
 }
 export interface Item { id: string; at: number; kind: 'user' | 'text' | 'step' | 'note'; text: string; tool: string; detail: string; output: string; state: 'running' | 'done' | 'failed' }
