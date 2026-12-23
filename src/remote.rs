@@ -44,10 +44,7 @@ impl Remotes {
         self.save()?;
         self.tell();
         if s.remote.agent == Agent::Codex {
-            let a = accounts::get(&s.remote.account)?;
-            let mut c = proc::command(bin(Agent::Codex), &HOME, &env_for(&a));
-            c.args(["remote-control", "stop"]);
-            let _ = tokio::time::timeout(Duration::from_secs(30), proc::run(c, Keep::Tail(2000))).await;
+            codex_stop(&accounts::get(&s.remote.account)?).await;
         }
         Ok(())
     }
@@ -141,22 +138,37 @@ impl Remotes {
     /// Codex keeps its own background program. This starts it and looks in on it.
     async fn codex(&self, key: &str, r: &Remote, stop: &CancellationToken) -> Result<String> {
         let a = accounts::get_for(&r.account, Agent::Codex)?;
-        let mut c = proc::command(bin(Agent::Codex), &HOME, &env_for(&a));
-        c.args(["remote-control", "start"]);
-        // The first start copies a whole Codex into the account's folder.
-        let d = tokio::select! {
-            () = stop.cancelled() => return Ok(String::new()),
-            d = tokio::time::timeout(Duration::from_secs(180), proc::run(c, Keep::Tail(4000))) => d.context("codex remote-control start ไม่ตอบใน 3 นาที")?.map_err(|e| missing_any(e, Agent::Codex))?,
-        };
-        if d.code != 0 { return Ok(plain(&format!("{}\n{}", d.out, d.err))); }
-        let mut lost = 0;
+        let since = crate::bridge::now() / 1000;
+        // One that is already up stays up. Starting over would only drop its connection.
+        let up = codex_call(&a, "remoteControl/status/read", json!({})).await.is_ok_and(|v| v["status"] != "disabled");
+        if !up {
+            let mut c = proc::command(bin(Agent::Codex), &HOME, &env_for(&a));
+            c.args(["remote-control", "start"]);
+            // The first start copies a whole Codex into the account's folder.
+            let d = tokio::select! {
+                () = stop.cancelled() => return Ok(String::new()),
+                d = tokio::time::timeout(Duration::from_secs(180), proc::run(c, Keep::Tail(4000))) => d.context("codex remote-control start ไม่ตอบใน 3 นาที")?.map_err(|e| missing_any(e, Agent::Codex))?,
+            };
+            let said = without_progress(&plain(&format!("{}\n{}", d.out, d.err)));
+            // It also gives up when the first try to connect fails, though the program goes on trying by itself.
+            if d.code != 0 && !said.contains("Remote control is enabled on") { return Ok(said); }
+        }
+        let (mut lost, mut why) = (0, String::new());
         loop {
             match codex_call(&a, "remoteControl/status/read", json!({})).await {
                 Ok(v) if v["status"] == "connected" => { lost = 0; self.set(key, RemoteState::On, &format!("เปิดอยู่ในชื่อ {}", v["serverName"].as_str().unwrap_or("เครื่องนี้")), None); }
-                Ok(v) => { lost += 1; self.set(key, RemoteState::Starting, &format!("สถานะ {}", v["status"].as_str().unwrap_or("ไม่ทราบ")), None); }
+                Ok(v) => {
+                    lost += 1;
+                    if v["status"] == "errored" { why = codex_reason(&a, since).await.unwrap_or(why); }
+                    self.set(key, RemoteState::Starting, if why.is_empty() { "กำลังต่อกับ OpenAI" } else { &why }, None);
+                }
                 Err(e) => { lost += 1; if lost > 2 { return Err(e); } }
             }
-            if lost > 10 { return Ok("ต่อกับ OpenAI ไม่ได้".into()); }
+            if lost > 10 || needs_person(&why, Agent::Codex).is_some() {
+                // The next try starts from nothing, with whatever login there is by then.
+                codex_stop(&a).await;
+                return Ok(if why.is_empty() { "Codex ต่อกับ OpenAI ไม่ได้ และไม่ได้บอกเหตุผล".into() } else { why });
+            }
             self.bridge.memory.host(key, &format!("รีโมต Codex: {}", a.label), codex_pid(&a));
             tokio::select! { () = stop.cancelled() => return Ok(String::new()), () = tokio::time::sleep(Duration::from_secs(if lost > 0 { 3 } else { 30 })) => {} }
         }
@@ -218,6 +230,7 @@ const ACCOUNT: &str = "account: ";
 /// Problems that trying again cannot fix, and where the person fixes them.
 fn needs_person(said: &str, agent: Agent) -> Option<(Need, String)> {
     if let Some(p) = said.strip_prefix(ACCOUNT) { return Some((Need::Account, p.into())); }
+    if agent == Agent::Codex && ["OpenAI ให้เปิดการยืนยันตัวตน", "บัญชีนี้ต้องล็อกอินด้วย ChatGPT", "OpenAI ไม่ให้บัญชีนี้"].iter().any(|k| said.starts_with(k)) { return Some((Need::Account, said.into())); }
     let s = said.to_lowercase();
     let any = |w: &[&str]| w.iter().any(|w| s.contains(w));
     let last = proc::tail(said.trim(), 400);
@@ -249,6 +262,44 @@ fn find_url(s: &str) -> Option<String> {
     let u: String = s[from..].chars().take_while(|c| !c.is_whitespace() && !"\"'<>│|".contains(*c)).collect();
     // Without something after it, the line may still be on its way.
     (s[from + u.len()..].chars().next().is_some()).then_some(u)
+}
+
+async fn codex_stop(a: &Account) {
+    let mut c = proc::command(bin(Agent::Codex), &HOME, &env_for(a));
+    c.args(["remote-control", "stop"]);
+    let _ = tokio::time::timeout(Duration::from_secs(30), proc::run(c, Keep::Tail(2000))).await;
+}
+/// Codex reports its progress as lines of JSON, which mean nothing to a person.
+fn without_progress(s: &str) -> String { s.lines().filter(|l| !l.trim_start().starts_with("{\"")).collect::<Vec<_>>().join("\n").trim().to_string() }
+
+/// Codex says only that "the connection is errored". Why is in its own log, a small database that the
+/// `sqlite3` of macOS can read.
+async fn codex_reason(a: &Account, since: u64) -> Option<String> {
+    let version = |p: &Path| p.file_name()?.to_str()?.strip_prefix("logs_")?.strip_suffix(".sqlite")?.parse::<u32>().ok();
+    let log = std::fs::read_dir(accounts::home(a)).ok()?.flatten().map(|d| d.path()).filter(|p| version(p).is_some()).max_by_key(|p| version(p))?;
+    let mut c = proc::command("sqlite3", &HOME, &vec![]);
+    c.args(["-readonly", "-noheader", "-cmd", ".timeout 1000"]).arg(log).arg(format!("select feedback_log_body from logs where ts >= {since} and level in ('WARN','ERROR') and target like '%remote_control%' and feedback_log_body like '%error=%' order by id desc limit 1"));
+    let d = tokio::time::timeout(Duration::from_secs(5), proc::run(c, Keep::Head(8000))).await.ok()?.ok()?;
+    if d.code == 0 { explain(&d.out) } else { None }
+}
+/// What went wrong, out of one line of that log, with what to do about the causes that are known.
+fn explain(line: &str) -> Option<String> {
+    let from = line.find("error=")? + 6;
+    let rest = &line[from..];
+    let raw = proc::clip(rest[..[" error_kind=", " reconnect_attempt="].iter().filter_map(|k| rest.find(k)).min().unwrap_or(rest.len())].trim(), 400);
+    let s = raw.to_lowercase();
+    let known = if s.contains("multi-factor") || s.contains("mfa") {
+        "OpenAI ให้เปิดการยืนยันตัวตนหลายขั้น (MFA) ในบัญชี ChatGPT ก่อนใช้รีโมต เปิดแล้วกดล็อกอินใหม่"
+    } else if s.contains("409") || s.contains("already online") {
+        "OpenAI บอกว่าเครื่องนี้ต่อรีโมตอยู่แล้ว อาจเป็นแอพ ChatGPT บน Mac หรือการต่อครั้งก่อนที่ยังไม่หมดอายุ ถ้าเปิดรีโมตในแอพ ChatGPT ไว้ ให้ใช้อันนั้นและปิดอันนี้"
+    } else if s.contains("requires chatgpt authentication") {
+        "บัญชีนี้ต้องล็อกอินด้วย ChatGPT ไม่ใช่ API key"
+    } else if s.contains("403") || s.contains("401") {
+        "OpenAI ไม่ให้บัญชีนี้ใช้รีโมต ลองล็อกอินใหม่ ถ้าเป็นบัญชีของทีม ผู้ดูแลอาจต้องเปิดให้ก่อน"
+    } else if s.contains("timed out") || s.contains("dns") || s.contains("connect error") || s.contains("proxy") || s.contains("503") || s.contains("502") {
+        "ต่อกับ chatgpt.com ไม่ได้ เช็กเน็ต VPN และ proxy"
+    } else { "Codex ต่อกับ OpenAI ไม่ได้" };
+    Some(format!("{known}\nCodex บอกว่า: {raw}"))
 }
 
 /// Asks the background Codex one question. `app-server proxy` only passes bytes along, and the
@@ -331,6 +382,17 @@ mod tests {
         assert!(needs_person("Error: You must be logged in to use Remote Control.", Agent::Claude).is_some());
         assert!(needs_person("Workspace not trusted", Agent::Claude).is_some_and(|(n, _)| n == Need::Terminal));
         assert!(needs_person("network unreachable", Agent::Claude).is_none());
+    }
+    #[test]
+    fn says_why_codex_cannot_connect() {
+        let line = |e: &str| format!("failed to connect to app-server remote control websocket websocket_url=wss://chatgpt.com/x server_name=vm error={e} error_kind=Other reconnect_attempt=5 has_enrollment=false");
+        let mfa = explain(&line("remote control server enrollment failed at `https://chatgpt.com/enroll`: HTTP 403 Forbidden, body: {\"detail\":\"Multi-factor authentication required\"}")).unwrap();
+        assert!(mfa.contains("MFA") && !mfa.contains("reconnect_attempt"));
+        assert_eq!(needs_person(&mfa, Agent::Codex).unwrap().0, Need::Account);
+        let busy = explain(&line("HTTP error: 409 Conflict {\"detail\":\"Remote app server already online\"}")).unwrap();
+        assert!(busy.contains("ต่อรีโมตอยู่แล้ว") && needs_person(&busy, Agent::Codex).is_none(), "this one can pass by itself");
+        assert_eq!(explain("connected"), None);
+        assert_eq!(without_progress("{\"timestampMs\":1}\n{\"stage\":\"pid_write\"}\nError: no"), "Error: no");
     }
     #[tokio::test]
     async fn speaks_enough_websocket() {

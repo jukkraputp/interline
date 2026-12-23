@@ -63,7 +63,7 @@ input[type='checkbox'], input[type='radio'] { width: auto; accent-color: var(--a
 .settings[open] > :not(summary) { margin-top: 1rem; }
 .settings summary { color: var(--soft); width: fit-content; }
 .path { font-size: .875rem; overflow-wrap: anywhere; }
-.pre { white-space: pre-wrap; }
+.pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .what { min-width: 0; } .what b { display: block; font-weight: 600; } .what small { display: block; overflow-wrap: anywhere; }
 
