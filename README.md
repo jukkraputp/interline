@@ -18,7 +18,7 @@ It does five things:
 
 Everything stays between this computer and the CLIs you signed in to. The one thing Interline itself asks the internet is whether there is a newer version. In `~/.interline` it keeps the jobs and reports that cross the bridge, and for each session you run from its page the folder and the first line of your request. The conversations themselves stay in the CLIs' own records, which Interline reads to show them. You can turn that off for sessions opened elsewhere. The settings page and the command line are in Thai.
 
-> **Status:** tested on Linux with Claude Code 2.1.357 and Codex 0.180.0, against fake model APIs. MACSTATUS Remote access has not been tried with real accounts, and neither has starting at login.
+> **Status:** tested on macOS and Linux with Claude Code 2.1.357 and Codex 0.180.0, against fake model APIs. Remote access has not been tried with real accounts, and neither has starting at login.
 
 ## Install
 

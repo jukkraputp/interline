@@ -36,7 +36,7 @@ jobs:
           codex --version
       - name: Build
         run: cargo build --locked
-      - name: The app opens, answers, shows its window and quits
+      - name: The app opens, answers and quits
         run: |
           target/debug/interline app
           for i in $(seq 60); do curl -fs http://127.0.0.1:4517/api/version && break; sleep 1; done
