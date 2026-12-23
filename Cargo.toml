@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.95"
 description = "A bridge between Claude Code and Codex, each used through its own app"
 repository = "https://github.com/jukkraputp/interline"
+license = "MIT"
 publish = false
 
 [[bin]]

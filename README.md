@@ -129,4 +129,4 @@ cd web && npm install && npm run build                # after changing the page,
 
 Run these after upgrading either CLI. Two things may change without notice: Claude Code's `--permission-prompt-tool stdio`, which its documentation does not explain, and Codex's `remoteControl/*`, which is still an experimental API.
 
-A personal project, not affiliated with Anthropic or OpenAI. The fonts and libraries in the page keep their own licenses: see `web/THIRD_PARTY_LICENSES.txt`.
+[MIT](LICENSE). A personal project, not affiliated with Anthropic or OpenAI. The fonts and libraries in the page keep their own licenses: see `web/THIRD_PARTY_LICENSES.txt`.

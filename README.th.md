@@ -127,4 +127,4 @@ cd web && npm install && npm run build              # แก้หน้าเ�
 
 ทดสอบกับ Claude Code 2.1.357 และ Codex 0.180.0 บน Linux ยังไม่เคยรันบน macOS และรีโมตยังไม่เคยลองกับบัญชีจริง
 
-โปรเจกต์ส่วนตัว ไม่เกี่ยวข้องกับ Anthropic หรือ OpenAI ฟอนต์และไลบรารีในหน้าเว็บอยู่ภายใต้สัญญาอนุญาตของตัวเอง ดูที่ `web/THIRD_PARTY_LICENSES.txt`
+สัญญาอนุญาต [MIT](LICENSE) โปรเจกต์ส่วนตัว ไม่เกี่ยวข้องกับ Anthropic หรือ OpenAI ฟอนต์และไลบรารีในหน้าเว็บอยู่ภายใต้สัญญาอนุญาตของตัวเอง ดูที่ `web/THIRD_PARTY_LICENSES.txt`
