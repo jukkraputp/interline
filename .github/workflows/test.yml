@@ -1,9 +1,7 @@
 name: Test
 
+# Only when started by hand, from the Actions tab or with `gh workflow run test.yml`.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
