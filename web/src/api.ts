@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import type { Account, Ask, Memory, Pipeline, Project, Push, RemoteStatus, Role, Settings } from './types.ts';
+import type { Account, Ask, Memory, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings } from './types.ts';
 
 export interface AppState {
-  home: string; userHome: string; mac: boolean; asks: Ask[]; remotes: RemoteStatus[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
+  home: string; userHome: string; mac: boolean; asks: Ask[]; runs: Run[]; remotes: RemoteStatus[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
   broken: { kind: string; id: string; source: string; error: string }[];
 }
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
@@ -34,6 +34,7 @@ export function useAppState(): { app: App | null; error: string; notice: { text:
       if (m.t === 'library') void reload();
       if (m.t === 'memory') setState((s) => s && { ...s, memory: m.memory });
       if (m.t === 'remotes') setState((s) => s && { ...s, remotes: m.remotes });
+      if (m.t === 'run') setState((s) => s && { ...s, runs: s.runs.some((r) => r.id === m.run.id) ? s.runs.map((r) => (r.id === m.run.id ? m.run : r)) : [m.run, ...s.runs] });
       if (m.t === 'ask') setState((s) => s && { ...s, asks: s.asks.some((a) => a.id === m.ask.id) ? s.asks.map((a) => (a.id === m.ask.id ? m.ask : a)) : [m.ask, ...s.asks] });
     };
     return () => es.close();

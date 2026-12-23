@@ -100,9 +100,15 @@ export interface Found { name: string; path: string; used: Agent | null; at: num
 export type AskStatus = 'queued' | 'running' | 'done' | 'failed' | 'stopped';
 /** One job that a session handed to a helper through the bridge. */
 export interface Ask {
-  id: string; from: string; agent: Agent; account: string; role: string | null; model: string | null; access: Access; folder: string; task: string;
+  id: string; from: string; run?: string | null; step?: string | null; agent: Agent; account: string; role: string | null; model: string | null; access: Access; folder: string; task: string;
   status: AskStatus; activity: string; output: string; session: string | null; branch: string | null; changed: string; blocked: string[];
   usage: { input: number; cached: number; output: number } | null; peakMb: number | null; startedAt: number; endedAt: number | null;
+}
+/** A session that has the bridge. What it does by itself is not known here. */
+export interface Run {
+  id: string; from: string; agent: Agent; folder: string; openedAt: number; closedAt: number | null; used: boolean;
+  playbook: { id: string; name: string; steps: Step[]; at: number } | null;
+  marks: { step: string; at: number }[];
 }
 export interface Remote { agent: Agent; account: string; path?: string | null; spawn: 'same-dir' | 'worktree' }
 export interface RemoteStatus extends Remote { key: string; state: 'starting' | 'on' | 'you' | 'retrying'; detail: string; url: string | null; need: 'terminal' | 'account' | 'update' | null }
@@ -119,4 +125,4 @@ export interface Memory {
 }
 export interface DiskEstimate { worktreeMb: number; filesMb: number; ignoredMb: number; claudeWorktreesMb: number }
 
-export type Push = { t: 'ask'; ask: Ask } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' };
+export type Push = { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' };

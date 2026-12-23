@@ -1,8 +1,7 @@
-import { useState } from 'react';
-import type { Ask, RemoteStatus } from './types.ts';
-import { api, useApp } from './api.ts';
-import { Action, Markdown, ago, ram, tokens, took } from './bits.tsx';
+import type { RemoteStatus } from './types.ts';
+import { useApp } from './api.ts';
 import { agentName } from './LineMap.tsx';
+import { Now } from './Routes.tsx';
 
 export const REMOTE: Record<RemoteStatus['state'], string> = { starting: 'กำลังเปิด', on: 'เปิดอยู่', you: 'รอคุณ', retrying: 'หลุด กำลังลองใหม่' };
 
@@ -55,42 +54,11 @@ export function Overview({ bridged }: { bridged: { claude: boolean; codex: boole
       {!state.remotes.length && <p className="queued">ยังไม่ได้เปิดรีโมต Claude เปิดทีละโปรเจกต์ ส่วน Codex เปิดทั้งบัญชี <span className="row"><a className="button" href="#/projects">เปิดรีโมต Claude</a><a className="button" href="#/accounts">เปิดรีโมต Codex</a></span></p>}
       {you.map((r) => <p key={r.key} className="queued"><span><b>รีโมต {agentName(r.agent)} รอคุณ</b><br />{r.detail}</span><a className="button" href={r.agent === 'claude' ? '#/projects' : '#/accounts'}>ไปแก้</a></p>)}
 
+      <Now />
       <section className="entry">
         <h2>ลองพิมพ์ในแอพของแต่ละเจ้า</h2>
         <ul className="try">{TRY.map((t) => <li key={t}>{t}</li>)}</ul>
       </section>
-      <section className="entry">
-        <h2>งานที่ข้ามสะพาน</h2>
-        {!state.asks.length && <p className="muted">ยังไม่มี งานจะขึ้นที่นี่เมื่อ session ฝั่งหนึ่งเรียกอีกฝั่ง</p>}
-        {state.asks.map((a) => <AskRow key={a.id} a={a} />)}
-      </section>
     </main>
-  );
-}
-
-const ASK = { queued: 'รอคิว', running: 'กำลังทำ', done: 'เสร็จ', failed: 'ไม่สำเร็จ', stopped: 'หยุดแล้ว' } as const;
-const TONE = { queued: 'waiting', running: 'running', done: 'merged', failed: 'failed', stopped: 'stopped' } as const;
-function AskRow({ a }: { a: Ask }) {
-  const { state, fail } = useApp();
-  const [open, setOpen] = useState(false);
-  const from = state.accounts.find((x) => x.id === a.from), busy = a.status === 'queued' || a.status === 'running';
-  const now = state.memory.items.find((i) => i.key === a.id);
-  return (
-    <details className="askrow" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>
-        <span className="hop"><i className={`bead c-${from?.agent ?? 'shell'}`} /><i className="wire" /><i className={`bead c-${a.agent} ${busy ? 't-running' : ''}`} /></span>
-        <span className="what"><b>{a.task.split('\n')[0]}</b><small>{[`${from ? agentName(from.agent) : a.from} เรียก ${agentName(a.agent)}`, a.role, a.folder.split(/[\\/]/).pop(), a.endedAt ? `${took(a.startedAt, a.endedAt)}, ${ago(a.endedAt)}` : a.activity || 'กำลังเริ่ม', now && ram(now.currentMb)].filter(Boolean).join(', ')}</small></span>
-        <span className={`status s-${TONE[a.status]}`}>{ASK[a.status]}</span>
-      </summary>
-      {open && <div className="askbody">
-        {busy && <div className="row">{a.status === 'queued' && <Action run={() => api('POST', `asks/${a.id}/start`, {}).catch(fail)}>เริ่มเลย ไม่ต้องรอ</Action>}<Action run={() => api('POST', `asks/${a.id}/stop`, {}).catch(fail)}>หยุดผู้ช่วยตัวนี้</Action></div>}
-        <h3>โจทย์ที่ส่งไป</h3><div className="paper"><Markdown text={a.task} /></div>
-        {a.output && <><h3>{a.status === 'failed' ? 'สาเหตุ' : 'รายงานกลับ'}</h3><div className="paper"><Markdown text={a.output} /></div></>}
-        {a.branch && <p>งานอยู่ที่ branch <code>{a.branch}</code></p>}
-        {a.changed && <><h3>ไฟล์ที่เปลี่ยน</h3><pre className="log">{a.changed}</pre></>}
-        {a.blocked.length > 0 && <><h3>สิ่งที่ผู้ช่วยทำเองไม่ได้ ส่งกลับให้ session หลัก</h3><pre className="log">{a.blocked.join('\n')}</pre></>}
-        <p className="muted">{[a.access === 'write' ? 'แก้ไฟล์ได้' : 'อ่านอย่างเดียว', state.accounts.find((x) => x.id === a.account)?.label, a.model, a.usage && `${tokens(a.usage.input + a.usage.output)} token`, a.peakMb && `RAM สูงสุด ${ram(a.peakMb)}`].filter(Boolean).join(', ')}</p>
-      </div>}
-    </details>
   );
 }

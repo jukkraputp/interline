@@ -17,7 +17,7 @@ use crate::types::*;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,6 +26,9 @@ use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 const KEPT: usize = 100;
+const RUNS_KEPT: usize = 60;
+/// What a session says as its step once a playbook is finished.
+pub const DONE: &str = "done";
 
 pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64) }
 pub fn new_id() -> String {
@@ -48,15 +51,22 @@ pub struct AskArgs {
     pub account: Option<String>,
     pub session: Option<String>,
     pub diff_from: Option<String>,
+    pub step: Option<String>,
     #[serde(default)] pub isolated: bool,
 }
+/// The session a call came from.
+#[derive(Debug, Clone, Default)]
+pub struct Caller { pub run: String, pub cwd: String }
 #[derive(Debug, Default, Deserialize)]
-pub struct PlaybookArgs { pub name: Option<String>, pub folder: Option<String> }
+pub struct PlaybookArgs { pub name: Option<String>, pub folder: Option<String>, pub step: Option<String> }
 
 pub struct Bridge {
     pub memory: Memory,
     bus: broadcast::Sender<Arc<str>>,
     asks: Mutex<VecDeque<Ask>>,
+    runs: Mutex<VecDeque<Run>>,
+    /// Sessions whose line to here is open right now.
+    here: Mutex<HashSet<String>>,
     live: Mutex<HashMap<String, CancellationToken>>,
     settings: Mutex<Settings>,
 }
@@ -80,9 +90,11 @@ impl Bridge {
         for d in std::fs::read_dir(at("helpers")).into_iter().flatten().flatten() { let _ = std::fs::remove_dir_all(d.path()); }
         let mut asks: VecDeque<Ask> = std::fs::read_to_string(at("history.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         for a in asks.iter_mut().filter(|a| matches!(a.status, AskStatus::Queued | AskStatus::Running)) { a.status = AskStatus::Stopped; a.activity.clear(); a.ended_at = Some(now()); }
+        let mut runs: VecDeque<Run> = std::fs::read_to_string(at("sessions.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        for r in runs.iter_mut().filter(|r| r.closed_at.is_none()) { r.closed_at = Some(now()); } // one that is still open says so again
         let peaks: Vec<_> = asks.iter().rev().filter_map(|a| Some((a.agent.id(), a.peak_mb?))).collect();
         let settings = std::fs::read_to_string(at("bridge.yaml")).ok().and_then(|t| serde_yaml_ng::from_str(&t).ok()).unwrap_or_default();
-        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), live: Mutex::default(), settings: Mutex::new(settings) })
+        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), live: Mutex::default(), settings: Mutex::new(settings) })
     }
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> { self.bus.subscribe() }
     pub fn push(&self, m: &Push) {
@@ -90,6 +102,26 @@ impl Bridge {
         if let Ok(s) = serde_json::to_string(m) { let _ = self.bus.send(s.into()); }
     }
     pub fn asks(&self) -> Vec<Ask> { self.asks.lock().unwrap().iter().cloned().collect() }
+    pub fn runs(&self) -> Vec<Run> { self.runs.lock().unwrap().iter().cloned().collect() }
+    /// Changes what is known about a session, which may be the first time it is heard of.
+    fn change_run(&self, from: &Account, c: &Caller, f: impl FnOnce(&mut Run)) {
+        if c.run.is_empty() || c.run.len() > 64 { return; }
+        let mut all = self.runs.lock().unwrap();
+        if !all.iter().any(|r| r.id == c.run) {
+            all.push_front(Run { id: c.run.clone(), from: from.id.clone(), agent: from.agent, folder: c.cwd.clone(), opened_at: now(), closed_at: None, used: false, playbook: None, marks: vec![] });
+        }
+        let r = all.iter_mut().find(|r| r.id == c.run).expect("just added");
+        f(r);
+        self.push(&Push::Run { run: r });
+        all.retain(|r| r.used || r.closed_at.is_none());
+        all.truncate(RUNS_KEPT);
+        let used: Vec<&Run> = all.iter().filter(|r| r.used).collect();
+        if let Err(e) = serde_json::to_string(&used).map_err(Into::into).and_then(|t| write_atomic(&at("sessions.json"), &t)) { eprintln!("บันทึกประวัติ session ไม่ได้: {e}"); }
+    }
+    pub fn opened(&self, from: &Account, c: &Caller) { self.here.lock().unwrap().insert(c.run.clone()); self.change_run(from, c, |r| r.closed_at = None); }
+    pub fn closed(&self, from: &Account, c: &Caller) { self.here.lock().unwrap().remove(&c.run); self.change_run(from, c, |r| r.closed_at = Some(now())); }
+    /// After a call: a session that never said it was open may be gone already.
+    pub fn after_call(&self, from: &Account, c: &Caller) { if !self.here.lock().unwrap().contains(&c.run) { self.change_run(from, c, |r| r.closed_at = Some(now())); } }
     pub fn settings(&self) -> Settings { self.settings.lock().unwrap().clone() }
     pub fn set_settings(&self, s: Settings) -> Result<()> {
         for (agent, id) in &s.accounts { accounts::get_for(id, *agent)?; }
@@ -112,18 +144,29 @@ impl Bridge {
         if let Err(e) = serde_json::to_string(&all).map_err(Into::into).and_then(|t| write_atomic(&at("history.json"), &t)) { eprintln!("บันทึกประวัติไม่ได้: {e}"); }
     }
 
-    pub async fn playbook(&self, from: &Account, a: PlaybookArgs) -> Result<String> {
+    pub async fn playbook(&self, from: &Account, c: &Caller, a: PlaybookArgs) -> Result<String> {
         let root = match &a.folder { Some(f) => git::inspect(f).await.ok().map(|r| r.root), None => None };
         let lib = library::load(root.as_deref().map(Path::new));
         let Some(name) = a.name.filter(|n| !n.trim().is_empty()) else { return Ok(playbook::list(&lib.pipelines, &lib.roles)) };
         let want = name.trim().to_lowercase();
         let p = lib.pipelines.iter().find(|p| p.id == want || p.name.to_lowercase() == want).ok_or_else(|| user(format!("There is no playbook \"{name}\".\n{}", playbook::list(&lib.pipelines, &lib.roles))))?;
+        if let Some(step) = a.step.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if step != DONE && !p.steps.iter().any(|s| s.id() == step) { return Err(user(format!("\"{}\" has no step \"{step}\". Its steps: {}, and {DONE} at the end.", p.name, p.steps.iter().map(Step::id).collect::<Vec<_>>().join(", ")))); }
+            self.change_run(from, c, |r| {
+                r.used = true;
+                if r.playbook.as_ref().is_none_or(|b| b.id != p.id) { r.playbook = Some(book(p)); r.marks.clear(); }
+                r.marks.push(Mark { step: step.into(), at: now() });
+                if r.marks.len() > 200 { r.marks.remove(0); }
+            });
+            return Ok("Noted. Go on.".into());
+        }
+        self.change_run(from, c, |r| { r.used = true; r.playbook = Some(book(p)); r.marks = p.steps.first().map(|s| Mark { step: s.id().into(), at: now() }).into_iter().collect(); if let Some(f) = &root { r.folder.clone_from(f); } });
         let test = library::load_projects().into_iter().find(|p| Some(&p.path) == root.as_ref()).map(|p| p.test).unwrap_or_default();
         Ok(playbook::write(p, &lib.roles, from.agent, &test))
     }
 
     /// Runs one job to its end. `tell` gets a line whenever the helper does something new.
-    pub async fn ask(self: &Arc<Self>, from: &Account, a: AskArgs, tell: mpsc::Sender<String>, stop: CancellationToken) -> Result<String> {
+    pub async fn ask(self: &Arc<Self>, from: &Account, c: &Caller, a: AskArgs, tell: mpsc::Sender<String>, stop: CancellationToken) -> Result<String> {
         if a.task.trim().is_empty() { return Err(user("`task` is empty.")); }
         // Going on with an earlier helper means its account, and unless told otherwise its rights.
         let earlier = match &a.session {
@@ -158,16 +201,17 @@ impl Bridge {
             prompt += &format!("\n\n<diff from=\"{base}\">\n{}\n</diff>{}", if d.trim().is_empty() { "(nothing changed)" } else { d.trim() }, if d.len() >= MAX { "\nThe diff is cut here. Read the files for the rest." } else { "" });
         }
 
-        let id = new_id();
+        let (id, folder_name) = (new_id(), repo.as_ref().map_or_else(|| folder.to_string_lossy().into_owned(), |r| r.root.clone()));
         {
             let mut all = self.asks.lock().unwrap();
             all.push_front(Ask {
-                id: id.clone(), from: from.id.clone(), agent, account: account.id.clone(), role: role_id.clone(), model: a.model.clone(), access, folder: folder.to_string_lossy().into_owned(),
+                id: id.clone(), from: from.id.clone(), run: Some(c.run.clone()).filter(|r| !r.is_empty()), step: a.step.clone().map(|s| clip(s.trim(), 60)).filter(|s| !s.is_empty()), agent, account: account.id.clone(), role: role_id.clone(), model: a.model.clone(), access, folder: folder.to_string_lossy().into_owned(),
                 task: clip(a.task.trim(), 4000), status: AskStatus::Queued, activity: String::new(), output: String::new(), session: a.session.clone(), branch: None, changed: String::new(),
                 blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None,
             });
             all.truncate(KEPT);
         }
+        self.change_run(from, c, |r| { r.used = true; r.folder = folder_name.clone(); });
         self.change(&id, |_| {});
         self.live.lock().unwrap().insert(id.clone(), stop.clone());
         // Also runs when the caller hangs up and this future is dropped halfway.
@@ -267,6 +311,11 @@ impl Drop for Closing {
         if let Some(t) = self.bridge.live.lock().unwrap().remove(&self.id) { t.cancel(); }
         self.bridge.change(&self.id, |a| if a.ended_at.is_none() { a.status = AskStatus::Stopped; a.activity.clear(); a.ended_at = Some(now()); });
     }
+}
+/// What to remember of a playbook: its shape, not its prompts.
+fn book(p: &Pipeline) -> Book {
+    let steps = p.steps.iter().cloned().map(|mut s| { match &mut s { Step::Agent(a) => a.prompt.clear(), Step::Race(r) => r.prompt.clear(), _ => {} } s }).collect();
+    Book { id: p.id.clone(), name: p.name.clone(), steps, at: now() }
 }
 /// A helper's own copy of the project. The branch outlives it when there is work on it.
 struct Worktree { repo: PathBuf, path: PathBuf, branch: String }

@@ -12,6 +12,7 @@ import { Meter, MemoryPage } from './Memory.tsx';
 import { Overview } from './Overview.tsx';
 import { Pipelines } from './Pipelines.tsx';
 import { Projects } from './Projects.tsx';
+import { Routes } from './Routes.tsx';
 
 function useRoute(): [string, string] {
   const read = (): [string, string] => { const [, a = '', b = ''] = location.hash.split('/'); return [a || 'home', decodeURIComponent(b)]; };
@@ -25,7 +26,7 @@ function Root() {
   if (!app) return <main className="page"><p className="empty">{error || 'กำลังเปิด Interline'}</p></main>;
   return <AppContext.Provider value={app}><Shell app={app} error={error} />{notice && <div className={`toast${notice.bad ? ' bad' : ''}`} role={notice.bad ? 'alert' : 'status'}>{notice.text}</div>}</AppContext.Provider>;
 }
-const NAV = [['home', 'ภาพรวม'], ['projects', 'โปรเจกต์'], ['accounts', 'บัญชี'], ['pipelines', 'Playbook'], ['roles', 'บทบาท'], ['rules', 'กฎของผู้ช่วย'], ['memory', 'RAM และดิสก์']] as const;
+const NAV = [['home', 'ภาพรวม'], ['routes', 'เส้นทางงาน'], ['projects', 'โปรเจกต์'], ['accounts', 'บัญชี'], ['pipelines', 'Playbook'], ['roles', 'บทบาท'], ['rules', 'กฎของผู้ช่วย'], ['memory', 'RAM และดิสก์']] as const;
 
 function Shell({ app, error }: { app: AppValue; error: string }) {
   const [page, id] = useRoute();
@@ -38,12 +39,12 @@ function Shell({ app, error }: { app: AppValue; error: string }) {
   return (
     <div className="shell">
       <nav className="side" aria-label="หลัก">
-        <ul className="links">{NAV.map(([k, t]) => <li key={k}><a href={`#/${k}`} aria-current={page === k ? 'page' : undefined}>{t}{k === 'home' && busy > 0 && <span className="you"> {busy} งานกำลังทำ</span>}</a></li>)}</ul>
+        <ul className="links">{NAV.map(([k, t]) => <li key={k}><a href={`#/${k}`} aria-current={page === k ? 'page' : undefined}>{t}{k === 'routes' && busy > 0 && <span className="you"> {busy} งานกำลังทำ</span>}</a></li>)}</ul>
         <Meter />
       </nav>
       <div className="content">
         {!app.online && error && <p className="alert offline" role="alert">{error}</p>}
-        {page === 'projects' ? <Projects /> : page === 'pipelines' ? <Pipelines id={id} /> : page === 'roles' ? <Roles id={id} /> : page === 'accounts' ? <Accounts statuses={statuses} check={check} /> : page === 'rules' ? <Rules /> : page === 'memory' ? <MemoryPage /> : <Overview bridged={{ claude: has('claude'), codex: has('codex') }} />}
+        {page === 'routes' ? <Routes /> : page === 'projects' ? <Projects /> : page === 'pipelines' ? <Pipelines id={id} /> : page === 'roles' ? <Roles id={id} /> : page === 'accounts' ? <Accounts statuses={statuses} check={check} /> : page === 'rules' ? <Rules /> : page === 'memory' ? <MemoryPage /> : <Overview bridged={{ claude: has('claude'), codex: has('codex') }} />}
       </div>
     </div>
   );

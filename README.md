@@ -63,6 +63,14 @@ The session you opened is the orchestrator, with all of its own skills, MCP serv
 
 Helpers have no network and cannot commit. They report anything beyond that back to your session, which asks for your approval in its app as usual. A helper can also work in its own worktree and leave the result on a branch.
 
+## Watch the work
+
+![One session's route: jobs leave its line for a helper and come back, with the next step at the end](docs/routes.png)
+
+The routes page (เส้นทางงาน) draws one line for each session you have open. A job leaves the line for a helper and comes back to it, in the order things happened. For each one you see who sent it, what the helper is doing now, what it reported, and where the work goes next.
+
+What a session does by itself is not visible to Interline. When it follows a playbook it reports each step it starts, so the page knows where it is and what follows. Without one, the page says that the session decides.
+
 ## Playbooks
 
 A playbook says which step goes to which agent. Edit them on the settings page or as files in `~/.interline/pipelines`. A file in a project's own `.interline/pipelines` replaces your personal one of the same name.

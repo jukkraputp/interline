@@ -136,6 +136,9 @@ pub struct Ask {
     pub id: String,
     /// Account of the session that asked.
     pub from: String,
+    /// Which of that account's sessions it was, and which step of its playbook this is.
+    #[serde(default)] pub run: Option<String>,
+    #[serde(default)] pub step: Option<String>,
     pub agent: Agent,
     pub account: String,
     pub role: Option<String>,
@@ -159,6 +162,29 @@ pub struct Ask {
     pub started_at: u64,
     pub ended_at: Option<u64>,
 }
+
+/// One session the person opened that has the bridge, seen from here: where it works, and the
+/// playbook it follows. What it does by itself happens in its own app and is not known here.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub id: String,
+    pub from: String,
+    pub agent: Agent,
+    pub folder: String,
+    pub opened_at: u64,
+    pub closed_at: Option<u64>,
+    /// Whether it has used the bridge. The others are only shown while they are open.
+    pub used: bool,
+    pub playbook: Option<Book>,
+    /// Steps the session said it was starting, in order.
+    pub marks: Vec<Mark>,
+}
+/// The playbook as it was when the session read it, without the prompts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Book { pub id: String, pub name: String, pub steps: Vec<Step>, pub at: u64 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mark { pub step: String, pub at: u64 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -196,6 +222,7 @@ pub struct Settings {
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Push<'a> {
     Ask { ask: &'a Ask },
+    Run { run: &'a Run },
     Remotes { remotes: Vec<RemoteStatus> },
     Memory { memory: crate::memory::Snapshot },
     Library,

@@ -3,11 +3,15 @@
  * end to end. Stations are steps: circle for an agent, square for a command, diamond for the person.
  * A race runs on parallel tracks. A loop back is an arc over the line.
  */
+import { useEffect, useRef } from 'react';
 import type { Step } from './types.ts';
 
 const GAP = 132, PAD = 66;
 
-export function LineMap({ steps }: { steps: Step[] }) {
+export function LineMap({ steps, at, passed }: { steps: Step[]; at?: string | undefined; passed?: Set<string> }) {
+  const box = useRef<HTMLDivElement>(null), here = steps.findIndex((s) => s.id === at);
+  // On a narrow screen the station that matters may be out of sight.
+  useEffect(() => { if (box.current && here >= 0) box.current.scrollLeft = PAD + here * GAP - box.current.clientWidth / 2; }, [here]);
   if (!steps.length) return null;
   const first = steps[0]!;
   const trunk = first.kind === 'agent' ? first.agent : 'none';
@@ -19,8 +23,8 @@ export function LineMap({ steps }: { steps: Step[] }) {
   const w = PAD * 2 + (steps.length - 1) * GAP, h = top + 78;
 
   return (
-    <div className="linemap">
-      <svg viewBox={`0 0 ${w} ${h}`} width={w} height={h} role="group" aria-label="ลำดับ step ของ pipeline">
+    <div className="linemap" ref={box}>
+      <svg viewBox={`0 0 ${w} ${h}`} width={w} height={h} role="group" aria-label={at ? `กำลังอยู่ที่ ${steps.find((s) => s.id === at)?.title}` : 'ลำดับ step ของ pipeline'}>
         {steps.length > 1 && <line x1={x(0)} x2={x(steps.length - 1)} y1={top} y2={top} className={`track c-${trunk}`} />}
         {loops.map((l) => {
           const a = x(l.from), b = x(l.to), y = top - 17, r = rise(l);
@@ -33,11 +37,12 @@ export function LineMap({ steps }: { steps: Step[] }) {
           );
         })}
         {steps.map((s, i) => (
-          <g key={s.id} className="station">
+          <g key={s.id} className={`station${at === s.id ? ' here' : passed && !passed.has(s.id) ? ' ahead' : ''}`}>
             <title>{s.title}</title>
+            {at === s.id && <circle className="ring" cx={x(i)} cy={top} r="23" />}
             <g transform={`translate(${x(i)} ${top})`}><Shape step={s} lead={i === 0} /></g>
             <text className="name" x={x(i)} y={top + 41}>{s.title.length > 17 ? `${s.title.slice(0, 16)}…` : s.title}</text>
-            <text className="who" x={x(i)} y={top + 59}>{who(s, i === 0)}</text>
+            <text className="who" x={x(i)} y={top + 59}>{at === s.id ? 'อยู่ตรงนี้' : who(s, i === 0)}</text>
           </g>
         ))}
       </svg>

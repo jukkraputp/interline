@@ -49,6 +49,8 @@ pub fn write(p: &Pipeline, roles: &[Role], caller: Agent, test: &str) -> String 
         if let Some(f) = s.on_fail() { out += &format!("\nIf it does not pass, go back to step {} with what failed, and come through here again. At most {} rounds. After that, or if you think the check itself is wrong, stop and let the person decide. Never call a failed check passed.", f.goto, f.max); }
         out.push('\n');
     }
+    let own: Vec<_> = p.steps.iter().enumerate().filter(|(i, s)| *i == 0 || !matches!(s, Step::Agent(_) | Step::Race(_))).map(|(_, s)| s.id()).collect();
+    out += &format!("\nThe person can watch the route of this work. When you start a step you do yourself ({}), call `playbook` with name \"{}\" and its id as `step`, also when you come back to it. For the other steps, pass the id as `step` to `ask`. When all is finished, call it with `step` \"{}\".\n", own.join(", "), p.id, crate::bridge::DONE);
     out + "\nAt the end, tell the person what changed, what was checked and how, and what is left for them. Do not push or merge into their main branch unless they ask."
 }
 
@@ -60,7 +62,7 @@ mod tests {
         let p = crate::library::parse_pipeline("feature", include_str!("../defaults/pipelines/feature.yaml"), Source::Personal).unwrap();
         let r = crate::library::parse_role("code-reviewer", include_str!("../defaults/roles/code-reviewer.md"), Source::Personal).unwrap();
         let t = write(&p, &[r], Agent::Claude, "npm test");
-        for want in ["wait for their answer", "agent \"codex\", access \"write\"", "Run: npm test", "role \"code-reviewer\"", "diff_from", "At most 3 rounds", "Do not add your own view"] { assert!(t.contains(want), "{want}\n{t}"); }
+        for want in ["wait for their answer", "agent \"codex\", access \"write\"", "Run: npm test", "role \"code-reviewer\"", "diff_from", "At most 3 rounds", "Do not add your own view", "(plan, approve-plan, test)"] { assert!(t.contains(want), "{want}\n{t}"); }
         assert!(!t.contains("take the orchestrator's place"));
         assert!(write(&p, &[], Agent::Codex, "").contains("take the orchestrator's place"));
     }

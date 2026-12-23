@@ -92,6 +92,8 @@ it('a Claude session hands work to Codex and reads the report', async () => {
   assert.match(out, /REPORT: wrote it[\s\S]*Files changed:\nA\tmade\.txt[\s\S]*session "/);
   assert.equal(readFileSync(join(repo, 'made.txt'), 'utf8'), 'hi\n');
   assert.equal(git('status', '--porcelain'), `${status}\n?? made.txt`, 'what was staged stays as it was');
+  const now = await api('GET', 'state');
+  assert.equal(now.runs.find((r) => r.id === now.asks[0].run)?.folder, realpathSync(repo), 'the session it came from is known');
   const helper = models.calls.find((c) => c.helper);
   assert.equal(helper.cli, 'codex');
   assert.match(helper.prompt, /WRITE-THE-FILE/);
@@ -184,6 +186,28 @@ it('playbooks tell the orchestrator who does what', async () => {
   assert.match(text, /You are the orchestrator[\s\S]*wait for their answer[\s\S]*agent "codex", access "write"[\s\S]*Run: npm test[\s\S]*role "code-reviewer"/);
   assert.match((await c.tool('playbook', { name: 'nope' })).text, /no playbook "nope"/);
   c.close();
+});
+
+it('the route: which session asked, for which step, and where it stands', async () => {
+  models.brain = () => ({ text: 'done' });
+  const c = client('claude'), d = client('claude');
+  const runs = async () => (await api('GET', 'state')).runs;
+  for (const x of [c, d]) { await x.send('initialize', {}); x.note('notifications/initialized'); }
+  const known = new Set((await runs()).map((r) => r.id));
+  const both = await eventually(async () => { const n = (await runs()).filter((r) => !known.has(r.id)); return n.length === 2 && n; }, 'two sessions of one account are told apart');
+  assert.ok(both.every((r) => r.from === 'claude' && !r.closedAt && !r.used));
+  await c.tool('playbook', { name: 'feature', folder: repo });
+  await c.tool('playbook', { name: 'feature', step: 'approve-plan' });
+  assert.match((await c.tool('playbook', { name: 'feature', step: 'nope' })).text, /no step "nope"[\s\S]*plan, approve-plan/);
+  await c.tool('ask', { task: 'write it', folder: repo, step: 'code' });
+  const mine = (await runs()).find((r) => r.playbook && !r.closedAt);
+  assert.deepEqual(mine.marks.map((m) => m.step), ['plan', 'approve-plan']);
+  assert.equal(mine.folder, realpathSync(repo));
+  assert.equal(mine.playbook.steps.length, 5); assert.ok(!JSON.stringify(mine.playbook).includes('Write an implementation plan'), 'no prompts in it');
+  const job = (await api('GET', 'state')).asks[0];
+  assert.deepEqual([job.run, job.step], [mine.id, 'code']);
+  c.close(); d.close();
+  await eventually(async () => { const all = await runs(); return all.find((r) => r.id === mine.id)?.closedAt && both.every((b) => b.id === mine.id || !all.some((r) => r.id === b.id)); }, 'closed, and the unused one is forgotten');
 });
 
 it('bad requests are refused with a reason', async () => {
