@@ -5,6 +5,8 @@ use crate::library::{self, Kind};
 use crate::memory::Settings;
 use crate::paths::{HOME, at, user_home, write_atomic};
 use crate::remote::{self, Remotes};
+use crate::app;
+use crate::update::{self, Stage, Updates};
 use crate::host::{Answer, Hosts, NewTalk, history, models};
 use crate::types::{Mode, Agent, Billing, Project, Push, Remote, Source};
 use crate::{accounts, disk, git};
@@ -53,11 +55,12 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Fork { native: String }
 #[derive(Deserialize)] struct Set { mode: Mode }
 #[derive(Deserialize)] struct Pick { model: String }
+#[derive(Deserialize)] struct Helpers { helpers: Option<Vec<String>> }
 #[derive(Deserialize)] struct At { path: String }
 #[derive(Deserialize)] struct On { on: bool }
 #[derive(Deserialize)] struct Key { key: String }
 
-pub struct All { pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes>, pub hosts: Arc<Hosts> }
+pub struct All { pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes>, pub hosts: Arc<Hosts>, pub updates: Arc<Updates> }
 
 pub fn router(all: Arc<All>, port: u16) -> Router {
     Router::new()
@@ -72,6 +75,16 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         }))
         .route("/api/asks/{id}/stop", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.stop(&id); done() }))
         .route("/api/asks/{id}/start", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.memory.force(&id)?; done() }))
+        // Also what the app asks to learn whether Interline is already running, and whether it may quit without a word.
+        .route("/api/version", get(|State(e): App| async move { ok(json!({ "name": "interline", "version": update::VERSION, "busy": e.hosts.busy() + e.bridge.busy() })) }))
+        .route("/api/update/check", post(|State(e): App| async move { e.updates.check().await?; done() }))
+        .route("/api/update/install", post(|State(e): App| async move { e.updates.install()?; done() }))
+        .route("/api/update/restart", post(|State(e): App| async move {
+            if e.updates.status().stage != Stage::Ready { return Err(user("ยังไม่มีเวอร์ชันใหม่ที่พร้อมใช้").into()); }
+            app::start_again();
+            done()
+        }))
+        .route("/api/app", post(|| async { ok(json!({ "said": tokio::task::spawn_blocking(app::make).await?? })) }))
         .route("/api/talks", post(|State(e): App, b: Bytes| async move { ok(json!({ "id": e.hosts.start(body::<NewTalk>(&b)?).await? })) }))
         .route("/api/talks/fork", post(|State(e): App, b: Bytes| async move { let f: Fork = body(&b)?; ok(json!({ "id": e.hosts.fork(&f.native)? })) }))
         .route("/api/talks/{id}", get(|State(e): App, Seg(id): Seg<String>| async move { let (items, words) = e.hosts.read(&id)?; ok(json!({ "items": items, "words": words })) })
@@ -81,6 +94,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/answer", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.answer(&id, body::<Answer>(&b)?)?; done() }))
         .route("/api/talks/{id}/mode", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.mode(&id, body::<Set>(&b)?.mode)?; done() }))
         .route("/api/talks/{id}/model", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.model(&id, body::<Pick>(&b)?.model)?; done() }))
+        .route("/api/talks/{id}/helpers", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.helpers(&id, body::<Helpers>(&b)?.helpers)?; done() }))
         .route("/api/accounts/{id}/models", get(|Seg(id): Seg<String>| async move { ok(models::list(&accounts::get(&id)?).await?) }))
         .route("/api/talks/{id}/terminal", post(|State(e): App, Seg(id): Seg<String>| async move { let line = e.hosts.to_terminal(&id)?; ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
         .route("/api/sessions/{id}", get(|State(e): App, Seg(id): Seg<String>| async move {
@@ -161,7 +175,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
 
 async fn state(State(e): App) -> Reply {
     let mut v = serde_json::to_value(library::load(None))?;
-    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos") });
+    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
     if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
     Ok(Json(v))
 }

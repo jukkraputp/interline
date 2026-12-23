@@ -50,6 +50,8 @@ export interface Pipeline {
   id: string;
   name: string;
   description: string;
+  /** Only for when the person asks for it by name. */
+  manual?: boolean | undefined;
   /** The first step is always an agent step. Its session is the orchestrator for the whole run. */
   steps: Step[];
   source: 'personal' | 'project';
@@ -124,13 +126,14 @@ export interface Pending { id: string; kind: 'command' | 'edit' | 'helper' | 'pl
 export interface Model { id: string; full: string; name: string; about: string }
 /** A session run from this page. */
 export interface Talk {
-  id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
+  id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
   pending: Pending[]; doing: string | null; pid: number | null; error: string | null; createdAt: number; lastAt: number;
 }
 export interface Item { id: string; at: number; kind: 'user' | 'text' | 'step' | 'note'; text: string; tool: string; detail: string; output: string; state: 'running' | 'done' | 'failed' }
 export interface Remote { agent: Agent; account: string; path?: string | null; spawn: 'same-dir' | 'worktree' }
 export interface RemoteStatus extends Remote { key: string; state: 'starting' | 'on' | 'you' | 'retrying'; detail: string; url: string | null; need: 'terminal' | 'account' | 'update' | null }
-export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean; hideSessions: boolean }
+export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean; hideSessions: boolean; skipUpdates: boolean }
+export interface Update { stage: 'idle' | 'checking' | 'building' | 'ready' | 'failed'; latest: string | null; checkedAt: number | null; detail: string; blocked: string | null }
 
 /** In MB. Zero means Interline works it out from this computer. */
 export interface MemorySettings { budgetMb: number; stepLimitMb: number; reserveMb: number; maxAgents: number }
@@ -143,4 +146,4 @@ export interface Memory {
 }
 export interface DiskEstimate { worktreeMb: number; filesMb: number; ignoredMb: number; claudeWorktreesMb: number }
 
-export type Push = { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
+export type Push = { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };

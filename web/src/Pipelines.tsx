@@ -15,7 +15,7 @@ export function Pipelines({ id }: { id: string }) {
       {state.broken.filter((b) => b.kind === 'pipelines').map((b) => <p key={b.id} className="alert"><a href={`#/pipelines/${b.id}`}>{b.id}</a> ใช้ไม่ได้: {b.error}</p>)}
       {state.pipelines.map((p) => (
         <section key={p.id} className="entry">
-          <h2><a href={`#/pipelines/${p.id}`}>{p.name}</a></h2><p className="muted">{p.description}</p>
+          <h2><a href={`#/pipelines/${p.id}`}>{p.name}</a></h2><p className="muted">{p.description}</p>{p.manual && <p className="muted">ใช้เมื่อคุณเรียกชื่อเท่านั้น</p>}
           <LineMap steps={p.steps} />
         </section>
       ))}
@@ -23,7 +23,7 @@ export function Pipelines({ id }: { id: string }) {
   );
 }
 
-type Doc = Pick<Pipeline, 'name' | 'description' | 'steps'>;
+type Doc = Pick<Pipeline, 'name' | 'description' | 'manual' | 'steps'>;
 const blank = (kind: Step['kind'], id: string): Step => {
   switch (kind) {
     case 'agent': return { id, title: 'ทำงาน', kind, agent: 'codex', access: 'write', prompt: 'Do the task.', inputs: [] };
@@ -34,7 +34,7 @@ const blank = (kind: Step['kind'], id: string): Step => {
 };
 function toYaml(d: Doc): string {
   const clean = (o: object) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== '' && !(Array.isArray(v) && v.length === 0)));
-  return YAML.stringify(clean({ ...d, steps: d.steps.map((s) => clean(s.kind === 'race' ? { ...s, workers: s.workers.map(clean) } : s)) }), { lineWidth: 0 });
+  return YAML.stringify(clean({ name: d.name, description: d.description, manual: d.manual || undefined, steps: d.steps.map((s) => clean(s.kind === 'race' ? { ...s, workers: s.workers.map(clean) } : s)) }), { lineWidth: 0 });
 }
 
 function Editor({ id }: { id: string }) {
@@ -88,6 +88,7 @@ function Editor({ id }: { id: string }) {
           <Field label="ชื่อ"><input value={doc!.name} onChange={(e) => setDoc({ ...doc!, name: e.target.value })} /></Field>
           <Field label="คำอธิบาย"><input value={doc!.description} onChange={(e) => setDoc({ ...doc!, description: e.target.value })} /></Field>
         </div>
+        <label className="check"><input type="checkbox" checked={!!doc!.manual} onChange={(e) => setDoc({ ...doc!, manual: e.target.checked })} />ใช้เมื่อคุณเรียกชื่อเท่านั้น session จะไม่เลือกเอง</label>
         <LineMap steps={steps} />
         <ol className="steps">
           {steps.map((s, i) => <StepForm key={i} step={s} index={i} before={steps.slice(0, i)} count={steps.length} onChange={(n) => put(i, n)} onMove={(by) => move(i, by)} onRemove={() => setDoc({ ...doc!, steps: steps.filter((_, n) => n !== i) })} />)}

@@ -1,5 +1,6 @@
 mod accounts;
 mod agents;
+mod app;
 mod bridge;
 mod disk;
 mod error;
@@ -17,6 +18,7 @@ mod remote;
 mod service;
 mod sessions;
 mod types;
+mod update;
 
 use anyhow::{Context, Result, bail};
 use std::process::{Command, ExitCode, Stdio};
@@ -24,6 +26,7 @@ use std::sync::Arc;
 use types::{Agent, Billing, Push, Remote, Spawn};
 
 const HELP: &str = "interline                     เปิดสะพานและรีโมต พร้อมหน้าตั้งค่าในเบราว์เซอร์
+interline app                 สร้างแอพบน Mac จากโปรแกรมนี้ แล้วเปิด
 interline --port 4600         เลือก port ของหน้าตั้งค่า (ปกติ 4517)
 interline --no-open           ไม่ต้องเปิดเบราว์เซอร์
 interline autostart on|off    เปิดเองทุกครั้งที่ล็อกอินเข้า Mac
@@ -32,9 +35,16 @@ interline login <id>          ล็อกอินบัญชีผ่าน C
 interline remote <id> <path>  เปิดรีโมตของ Claude ครั้งแรกใน terminal เพื่อตอบคำถามยืนยัน";
 
 fn main() -> ExitCode {
+    // Opened from the Dock or Finder. The same file still answers to commands, which the CLIs use for the bridge.
+    if std::env::args().skip(1).all(|a| a.starts_with("-psn")) && let Some(b) = app::bundle() {
+        return match app::run(&b) { Ok(()) => ExitCode::SUCCESS, Err(e) => { eprintln!("{e:#}"); ExitCode::FAILURE } };
+    }
     // One thread is enough: this program mostly waits for the CLIs, and every extra thread costs memory.
     let rt = match tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(4).build() { Ok(r) => r, Err(e) => { eprintln!("{e}"); return ExitCode::FAILURE; } };
-    match rt.block_on(start()) { Ok(code) => code, Err(e) => { eprintln!("{e:#}"); ExitCode::FAILURE } }
+    let done = rt.block_on(start());
+    drop(rt);
+    if app::AGAIN.load(std::sync::atomic::Ordering::Relaxed) { go_on_as_new(); }
+    match done { Ok(code) => code, Err(e) => { eprintln!("{e:#}"); ExitCode::FAILURE } }
 }
 
 async fn start() -> Result<ExitCode> {
@@ -55,6 +65,7 @@ async fn start() -> Result<ExitCode> {
     paths::ensure_home()?;
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => serve(port, open).await,
+        ["app"] => { println!("{}", app::make()?); Ok(ExitCode::SUCCESS) }
         ["accounts"] => {
             for a in accounts::load()? {
                 let s = accounts::status(&a).await;
@@ -93,9 +104,40 @@ async fn start() -> Result<ExitCode> {
     }
 }
 
+/// After an update the new program takes over this process, with the same arguments.
+fn go_on_as_new() {
+    let mut c = Command::new(update::successor());
+    c.args(std::env::args_os().skip(1));
+    if !std::env::args().any(|a| a == "--no-open") { c.arg("--no-open"); }
+    #[cfg(unix)] { use std::os::unix::process::CommandExt; eprintln!("เปิดเวอร์ชันใหม่ไม่ได้: {}", c.exec()); }
+    #[cfg(not(unix))] { let _ = c.spawn(); }
+}
+
 async fn serve(port: u16, open: bool) -> Result<ExitCode> {
+    let browse = |url: &str| if open {
+        let (cmd, args): (&str, &[&str]) = if cfg!(target_os = "macos") { ("open", &[]) } else if cfg!(windows) { ("cmd", &["/c", "start", ""]) } else { ("xdg-open", &[]) };
+        let _ = Command::new(cmd).args(args).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    };
+    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            if !app::answers(port) { bail!("port {port} มีโปรแกรมอื่นใช้อยู่ ลอง interline --port 4600"); }
+            let url = format!("http://127.0.0.1:{port}");
+            println!("Interline เปิดอยู่แล้วที่ {url}");
+            browse(&url);
+            return Ok(ExitCode::SUCCESS);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    serve_on(listener, |url| {
+        println!("Interline พร้อมที่ {url}\nข้อมูลอยู่ที่ {}\nกด Ctrl+C เพื่อปิด", paths::HOME.display());
+        browse(url);
+    }).await?;
+    Ok(ExitCode::SUCCESS)
+}
+/// The engine, until it is told to stop. `up` is called with its address once it answers there.
+async fn serve_on(listener: tokio::net::TcpListener, up: impl FnOnce(&str)) -> Result<()> {
     if which::which("git").is_err() { bail!("ไม่พบ git ในเครื่อง ติดตั้งก่อนแล้วเปิดใหม่"); }
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| if e.kind() == std::io::ErrorKind::AddrInUse { anyhow::anyhow!("port {port} มีคนใช้อยู่ Interline อาจเปิดอยู่แล้ว หรือลอง interline --port 4600") } else { e.into() })?;
     let port = listener.local_addr()?.port();
     let bridge = bridge::Bridge::new();
     mcp::listen(bridge.clone()).await?;
@@ -103,17 +145,14 @@ async fn serve(port: u16, open: bool) -> Result<ExitCode> {
     tokio::spawn(bridge.memory.clone().watch(move |memory| b.push(&Push::Memory { memory })));
     tokio::spawn(sessions::watch(bridge.clone()));
     accounts::read_shell(&accounts::load()?).await; // before the remotes and helpers that need it
-    let all = Arc::new(http::All { remotes: remote::Remotes::new(bridge.clone()), hosts: host::Hosts::new(bridge.clone()), bridge });
+    let all = Arc::new(http::All { remotes: remote::Remotes::new(bridge.clone()), hosts: host::Hosts::new(bridge.clone()), updates: update::Updates::new(bridge.clone()), bridge });
+    tokio::spawn(all.updates.clone().watch());
     let url = format!("http://127.0.0.1:{port}");
-    println!("Interline พร้อมที่ {url}\nข้อมูลอยู่ที่ {}\nกด Ctrl+C เพื่อปิด", paths::HOME.display());
-    if open {
-        let (cmd, args): (&str, &[&str]) = if cfg!(target_os = "macos") { ("open", &[]) } else if cfg!(windows) { ("cmd", &["/c", "start", ""]) } else { ("xdg-open", &[]) };
-        let _ = Command::new(cmd).args(args).arg(&url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-    }
     let app = http::router(all.clone(), port);
-    tokio::select! { r = axum::serve(listener, app) => r?, () = quit() => {} }
+    up(&url);
+    tokio::select! { r = axum::serve(listener, app) => r?, () = quit() => {}, () = app::QUIT.notified() => {} }
     tokio::join!(all.bridge.shutdown(), all.remotes.shutdown(), all.hosts.shutdown());
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }
 async fn quit() {
     #[cfg(unix)]

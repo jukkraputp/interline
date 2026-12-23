@@ -16,9 +16,9 @@ It does five things:
 4. Keeps several accounts apart.
 5. Limits the memory and disk used by the helpers it starts.
 
-Everything stays between this computer and the CLIs you signed in to. In `~/.interline` it keeps the jobs and reports that cross the bridge, and for each session you run from its page the folder and the first line of your request. The conversations themselves stay in the CLIs' own records, which Interline reads to show them. You can turn that off for sessions opened elsewhere. The settings page and the command line are in Thai.
+Everything stays between this computer and the CLIs you signed in to. The one thing Interline itself asks the internet is whether there is a newer version. In `~/.interline` it keeps the jobs and reports that cross the bridge, and for each session you run from its page the folder and the first line of your request. The conversations themselves stay in the CLIs' own records, which Interline reads to show them. You can turn that off for sessions opened elsewhere. The settings page and the command line are in Thai.
 
-> **Status:** tested on Linux with Claude Code 2.1.357 and Codex 0.180.0, against fake model APIs. The bridge was also tested on macOS (Apple silicon) in 0.4, but running sessions from the page has not been. Remote access has not been tried with real accounts, and neither has starting at login.
+> **Status:** tested on Linux with Claude Code 2.1.357 and Codex 0.180.0, against fake model APIs. MACSTATUS Remote access has not been tried with real accounts, and neither has starting at login.
 
 ## Install
 
@@ -29,15 +29,22 @@ cargo install --git https://github.com/jukkraputp/interline --locked
 interline
 ```
 
+On a Mac, `interline app` then makes Interline.app in your own Applications folder and opens it. It has its own window and Dock icon, which shows how many sessions wait for you. Closing the window lets go of the page and its memory while sessions and remotes go on. ⌘Q ends them. The app is put together on your computer from the program you just built, so there is nothing for macOS to block. It asks for access to protected folders again after an update, because it is signed only for your computer.
+
 If the shell cannot find `interline`, add `~/.cargo/bin` to your PATH. The settings page is at http://127.0.0.1:4517 and answers only to this computer.
 
 | Command | What it does |
 |---|---|
-| `interline` | Runs the bridge and the remotes. It has to stay running while you use them |
+| `interline` | Runs everything, with the page in your browser. It has to stay running while you use it |
+| `interline app` | Makes the Mac app and opens it |
 | `interline autostart on` | Runs in the background and starts when you log in to your Mac (`off` to undo) |
 | `interline accounts` | Shows accounts, sign-in state and bridge state |
 | `interline login <id>` | Signs in through the real CLI |
 | `interline remote <id> <path>` | Opens a Claude remote in the terminal, to answer its first-time questions |
+
+## Updates
+
+Once a day Interline asks GitHub for the list of version tags, and says so in the sidebar when there is a newer one. Press update on the settings page (ตั้งค่า, then แอพและอัปเดต) and it builds that version with your own `cargo`, while you go on working. It changes over when you say so. Sessions and remotes close for a moment and come back. The daily check can be turned off there. Versions before 0.10 have to be updated by hand once, with the install command above.
 
 ## Set up
 
@@ -56,6 +63,8 @@ Press session ใหม่, pick Claude Code or Codex, a project and how freely 
 | ถามก่อนทุกครั้ง (default) | Its usual permission rules | Read-only sandbox, asks to go beyond it |
 | แก้ไฟล์ได้เลย | Edits without asking, still asks for commands | May write in the project folder, asks to go beyond it |
 | วางแผนก่อน | Plan mode | Read-only, answers with a plan |
+
+The people icon next to it sets the accounts for this session: the one it runs on, which stays the same once it has started, and those it may call helpers on. With none picked it does everything itself. A playbook cannot go past this.
 
 When a session needs you, the command, the change, the question or the plan appears above the message box. Type instead of pressing a button to say no and what to do instead. "For this session" lasts only that long and is not written to your project's settings. A message sent while it works reaches it at the next step. Esc stops it.
 
@@ -124,6 +133,8 @@ steps:
     prompt: Review the diff.
     onFail: { goto: code, max: 3 }
 ```
+
+Add `manual: true` at the top to keep a playbook for when you ask for it by name. Sessions then see only its name and are told not to pick it. The race playbook (แข่ง) comes that way.
 
 The orchestrator reads this and follows it. Interline does not enforce the order, the number of rounds or your approval. For something that must not be skipped, use that CLI's own hooks or permissions.
 

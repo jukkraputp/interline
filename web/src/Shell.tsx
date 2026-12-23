@@ -1,7 +1,8 @@
-import { BookOpen, ExternalLink, Menu, Plus, Route as RouteIcon, Settings as Gear, X } from 'lucide-react';
+import { BookOpen, Download, ExternalLink, Menu, Plus, Route as RouteIcon, Settings as Gear, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { AccountStatus, Agent } from './types.ts';
 import { api, useApp, usePlace } from './api.ts';
+import { About } from './About.tsx';
 import { Accounts } from './Accounts.tsx';
 import { Connections } from './Connections.tsx';
 import { Home } from './Home.tsx';
@@ -30,7 +31,7 @@ export function useSessions(): Row[] {
 }
 
 const BOOKS = [['pipelines', 'Playbook'], ['roles', 'บทบาท'], ['rules', 'กฎของผู้ช่วย']] as const;
-const SETUP = [['projects', 'โปรเจกต์และรีโมต'], ['accounts', 'บัญชี'], ['memory', 'RAM และดิสก์'], ['connections', 'การเชื่อมต่อ']] as const;
+const SETUP = [['projects', 'โปรเจกต์และรีโมต'], ['accounts', 'บัญชี'], ['memory', 'RAM และดิสก์'], ['connections', 'การเชื่อมต่อ'], ['app', 'แอพและอัปเดต']] as const;
 const GROUPS = [['waiting', 'รอคุณ'], ['working', 'กำลังทำ'], ['idle', 'ว่าง']] as const;
 
 export function Shell({ error }: { error: string }) {
@@ -55,6 +56,7 @@ export function Shell({ error }: { error: string }) {
             <ul>{list.map((r) => <li key={r.id}><a href={r.href} aria-current={id === r.id ? 'page' : undefined} title={r.title}><i className={`bead c-${r.agent}`} /><span><b>{r.title}</b><small>{r.place}</small></span>{!r.here && <ExternalLink role="img" aria-label="เปิดอยู่ที่อื่น" />}</a></li>)}</ul>
           </section>); })}</div>
         <ul className="links">
+          {app.state.update.latest && <li><a href="#/app"><Download aria-hidden="true" />{app.state.update.stage === 'ready' ? 'เปิดใหม่เพื่ออัปเดต' : app.state.update.stage === 'building' ? 'กำลังอัปเดต' : `มีเวอร์ชัน ${app.state.update.latest}`}</a></li>}
           <li><a href="#/routes" aria-current={page === 'routes' ? 'page' : undefined}><RouteIcon aria-hidden="true" />เส้นทางงาน</a></li>
           <li><a href="#/pipelines" aria-current={book ? 'page' : undefined}><BookOpen aria-hidden="true" />Playbook</a></li>
           <li><a href="#/projects" aria-current={setup ? 'page' : undefined}><Gear aria-hidden="true" />ตั้งค่า</a></li>
@@ -64,10 +66,10 @@ export function Shell({ error }: { error: string }) {
       <div className="content">
         {!app.online && error && <p className="alert offline" role="alert">{error}</p>}
         {tabs && <nav className="tabs" aria-label={book ? 'Playbook' : 'ตั้งค่า'}>{tabs.map(([k, t]) => <a key={k} href={`#/${k}`} aria-current={page === k ? 'page' : undefined}>{t}</a>)}</nav>}
-        {page === 's' ? <TalkPage key={id} id={id} /> : page === 'n' ? <NativePage key={id} id={id} /> : page === 'routes' ? <Routes /> : page === 'projects' ? <Projects /> : page === 'pipelines' ? <Pipelines id={id} /> : page === 'roles' ? <Roles id={id} /> : page === 'accounts' ? <Accounts statuses={statuses} check={check} /> : page === 'rules' ? <Rules /> : page === 'memory' ? <MemoryPage /> : page === 'connections' ? <Connections statuses={statuses} /> : <Home statuses={statuses} />}
+        {page === 's' ? <TalkPage key={id} id={id} /> : page === 'n' ? <NativePage key={id} id={id} /> : page === 'routes' ? <Routes /> : page === 'projects' ? <Projects /> : page === 'pipelines' ? <Pipelines id={id} /> : page === 'roles' ? <Roles id={id} /> : page === 'accounts' ? <Accounts statuses={statuses} check={check} /> : page === 'rules' ? <Rules /> : page === 'memory' ? <MemoryPage /> : page === 'app' ? <About /> : page === 'connections' ? <Connections statuses={statuses} /> : <Home statuses={statuses} />}
       </div>
     </div>
   );
 }
 /** Two lines that meet. */
-const Mark = () => <svg viewBox="0 0 24 24" fill="none" strokeWidth="3" strokeLinecap="round" aria-hidden="true"><path d="M7 3v18" stroke="var(--claude)" /><path d="M7 6c0 6 10 2 10 6s-10 0-10 6" stroke="var(--codex)" /></svg>;
+const Mark = () => <svg viewBox="0 0 24 24" fill="none" strokeWidth="3" strokeLinecap="round" aria-hidden="true"><path d="M7 6c0 4 9 3 9 6s-9 2-9 6" stroke="var(--codex)" strokeWidth="2.5" /><path d="M7 3v18" stroke="var(--claude)" strokeWidth="2.5" /><rect x="13.5" y="9.5" width="5" height="5" rx="1" fill="var(--sunk)" stroke="var(--codex)" strokeWidth="2" /></svg>;

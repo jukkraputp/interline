@@ -3,9 +3,12 @@
 use crate::types::*;
 
 pub fn list(pipelines: &[Pipeline], roles: &[Role]) -> String {
-    let p = pipelines.iter().map(|p| format!("- {}: {} ({})", p.id, p.description, p.steps.iter().map(Step::title).collect::<Vec<_>>().join(" > "))).collect::<Vec<_>>().join("\n");
+    let (named, open): (Vec<&Pipeline>, Vec<&Pipeline>) = pipelines.iter().partition(|p| p.manual);
+    let p = open.iter().map(|p| format!("- {}: {} ({})", p.id, p.description, p.steps.iter().map(Step::title).collect::<Vec<_>>().join(" > "))).collect::<Vec<_>>().join("\n");
     let r = roles.iter().map(|r| format!("- {}: {}", r.id, r.description)).collect::<Vec<_>>().join("\n");
-    format!("Playbooks (call this tool again with `name` to get the steps):\n{}\n\nRoles for `ask`:\n{}", if p.is_empty() { "(none)" } else { &p }, if r.is_empty() { "(none)" } else { &r })
+    // Without a description, so that nothing here speaks for using one.
+    let kept = if named.is_empty() { String::new() } else { format!("\n\nKept for when the person asks for one by name. Do not pick or suggest these yourself:\n{}", named.iter().map(|p| format!("- {} ({})", p.id, p.name)).collect::<Vec<_>>().join("\n")) };
+    format!("Playbooks (call this tool again with `name` to get the steps):\n{}{kept}\n\nRoles for `ask`:\n{}", if p.is_empty() { "(none)" } else { &p }, if r.is_empty() { "(none)" } else { &r })
 }
 
 fn how(w: &Worker, access: Access, judge: bool, more: &str) -> String {

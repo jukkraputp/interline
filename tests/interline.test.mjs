@@ -5,7 +5,7 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -182,6 +182,12 @@ it('playbooks tell the orchestrator who does what', async () => {
   await api('PUT', 'projects', { path: repo, test: 'npm test', setup: '', copy: [] });
   const c = client('claude');
   assert.match((await c.tool('playbook', {})).text, /- feature:[\s\S]*- code-reviewer:/);
+  // The race is there for the person to ask for, and is not a session's own choice.
+  const { text: all } = await c.tool('playbook', {});
+  assert.match(all, /Do not pick or suggest these yourself:\n- race \(แข่ง\)/); assert.ok(!all.includes('ทำแยกกันคนละ branch'));
+  const no = await c.tool('playbook', { name: 'race', folder: repo });
+  assert.match(no.text, /asks for it by name/); assert.ok(!no.text.includes('isolated'));
+  assert.match((await c.tool('playbook', { name: 'แข่ง', asked_for: true, folder: repo })).text, /isolated/);
   const { text } = await c.tool('playbook', { name: 'Feature', folder: repo });
   assert.match(text, /You are the orchestrator[\s\S]*wait for their answer[\s\S]*agent "codex", access "write"[\s\S]*Run: npm test[\s\S]*role "code-reviewer"/);
   assert.match((await c.tool('playbook', { name: 'nope' })).text, /no playbook "nope"/);
@@ -356,6 +362,34 @@ it('copies a Claude Code session that is open elsewhere and leaves it alone', as
   await assert.rejects(api('GET', 'sessions/..%2F..%2Fx'), /ปิดไปแล้ว/);
 });
 
+it('a session calls helpers only on the accounts picked for it', async () => {
+  await api('POST', 'accounts', { agent: 'claude', label: 'spare', billing: 'api' });
+  const spare = (await api('GET', 'state')).accounts.find((a) => a.label === 'spare').id;
+  for (const agent of ['claude', 'codex']) {
+    const side = agent === 'claude' ? 'codex' : 'claude';
+    let args = { task: 'a look', folder: repo };
+    models.brain = (c) => (c.helper ? { text: 'looked' } : c.after ? { text: `got ${c.result}`.slice(0, 500) } : { call: ['mcp__interline__ask', args] });
+    const { id } = await api('POST', 'talks', { agent, folder: repo, text: 'go', mode: 'ask', helpers: [] });
+    const turn = async (text) => {
+      if (text) await api('POST', `talks/${id}/send`, { text });
+      await eventually(async () => { const t = await talk(id); if (t.pending[0]) { await api('POST', `talks/${id}/answer`, { id: t.pending[0].id, yes: true }).catch(() => {}); } return t.state === 'idle'; }, 'the turn ends');
+      return (await items(id)).filter((i) => i.tool === 'ask').at(-1).output;
+    };
+    assert.match(await turn(), /does not let this session call/, agent);
+    await api('PUT', `talks/${id}/helpers`, { helpers: [side] });
+    assert.match(await turn('again'), /looked/, agent);
+    args = { ...args, agent: 'claude', account: spare };
+    if (agent === 'codex') assert.match(await turn('the other'), /does not let this session use the account/);
+    // Left to the settings again, it may go where it likes.
+    await api('PUT', `talks/${id}/helpers`, { helpers: [spare] });
+    args = { task: 'one more', folder: repo, agent: 'claude' };
+    await turn('and now');
+    assert.equal((await api('GET', 'state')).asks.find((a) => a.task === 'one more').account, spare, 'the only one allowed is the one used');
+    await api('DELETE', `talks/${id}`, {});
+  }
+  await api('DELETE', `accounts/${spare}`, {});
+});
+
 it('lists the models each CLI offers, and changes a session to another one', async () => {
   const offers = async (id) => (await api('GET', `accounts/${id}/models`)).map((m) => m.id);
   const c = await offers('claude'), x = await offers('codex');
@@ -412,6 +446,44 @@ it('a session run from here calls a helper, and asks before it does', async () =
   const { asks: jobs, runs } = await api('GET', 'state'), job = jobs.find((a) => a.task === task);
   assert.equal(job.from, 'claude'); assert.equal(runs.find((r) => r.id === job.run).pid, t.pid, 'the page can tell whose job it was');
   await api('DELETE', `talks/${id}`, {});
+});
+
+it('finds a newer version, builds it with cargo and goes on as it', async () => {
+  // A repository with tags, and a cargo that "builds" by writing a program down.
+  const root = join(base, 'updating'), origin = join(root, 'origin'), cargoHome = join(root, 'cargo'), tools = join(root, 'tools'), said = join(root, 'cargo-said');
+  for (const d of [origin, join(cargoHome, 'bin'), tools]) mkdirSync(d, { recursive: true });
+  const g = (...a) => execFileSync('git', a, { cwd: origin });
+  g('init', '-qb', 'main'); g('config', 'user.email', 'a@b.c'); g('config', 'user.name', 'T'); g('commit', '-qm', 'x', '--allow-empty');
+  for (const t of ['v0.0.1', 'v99.2.0', 'v99.10.0', 'v100.0.0-beta']) g('tag', t);
+  const mine = join(cargoHome, 'bin/interline');
+  copyFileSync(BIN, mine);
+  writeFileSync(join(tools, 'cargo'), `#!/bin/sh\necho "$@" > ${said}\necho "   Compiling interline v99.10.0" >&2\nsleep 1\nif [ -e ${root}/break ]; then echo "error: no linker" >&2; exit 101; fi\nprintf '#!/bin/sh\\n[ "$1" = --version ] && echo interline 99.10.0 && exit\\necho "$@" > ${root}/went-on\\n' > ${mine}.new\nchmod +x ${mine}.new\nmv ${mine}.new ${mine}\n`, { mode: 0o755 });
+  const p = await new Promise((ok) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port: n } = s.address(); s.close(() => ok(n)); }); });
+  const other = spawn(mine, ['--no-open', '--port', String(p)], { env: { ...env, INTERLINE_HOME: join(root, 'updated'), INTERLINE_REPO: origin, CARGO_HOME: cargoHome, PATH: `${tools}:${env.PATH}` }, stdio: 'ignore' });
+  try {
+    const at = async (m, path) => { const r = await fetch(`http://127.0.0.1:${p}/api/${path}`, { method: m, headers: { 'content-type': 'application/json' }, ...(m === 'GET' ? {} : { body: '{}' }) }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
+    const update = async () => (await at('GET', 'state')).update;
+    await eventually(() => at('GET', 'version').then((v) => v.name === 'interline', () => false), 'it is up');
+    await assert.rejects(at('POST', 'update/restart'), /ยังไม่มีเวอร์ชันใหม่/);
+    await at('POST', 'update/check');
+    assert.equal((await update()).latest, '99.10.0'); assert.equal((await update()).blocked, null);
+    writeFileSync(join(root, 'break'), '');
+    await at('POST', 'update/install');
+    assert.equal((await eventually(async () => { const u = await update(); return u.stage === 'failed' && u; }, 'a build that fails says so')).detail.includes('no linker'), true);
+    assert.match(execFileSync(mine, ['--version']).toString(), /interline 0\./, 'and leaves the program as it was');
+    rmSync(join(root, 'break'));
+    await at('POST', 'update/install');
+    await eventually(async () => (await update()).stage === 'ready', 'built');
+    assert.match(readFileSync(said, 'utf8'), new RegExp(`install --git ${origin} --tag v99.10.0 --locked`));
+    await at('POST', 'update/restart');
+    await eventually(() => existsSync(join(root, 'went-on')), 'the new one takes over');
+    assert.equal(readFileSync(join(root, 'went-on'), 'utf8').trim(), `--no-open --port ${p}`);
+  } finally { other.kill(); }
+});
+
+it('a second start points to the one that is already running', async () => {
+  const said = execFileSync(BIN, ['--no-open', '--port', String(port)], { env, encoding: 'utf8' });
+  assert.match(said, new RegExp(`เปิดอยู่แล้วที่ http://127.0.0.1:${port}`));
 });
 
 it('bad requests are refused with a reason', async () => {

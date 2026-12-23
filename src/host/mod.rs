@@ -8,7 +8,7 @@ pub mod models;
 
 use crate::accounts;
 use crate::agents::{Say, writer};
-use crate::bridge::{Bridge, new_id, now};
+use crate::bridge::{Bridge, Hosted, new_id, now};
 use crate::error::user;
 use crate::paths::{HOME, at, write_atomic};
 use crate::proc::{self, clip, headline};
@@ -76,7 +76,7 @@ struct Live { talk: Talk, items: Option<VecDeque<Item>>, words: String, tx: Opti
 pub struct Hosts { bridge: Arc<Bridge>, all: Mutex<HashMap<String, Live>> }
 
 #[derive(Deserialize)]
-pub struct NewTalk { pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub mode: Mode, #[serde(default)] pub model: Option<String> }
+pub struct NewTalk { pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub mode: Mode, #[serde(default)] pub model: Option<String>, #[serde(default)] pub helpers: Option<Vec<String>> }
 
 impl Hosts {
     pub fn new(bridge: Arc<Bridge>) -> Arc<Hosts> {
@@ -91,14 +91,15 @@ impl Hosts {
         v.sort_by_key(|t| std::cmp::Reverse(t.last_at));
         v
     }
+    pub fn busy(&self) -> usize { self.all.lock().unwrap().values().filter(|l| l.talk.state != TalkState::Idle).count() }
     fn get(&self, id: &str) -> Result<Talk> { self.all.lock().unwrap().get(id).map(|l| l.talk.clone()).ok_or_else(|| user("ไม่พบ session นี้")) }
     fn save(&self) {
         let list: Vec<Talk> = self.list().into_iter().take(TALKS_KEPT).collect();
         if let Err(e) = serde_json::to_string(&list).map_err(Into::into).and_then(|t| write_atomic(&at("talks.json"), &t)) { eprintln!("บันทึกรายการ session ไม่ได้: {e}"); }
         self.tell_natives();
     }
-    /// The watcher must not list these a second time.
-    fn tell_natives(&self) { self.bridge.host_natives(self.all.lock().unwrap().values().filter(|l| l.talk.fork_from.is_none()).filter_map(|l| l.talk.native.clone()).collect()); }
+    /// The watcher must not list these a second time, and a call for a helper goes by what is set here.
+    fn tell_natives(&self) { self.bridge.host(self.all.lock().unwrap().values().map(|l| Hosted { talk: l.talk.id.clone(), native: l.talk.native.clone().filter(|_| l.talk.fork_from.is_none()), pid: l.talk.pid, helpers: l.talk.helpers.clone() }).collect()); }
 
     /// The conversation so far, and the part of the answer that is still being written.
     pub fn read(&self, id: &str) -> Result<(Vec<Item>, String)> {
@@ -118,7 +119,7 @@ impl Hosts {
         let folder = PathBuf::from(&n.folder).canonicalize().ok().filter(|f| f.is_dir()).ok_or_else(|| user(format!("ไม่พบโฟลเดอร์ {}", n.folder)))?;
         let account = accounts::get_for(n.account.as_deref().unwrap_or(n.agent.id()), n.agent)?;
         accounts::ready(&account).await?;
-        let id = self.add(&account, &folder.to_string_lossy(), &n.text, (n.mode, n.model.filter(|m| !m.trim().is_empty())), None);
+        let id = self.add(&account, &folder.to_string_lossy(), &n.text, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty())), None);
         self.send(&id, n.text)?;
         Ok(id)
     }
@@ -126,11 +127,11 @@ impl Hosts {
     pub fn fork(self: &Arc<Self>, native: &str) -> Result<String> {
         let n = self.bridge.sessions().into_iter().find(|n| n.id == native).ok_or_else(|| user("session นี้ปิดไปแล้ว หรือมองไม่เห็นแล้ว"))?;
         let a = accounts::get(&n.account)?;
-        Ok(self.add(&a, &n.folder, n.name.as_deref().or(n.asked.as_deref()).unwrap_or("แยกมาทำต่อ"), (Mode::Ask, None), Some(native.into())))
+        Ok(self.add(&a, &n.folder, n.name.as_deref().or(n.asked.as_deref()).unwrap_or("แยกมาทำต่อ"), None, (Mode::Ask, None), Some(native.into())))
     }
-    fn add(&self, a: &Account, folder: &str, about: &str, (mode, model): (Mode, Option<String>), fork_from: Option<String>) -> String {
+    fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model): (Mode, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, using: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, error: None, created_at: now(), last_at: now() };
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, error: None, created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
         self.all.lock().unwrap().insert(id.clone(), Live { talk, items, words: String::new(), tx: None });
@@ -175,6 +176,12 @@ impl Hosts {
         self.change(id, |t| t.mode = m);
         self.save();
         let _ = self.hand(id, Do::Mode(m)); // a quiet session takes it with its next message
+        Ok(())
+    }
+    pub fn helpers(&self, id: &str, h: Option<Vec<String>>) -> Result<()> {
+        self.get(id)?;
+        self.change(id, |t| t.helpers = h);
+        self.save();
         Ok(())
     }
     /// Claude Code changes with its next step, Codex with its next turn.
@@ -270,9 +277,11 @@ impl Hosts {
         accounts::ready(&account).await?;
         if !Path::new(&talk.folder).is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", talk.folder))); }
         let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk), Agent::Codex => codex::open(&account, talk) };
+        cmd.env("INTERLINE_TALK", id);
         let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", talk.agent.id())) } else { e.into() })?;
         self.bridge.memory.host(id, &format!("{} ใน {}", talk.agent.name(), crate::library::base_name(&talk.folder)), child.id());
         self.change(id, |t| t.pid = child.id());
+        self.tell_natives();
         let (tx, lines) = mpsc::unbounded_channel();
         tokio::spawn(writer(child.stdin.take().context("stdin")?, lines));
         let mut stderr = child.stderr.take().context("stderr")?;

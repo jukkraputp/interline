@@ -5,6 +5,7 @@
 import { ArrowDown, ArrowUp, CircleHelp, Eye, FilePen, FileText, ListChecks, Search, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Agent, Ask, Item, Mode, Native, Pending, Talk } from './types.ts';
+import { AccountPick } from './AccountPick.tsx';
 import { ModelPick } from './Models.tsx';
 import { api, useApp, useTalk, usePlace } from './api.ts';
 import { Action, Diff, Markdown, cliName, gist, ram, took } from './bits.tsx';
@@ -173,6 +174,7 @@ function Dock({ talk }: { talk: Talk }) {
       <div className="row">
         <select aria-label="ทำได้แค่ไหนโดยไม่ต้องถาม" value={talk.mode} onChange={(e) => { void api('PUT', `talks/${talk.id}/mode`, { mode: e.target.value }).catch(fail); }}>{MODES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
         <ModelPick up account={talk.account} value={talk.model} using={talk.using} onPick={(m) => { if (m) void api('PUT', `talks/${talk.id}/model`, { model: m }).catch(fail); }} />
+        <AccountPick up agent={talk.agent} own={talk.account} helpers={talk.helpers} onHelpers={(helpers) => { void api('PUT', `talks/${talk.id}/helpers`, { helpers }).catch(fail); }} />
         <span className="push" />
         {busy && <Action run={stop}><Square aria-hidden="true" />หยุด <kbd>Esc</kbd></Action>}
         <button className="primary send" disabled={!text.trim()} aria-label="ส่ง"><ArrowUp aria-hidden="true" /></button>
@@ -182,7 +184,10 @@ function Dock({ talk }: { talk: Talk }) {
 }
 /** Enter sends, Shift+Enter starts a new line. */
 export function Words({ value, onChange, onSend, label, placeholder, rows = 1 }: { value: string; onChange: (s: string) => void; onSend: () => void; label: string; placeholder: string; rows?: number }) {
-  return <textarea autoFocus rows={rows} value={value} aria-label={label} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onSend(); } }} />;
+  const box = useRef<HTMLTextAreaElement>(null);
+  // Browsers without `field-sizing`, which older Macs have, are told the height.
+  useLayoutEffect(() => { const t = box.current; if (!t || CSS.supports('field-sizing', 'content')) return; t.style.height = 'auto'; t.style.height = `${t.scrollHeight}px`; }, [value]);
+  return <textarea ref={box} autoFocus rows={rows} value={value} aria-label={label} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onSend(); } }} />;
 }
 
 /** The one thing that needs the person, with everything needed to decide on it. */

@@ -1,5 +1,6 @@
 name: แข่ง
 description: เริ่มจาก Claude ตีโจทย์ แล้วให้ Claude กับ Codex ทำแยกกันคนละ branch คุณเลือก
+manual: true                 # ใช้เมื่อคุณเรียกชื่อเท่านั้น session จะไม่เลือกเอง
 steps:
   - id: frame
     title: ตีโจทย์

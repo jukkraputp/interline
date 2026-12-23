@@ -76,6 +76,8 @@ pub struct Pipeline {
     pub id: String,
     pub name: String,
     pub description: String,
+    /// Only for when the person asks for it by name. A session never picks it by itself.
+    #[serde(default)] pub manual: bool,
     /// The first step is always an agent step. Its session is the orchestrator for the whole run.
     pub steps: Vec<Step>,
     pub source: Source,
@@ -227,6 +229,8 @@ pub struct Talk {
     /// The model the CLI says it runs on.
     #[serde(default)] pub using: Option<String>,
     #[serde(skip_deserializing)] pub state: TalkState,
+    /// The accounts it may call helpers on. None leaves that to the settings.
+    #[serde(default)] pub helpers: Option<Vec<String>>,
     /// The CLI's own name for it, once it has one.
     pub native: Option<String>,
     /// The session this is a copy of, until the copy is made with the first message.
@@ -318,6 +322,8 @@ pub struct Settings {
     pub keep_awake: bool,
     /// Leave the CLIs' own records of sessions alone.
     pub hide_sessions: bool,
+    /// Do not ask GitHub once a day whether there is a newer version.
+    pub skip_updates: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -332,5 +338,6 @@ pub enum Push<'a> {
     Words { talk: &'a str, text: &'a str },
     Remotes { remotes: Vec<RemoteStatus> },
     Memory { memory: crate::memory::Snapshot },
+    Update { update: crate::update::Status },
     Library,
 }

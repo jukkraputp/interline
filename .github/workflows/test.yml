@@ -30,6 +30,22 @@ jobs:
           codex --version
       - name: Build
         run: cargo build --locked
+      - name: The app opens, answers, shows its window and quits
+        run: |
+          target/debug/interline app
+          for i in $(seq 60); do curl -fs http://127.0.0.1:4517/api/version && break; sleep 1; done
+          curl -fs http://127.0.0.1:4517/api/version | grep '"name":"interline"'
+          sleep 6
+          screencapture -x app.png || true
+          codesign --verify --verbose ~/Applications/Interline.app
+          pid=$(pgrep -f 'Interline.app/Contents/MacOS/Interline$')
+          curl -fs http://127.0.0.1:4517/api/state | python3 -c "import json,sys; s=json.load(sys.stdin); assert s['app']=={'running':True,'made':True}, s['app']"
+          kill -TERM "$pid"
+          for i in $(seq 15); do kill -0 "$pid" 2>/dev/null || exit 0; sleep 1; done
+          echo "it did not quit"; exit 1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: app, path: app.png, if-no-files-found: ignore }
       - name: Unit tests
         run: cargo test --locked
       - name: Bridge tests, with the real CLIs against fake model APIs

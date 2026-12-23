@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 struct Door { port: u16, token: String }
 #[derive(Serialize, Deserialize)]
 struct Knock { token: String, from: String, tool: String, args: Value, /// Tells one session of an account from another.
-    #[serde(default)] run: String, #[serde(default)] cwd: String, #[serde(default)] native: Option<String>, #[serde(default)] pid: u32 }
+    #[serde(default)] run: String, #[serde(default)] cwd: String, #[serde(default)] native: Option<String>, #[serde(default)] pid: u32, #[serde(default)] talk: Option<String> }
 /// The "tool" a session calls once, only to say that it is there. The line stays open as long as it is.
 const HELLO: &str = "hello";
 
@@ -48,7 +48,7 @@ async fn answer(bridge: Arc<Bridge>, token: &str, s: TcpStream) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(10), r.read_line(&mut line)).await??;
     let Ok(k) = serde_json::from_str::<Knock>(&line) else { return Ok(()) };
     if k.token != token { return Ok(()); }
-    let caller = Caller { run: k.run.clone(), cwd: k.cwd.clone(), native: k.native.clone(), pid: k.pid };
+    let caller = Caller { run: k.run.clone(), cwd: k.cwd.clone(), native: k.native.clone(), pid: k.pid, talk: k.talk.clone() };
     if k.tool == HELLO {
         let from = accounts::get(&k.from)?;
         bridge.opened(&from, &caller);
@@ -114,7 +114,7 @@ fn tools(peer: &str) -> Value {
         {
             "name": "playbook", "title": "Playbooks",
             "description": "The person's own ways of working. Without `name`: the list of playbooks and helper roles. With `name`: the steps to follow, including which step goes to which agent. Call it when the person names a playbook or pipeline. With `name` and `step`: tells the person's screen which step you are starting.",
-            "inputSchema": { "type": "object", "additionalProperties": false, "properties": { "name": { "type": "string" }, "step": { "type": "string", "description": "Id of the step you are starting yourself, or `done` when the playbook is finished." }, "folder": { "type": "string", "description": "Absolute path of the project folder, to include the project's own playbooks." } } },
+            "inputSchema": { "type": "object", "additionalProperties": false, "properties": { "name": { "type": "string" }, "step": { "type": "string", "description": "Id of the step you are starting yourself, or `done` when the playbook is finished." }, "asked_for": { "type": "boolean", "description": "True only when the person themself named this playbook. Some are kept for that." }, "folder": { "type": "string", "description": "Absolute path of the project folder, to include the project's own playbooks." } } },
             "annotations": { "readOnlyHint": true },
         },
     ])
@@ -127,7 +127,7 @@ pub async fn serve(from: String) -> Result<()> {
     let peer = match agent { Some(crate::types::Agent::Codex) => "Claude Code", _ => "Codex" };
     // A helper that was itself started by the bridge gets no tools, so jobs cannot go round in circles.
     let helper = std::env::var_os("INTERLINE_HELPER").is_some();
-    let me = Caller { run: crate::bridge::new_id(), cwd: std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(), native: std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|_| agent == Some(crate::types::Agent::Claude)), pid: parent() };
+    let me = Caller { run: crate::bridge::new_id(), cwd: std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(), native: std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|_| agent == Some(crate::types::Agent::Claude)), pid: parent(), talk: std::env::var("INTERLINE_TALK").ok() };
     let mut thread: Option<String> = None;
     let (out, mut lines_out) = mpsc::unbounded_channel::<Value>();
     let writer = tokio::spawn(async move {
@@ -180,7 +180,7 @@ async fn stay(from: String, me: Caller) {
     loop {
         let door = std::fs::read_to_string(at("bridge.json")).ok().and_then(|t| serde_json::from_str::<Door>(&t).ok());
         if let Some(d) = door && let Ok(mut s) = TcpStream::connect(("127.0.0.1", d.port)).await {
-            let hello = Knock { token: d.token, from: from.clone(), tool: HELLO.into(), args: json!({}), run: me.run.clone(), cwd: me.cwd.clone(), native: me.native.clone(), pid: me.pid };
+            let hello = Knock { token: d.token, from: from.clone(), tool: HELLO.into(), args: json!({}), run: me.run.clone(), cwd: me.cwd.clone(), native: me.native.clone(), pid: me.pid, talk: me.talk.clone() };
             if let Ok(l) = serde_json::to_string(&hello) && s.write_all(format!("{l}\n").as_bytes()).await.is_ok() { let _ = BufReader::new(s).read_line(&mut String::new()).await; }
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -190,7 +190,7 @@ async fn call(from: String, me: &Caller, tool: String, args: Value, out: &mpsc::
     const CLOSED: &str = "Interline is not running on this computer. Tell the person to start it with the command `interline`. Until then, go on without the bridge.";
     let door: Door = std::fs::read_to_string(at("bridge.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).context(CLOSED)?;
     let mut s = TcpStream::connect(("127.0.0.1", door.port)).await.context(CLOSED)?;
-    s.write_all(format!("{}\n", serde_json::to_string(&Knock { token: door.token, from, tool, args: if args.is_null() { json!({}) } else { args }, run: me.run.clone(), cwd: me.cwd.clone(), native: me.native.clone(), pid: me.pid })?).as_bytes()).await?;
+    s.write_all(format!("{}\n", serde_json::to_string(&Knock { token: door.token, from, tool, args: if args.is_null() { json!({}) } else { args }, run: me.run.clone(), cwd: me.cwd.clone(), native: me.native.clone(), pid: me.pid, talk: me.talk.clone() })?).as_bytes()).await?;
     let mut lines = BufReader::new(s).lines();
     let (mut n, mut doing) = (0u64, "Working".to_string());
     loop {

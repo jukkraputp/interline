@@ -1,9 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { base, cliName } from './bits.tsx';
-import type { Account, Agent, Ask, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk } from './types.ts';
+import type { Account, Agent, Ask, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update } from './types.ts';
 
 export interface AppState {
-  home: string; userHome: string; mac: boolean; asks: Ask[]; runs: Run[]; sessions: Native[]; talks: Talk[]; remotes: RemoteStatus[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
+  home: string; userHome: string; mac: boolean; version: string; update: Update; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; talks: Talk[]; remotes: RemoteStatus[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
   broken: { kind: string; id: string; source: string; error: string }[];
 }
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
@@ -54,8 +54,15 @@ export function useAppState(): { app: App | null; error: string; notice: { text:
   const [online, setOnline] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<{ text: string; bad: boolean } | null>(null);
+  const version = useRef('');
   const reload = useCallback(async () => {
-    try { setState(await api<AppState>('GET', 'state')); setError(''); } catch (e) { setError((e as Error).message); }
+    try {
+      const s = await api<AppState>('GET', 'state');
+      // After an update this page is still the old one.
+      if (version.current && version.current !== s.version) { location.reload(); return; }
+      version.current = s.version;
+      setState(s); setError('');
+    } catch (e) { setError((e as Error).message); }
   }, []);
   useEffect(() => {
     const es = new EventSource('/api/live');
@@ -65,6 +72,7 @@ export function useAppState(): { app: App | null; error: string; notice: { text:
       const m = JSON.parse(ev.data) as Push;
       for (const f of listeners) f(m);
       if (m.t === 'library') void reload();
+      if (m.t === 'update') setState((s) => s && { ...s, update: m.update });
       if (m.t === 'talk') setState((s) => s && { ...s, talks: upsert(s.talks, m.talk, true) });
       if (m.t === 'talkgone') setState((s) => s && { ...s, talks: s.talks.filter((t) => t.id !== m.id) });
       if (m.t === 'memory') setState((s) => s && { ...s, memory: m.memory });

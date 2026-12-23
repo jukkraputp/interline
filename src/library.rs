@@ -77,7 +77,7 @@ pub fn parse_pipeline(id: &str, source_text: &str, source: Source) -> Result<Pip
         if let Some(r) = s.on_fail() { earlier(&r.goto, "onFail.goto")?; }
         if let Step::Approve(ApproveStep { on_reject: Some(t), .. }) = s { earlier(t, "onReject")?; }
     }
-    Ok(Pipeline { id: id.into(), name: opt(&doc["name"]).unwrap_or_else(|| id.into()), description: text(&doc["description"]), steps, source })
+    Ok(Pipeline { id: id.into(), name: opt(&doc["name"]).unwrap_or_else(|| id.into()), description: text(&doc["description"]), manual: doc["manual"] == true, steps, source })
 }
 
 pub fn parse_role(id: &str, source_text: &str, source: Source) -> Result<Role> {

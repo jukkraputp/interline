@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { AccountStatus, Agent, Found, Mode } from './types.ts';
 import { api, useApp } from './api.ts';
 import { Popover, base, cliName } from './bits.tsx';
+import { AccountPick } from './AccountPick.tsx';
 import { ModelPick, useModels } from './Models.tsx';
 import { MODES, Words } from './Session.tsx';
 import { useSessions } from './Shell.tsx';
 
-interface Last { agent: Agent; folder: string; mode: Mode; models: Partial<Record<Agent, string | null>> }
+interface Last { agent: Agent; folder: string; mode: Mode; models: Partial<Record<Agent, string | null>>; accounts: Partial<Record<Agent, string>> }
 const KEY = 'interline.last';
 const last = (): Partial<Last> => { try { return JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Last>; } catch { return {}; } };
 
@@ -20,8 +21,9 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
   const [mode, setMode] = useState<Mode>(was.mode ?? 'ask');
   const [models, setModels] = useState<Last['models']>(was.models ?? {});
   const [account, setAccount] = useState('');
+  const [helpers, setHelpers] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const mine = state.accounts.filter((a) => a.agent === agent), used = mine.find((a) => a.id === account) ?? mine.find((a) => a.id === state.settings.accounts[agent]) ?? mine[0];
+  const mine = state.accounts.filter((a) => a.agent === agent), used = mine.find((a) => a.id === account) ?? mine.find((a) => a.id === was.accounts?.[agent]) ?? mine.find((a) => a.id === state.settings.accounts[agent]) ?? mine[0];
   const { list } = useModels(used?.id);
   // One remembered from another account, or since retired, is not sent.
   const picked = models[agent] ?? null, model = picked && list && !list.some((m) => m.id === picked) ? null : picked;
@@ -30,8 +32,8 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
     if (!text.trim() || busy) return;
     if (!folder) { fail(new Error('เลือกโปรเจกต์ก่อน')); return; }
     setBusy(true);
-    try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, mode, models })); } catch { /* the choice is only a convenience */ }
-    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder, text, mode, model }); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
+    try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, mode, models, accounts: { ...was.accounts, ...(used ? { [agent]: used.id } : {}) } })); } catch { /* the choice is only a convenience */ }
+    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder, text, mode, model, helpers }); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
   };
   const open = useSessions().filter((x) => x.state !== 'idle').sort((a, b) => Number(b.state === 'waiting') - Number(a.state === 'waiting'));
   const bare = (['claude', 'codex'] as Agent[]).filter((g) => { const all = state.accounts.filter((a) => a.agent === g && statuses[a.id]); return all.length > 0 && !all.some((a) => statuses[a.id]!.bridge); });
@@ -45,7 +47,7 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
           <ModelPick key={used?.id} account={used?.id} value={model} onPick={(m) => setModels({ ...models, [agent]: m })} />
           <Picker folder={folder} onPick={setFolder} />
           <select aria-label="ทำได้แค่ไหนโดยไม่ต้องถาม" value={mode} onChange={(e) => setMode(e.target.value as Mode)}>{MODES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
-          {mine.length > 1 && <select aria-label="บัญชี" value={used?.id} onChange={(e) => setAccount(e.target.value)}>{mine.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}</select>}
+          <AccountPick agent={agent} own={used?.id} helpers={helpers} onOwn={setAccount} onHelpers={setHelpers} />
           <button className="primary send push" disabled={!text.trim() || busy} aria-label="เริ่ม session"><ArrowUp aria-hidden="true" /></button>
         </div>
       </form>

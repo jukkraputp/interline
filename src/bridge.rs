@@ -56,9 +56,13 @@ pub struct AskArgs {
 }
 /// The session a call came from.
 #[derive(Debug, Clone, Default)]
-pub struct Caller { pub run: String, pub cwd: String, pub native: Option<String>, pub pid: u32 }
+pub struct Caller { pub run: String, pub cwd: String, pub native: Option<String>, pub pid: u32, pub talk: Option<String> }
+/// A session run from here, as the bridge has to know it.
+#[derive(Debug, Clone, Default)]
+pub struct Hosted { pub talk: String, pub native: Option<String>, pub pid: Option<u32>, /// The accounts it may call helpers on. None leaves that to the settings.
+    pub helpers: Option<Vec<String>> }
 #[derive(Debug, Default, Deserialize)]
-pub struct PlaybookArgs { pub name: Option<String>, pub folder: Option<String>, pub step: Option<String> }
+pub struct PlaybookArgs { pub name: Option<String>, pub folder: Option<String>, pub step: Option<String>, #[serde(default)] pub asked_for: bool }
 
 pub struct Bridge {
     pub memory: Memory,
@@ -69,7 +73,7 @@ pub struct Bridge {
     here: Mutex<HashSet<String>>,
     natives: Mutex<Vec<Native>>,
     /// Sessions run from here, which the watcher leaves out.
-    hosted: Mutex<HashSet<String>>,
+    hosted: Mutex<Vec<Hosted>>,
     live: Mutex<HashMap<String, CancellationToken>>,
     settings: Mutex<Settings>,
 }
@@ -128,15 +132,25 @@ impl Bridge {
         self.here.lock().unwrap().remove(&c.run);
         // One program of Codex may have served several sessions.
         let all: Vec<String> = self.runs.lock().unwrap().iter().filter(|r| r.closed_at.is_none() && base_of(&r.id) == c.run).map(|r| r.id.clone()).collect();
-        for run in all { self.change_run(from, &Caller { run, cwd: c.cwd.clone(), native: None, pid: 0 }, |r| r.closed_at = Some(now())); }
+        for run in all { self.change_run(from, &Caller { run, cwd: c.cwd.clone(), ..Caller::default() }, |r| r.closed_at = Some(now())); }
     }
     /// After a call: a session that never said it was open may be gone already.
     pub fn after_call(&self, from: &Account, c: &Caller) { if !self.here.lock().unwrap().contains(base_of(&c.run)) { self.change_run(from, c, |r| r.closed_at = Some(now())); } }
-    pub fn host_natives(&self, ids: HashSet<String>) { *self.hosted.lock().unwrap() = ids; }
+    /// Helpers at work for sessions that are open elsewhere. Those of a session run from here count with it.
+    pub fn busy(&self) -> usize {
+        let (asks, runs, hosted) = (self.asks.lock().unwrap(), self.runs.lock().unwrap(), self.hosted.lock().unwrap());
+        let here = |id: &Option<String>| runs.iter().find(|r| Some(&r.id) == id.as_ref()).is_some_and(|r| hosted.iter().any(|h| (r.native.is_some() && h.native == r.native) || (r.pid != 0 && h.pid == Some(r.pid))));
+        asks.iter().filter(|a| matches!(a.status, AskStatus::Queued | AskStatus::Running) && !here(&a.run)).count()
+    }
+    pub fn host(&self, all: Vec<Hosted>) { *self.hosted.lock().unwrap() = all; }
+    /// Claude Code hands its environment on, so the call says which session it is. Codex names its own thread.
+    fn allowed(&self, c: &Caller) -> Option<Vec<String>> {
+        self.hosted.lock().unwrap().iter().find(|h| c.talk.as_ref() == Some(&h.talk) || (c.native.is_some() && c.native == h.native) || (c.pid != 0 && h.pid == Some(c.pid))).and_then(|h| h.helpers.clone())
+    }
     pub fn sessions(&self) -> Vec<Native> { self.natives.lock().unwrap().clone() }
     /// Takes in what runs on this computer now, without the helpers started from here.
     pub fn see(&self, mut found: Vec<Native>) {
-        { let (asks, hosted) = (self.asks.lock().unwrap(), self.hosted.lock().unwrap()); found.retain(|n| !hosted.contains(&n.id) && !asks.iter().any(|a| a.session.as_ref() == Some(&n.id))); }
+        { let (asks, hosted) = (self.asks.lock().unwrap(), self.hosted.lock().unwrap()); found.retain(|n| !hosted.iter().any(|h| h.native.as_ref() == Some(&n.id)) && !asks.iter().any(|a| a.session.as_ref() == Some(&n.id))); }
         let mut known = self.natives.lock().unwrap();
         if *known != found { self.push(&Push::Sessions { sessions: &found }); *known = found; }
     }
@@ -165,7 +179,10 @@ impl Bridge {
     pub async fn playbook(&self, from: &Account, c: &Caller, a: PlaybookArgs) -> Result<String> {
         let root = match &a.folder { Some(f) => git::inspect(f).await.ok().map(|r| r.root), None => None };
         let lib = library::load(root.as_deref().map(Path::new));
-        let Some(name) = a.name.filter(|n| !n.trim().is_empty()) else { return Ok(playbook::list(&lib.pipelines, &lib.roles)) };
+        let Some(name) = a.name.filter(|n| !n.trim().is_empty()) else {
+            let mine = self.allowed(c).map(|ids| match accounts::load() { Ok(all) => all.iter().filter(|a| ids.contains(&a.id)).map(|a| format!("{} ({}, {})", a.id, a.agent.name(), a.label)).collect::<Vec<_>>().join(", "), Err(_) => ids.join(", ") });
+            return Ok(playbook::list(&lib.pipelines, &lib.roles) + &mine.map(|m| format!("\n\nThe person lets this session call helpers only on: {}", if m.is_empty() { "none" } else { &m })).unwrap_or_default());
+        };
         let want = name.trim().to_lowercase();
         let p = lib.pipelines.iter().find(|p| p.id == want || p.name.to_lowercase() == want).ok_or_else(|| user(format!("There is no playbook \"{name}\".\n{}", playbook::list(&lib.pipelines, &lib.roles))))?;
         if let Some(step) = a.step.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -177,6 +194,9 @@ impl Bridge {
                 if r.marks.len() > 200 { r.marks.remove(0); }
             });
             return Ok("Noted. Go on.".into());
+        }
+        if p.manual && !a.asked_for {
+            return Err(user(format!("\"{}\" is kept for when the person asks for it by name. If they did, call again with `asked_for` true. If they did not, do not use it: pick another way, and do not suggest this one.", p.name)));
         }
         self.change_run(from, c, |r| { r.used = true; r.playbook = Some(book(p)); r.marks = p.steps.first().map(|s| Mark { step: s.id().into(), at: now() }).into_iter().collect(); if let Some(f) = &root { r.folder.clone_from(f); } });
         let test = library::load_projects().into_iter().find(|p| Some(&p.path) == root.as_ref()).map(|p| p.test).unwrap_or_default();
@@ -203,9 +223,21 @@ impl Bridge {
         let access = if judge { Access::Read } else if a.isolated { Access::Write } else { a.access.or(earlier.as_ref().map(|e| e.access)).or(role.map(|r| r.access)).unwrap_or(Access::Read) };
         if (access == Access::Write || a.diff_from.is_some()) && repo.is_none() { return Err(user("This folder is not a git repository with a commit, so a helper may only read it, without `diff_from`.")); }
         if a.isolated && a.session.is_some() { return Err(user("`isolated` starts fresh, so it cannot go with `session`.")); }
-        let account_id = a.account.clone().or_else(|| earlier.as_ref().map(|e| e.account.clone())).unwrap_or_else(|| {
-            self.settings().accounts.get(&agent).cloned().unwrap_or_else(|| if from.agent == agent { from.id.clone() } else { agent.id().into() })
-        });
+        let usual = self.settings().accounts.get(&agent).cloned().unwrap_or_else(|| if from.agent == agent { from.id.clone() } else { agent.id().into() });
+        let named = a.account.clone().or_else(|| earlier.as_ref().map(|e| e.account.clone()));
+        let account_id = match self.allowed(c) {
+            None => named.unwrap_or(usual),
+            Some(ids) => {
+                let mine: Vec<String> = accounts::load()?.into_iter().filter(|x| x.agent == agent && ids.contains(&x.id)).map(|x| x.id).collect();
+                let Some(first) = mine.first() else { return Err(user(format!("The person does not let this session call {}. Do this part yourself, or tell them what you wanted it for.", agent.name()))) };
+                match named {
+                    Some(n) if !mine.contains(&n) => return Err(user(format!("The person does not let this session use the account \"{n}\". For {} it may use: {}.", agent.name(), mine.join(", ")))),
+                    Some(n) => n,
+                    None if mine.contains(&usual) => usual,
+                    None => first.clone(),
+                }
+            }
+        };
         let account = accounts::get_for(&account_id, agent)?;
         accounts::ready(&account).await?;
         let project = library::load_projects().into_iter().find(|p| repo.as_ref().is_some_and(|r| r.root == p.path));
