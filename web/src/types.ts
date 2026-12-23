@@ -1,0 +1,114 @@
+export type Agent = 'claude' | 'codex';
+export type Access = 'read' | 'write';
+export type OutputKind = 'text' | 'verdict';
+
+/** One way to do a step: which engine, on which account, at what strength, in what role. */
+export interface Worker {
+  agent: Agent;
+  account?: string;
+  model?: string;
+  effort?: string;
+  role?: string;
+}
+
+export interface FailRule {
+  goto: string;
+  max: number;
+}
+
+interface StepBase {
+  id: string;
+  title: string;
+}
+export interface AgentStep extends StepBase, Worker {
+  kind: 'agent';
+  prompt: string;
+  inputs: string[];
+  access?: Access;
+  output?: OutputKind;
+  onFail?: FailRule;
+}
+export interface RaceStep extends StepBase {
+  kind: 'race';
+  prompt: string;
+  inputs: string[];
+  workers: Worker[];
+}
+export interface ShellStep extends StepBase {
+  kind: 'shell';
+  run: string;
+  onFail?: FailRule;
+}
+export interface ApproveStep extends StepBase {
+  kind: 'approve';
+  /** Step to go back to when changes are asked for. Defaults to the nearest agent step before it. */
+  onReject?: string;
+}
+export type Step = AgentStep | RaceStep | ShellStep | ApproveStep;
+
+export interface Pipeline {
+  id: string;
+  name: string;
+  description: string;
+  /** The first step is always an agent step. Its session is the orchestrator for the whole run. */
+  steps: Step[];
+  source: 'personal' | 'project';
+}
+
+export interface Role {
+  id: string;
+  name: string;
+  description: string;
+  access: Access;
+  output: OutputKind;
+  body: string;
+  source: 'personal' | 'project';
+}
+
+export interface Account {
+  id: string;
+  agent: Agent;
+  label: string;
+  billing: 'subscription' | 'api';
+  /** null means the login this computer already uses. */
+  dir: string | null;
+}
+export interface AccountStatus {
+  id: string;
+  installed: boolean;
+  loggedIn: boolean;
+  detail: string;
+  bridge: boolean;
+}
+
+export interface Project {
+  path: string;
+  name: string;
+  setup: string;
+  test: string;
+  copy: string[];
+}
+
+export type AskStatus = 'queued' | 'running' | 'done' | 'failed' | 'stopped';
+/** One job that a session handed to a helper through the bridge. */
+export interface Ask {
+  id: string; from: string; agent: Agent; account: string; role: string | null; model: string | null; access: Access; folder: string; task: string;
+  status: AskStatus; activity: string; output: string; session: string | null; branch: string | null; changed: string; blocked: string[];
+  usage: { input: number; cached: number; output: number } | null; peakMb: number | null; startedAt: number; endedAt: number | null;
+}
+export interface Remote { agent: Agent; account: string; path?: string | null; spawn: 'same-dir' | 'worktree' }
+export interface RemoteStatus extends Remote { key: string; state: 'starting' | 'on' | 'you' | 'retrying'; detail: string; url: string | null }
+export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean }
+
+/** In MB. Zero means Interline works it out from this computer. */
+export interface MemorySettings { budgetMb: number; stepLimitMb: number; reserveMb: number; maxAgents: number }
+export interface Volume { totalMb: number; freeMb: number; reserveMb: number; setMb: number }
+export interface Memory {
+  totalMb: number; availableMb: number; interlineMb: number;
+  items: { key: string; label: string; remote: boolean; currentMb: number; peakMb: number; processes: number }[];
+  queue: { key: string; label: string; estimateMb: number; reason: string }[];
+  settings: MemorySettings; limits: MemorySettings; disk: Volume;
+}
+export interface DiskEstimate { worktreeMb: number; filesMb: number; ignoredMb: number; claudeWorktreesMb: number }
+
+export type Push = { t: 'ask'; ask: Ask } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' };

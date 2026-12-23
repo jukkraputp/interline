@@ -1,0 +1,179 @@
+//! The local web server. It listens on this computer only and answers only its own page.
+use crate::bridge::Bridge;
+use crate::error::{UserError, user};
+use crate::library::{self, Kind};
+use crate::memory::Settings;
+use crate::paths::{HOME, at, user_home, write_atomic};
+use crate::remote::{self, Remotes};
+use crate::types::{Agent, Billing, Project, Push, Remote, Source};
+use crate::{accounts, disk, git};
+use anyhow::Result;
+use axum::body::{Body, Bytes};
+use axum::extract::{Path as Seg, Query, Request, State};
+use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post, put};
+use axum::{Json, Router};
+use include_dir::{Dir, include_dir};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::path::Path;
+use std::sync::Arc;
+use tokio::sync::broadcast::error::RecvError;
+
+static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
+type App = State<Arc<All>>;
+type Q = Query<HashMap<String, String>>;
+
+pub struct Fail(anyhow::Error);
+impl<E: Into<anyhow::Error>> From<E> for Fail { fn from(e: E) -> Self { Fail(e.into()) } }
+impl IntoResponse for Fail {
+    fn into_response(self) -> Response {
+        let status = self.0.downcast_ref::<UserError>().map_or(500, |u| u.0);
+        if status == 500 { eprintln!("{:?}", self.0); }
+        (StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), Json(json!({ "error": format!("{:#}", self.0) }))).into_response()
+    }
+}
+type Reply = Result<Json<Value>, Fail>;
+fn ok(v: impl serde::Serialize) -> Reply { Ok(Json(serde_json::to_value(v)?)) }
+fn done() -> Reply { Ok(Json(json!({ "ok": true }))) }
+fn body<T: DeserializeOwned>(b: &Bytes) -> Result<T> { serde_json::from_slice(if b.is_empty() { b"{}" } else { b }).map_err(|e| user(format!("ข้อมูลที่ส่งมาไม่ครบหรือผิดรูปแบบ: {e}"))) }
+fn want<'a>(q: &'a HashMap<String, String>, k: &str) -> Result<&'a str> { q.get(k).map(String::as_str).filter(|s| !s.is_empty()).ok_or_else(|| user(format!("ขาด {k}"))) }
+fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
+
+#[derive(Deserialize)] struct Text { source: String }
+#[derive(Deserialize)] struct NewAccount { agent: Agent, label: String, billing: Billing }
+#[derive(Deserialize)] struct At { path: String }
+#[derive(Deserialize)] struct On { on: bool }
+#[derive(Deserialize)] struct Key { key: String }
+
+pub struct All { pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes> }
+
+pub fn router(all: Arc<All>, port: u16) -> Router {
+    Router::new()
+        .route("/api/state", get(state))
+        .route("/api/live", get(live))
+        .route("/api/settings", put(|State(e): App, b: Bytes| async move { e.bridge.set_settings(body(&b)?)?; done() }))
+        .route("/api/memory", get(|State(e): App| async move { ok(e.bridge.memory.snapshot()) }).put(|State(e): App, b: Bytes| async move { e.bridge.memory.set(body::<Settings>(&b)?)?; ok(e.bridge.memory.snapshot()) }))
+        .route("/api/disk", get(disk_report).put(|State(e): App, b: Bytes| async move { e.bridge.memory.set_disk(body(&b)?)?; ok(e.bridge.memory.snapshot()) }))
+        .route("/api/disk/estimate", get(|Query(q): Q| async move {
+            let root = git::inspect(want(&q, "project")?).await?.root;
+            ok(disk::estimate(&library::load_projects().into_iter().find(|p| p.path == root).unwrap_or(Project { path: root, ..Project::default() })).await?)
+        }))
+        .route("/api/asks/{id}/stop", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.stop(&id); done() }))
+        .route("/api/asks/{id}/start", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.memory.force(&id)?; done() }))
+        .route("/api/remotes", put(|State(e): App, b: Bytes| async move { let mut r: Remote = body(&b)?; if let Some(p) = &r.path { r.path = Some(git::inspect(p).await.map_or_else(|_| p.clone(), |x| x.root)); } e.remotes.turn_on(r)?; done() })
+            .delete(|State(e): App, b: Bytes| async move { e.remotes.turn_off(&body::<Key>(&b)?.key).await?; done() }))
+        .route("/api/remotes/retry", post(|State(e): App, b: Bytes| async move { e.remotes.retry(&body::<Key>(&b)?.key); done() }))
+        .route("/api/remotes/first", post(|State(e): App, b: Bytes| async move {
+            let key = body::<Key>(&b)?.key;
+            let r = e.remotes.list().into_iter().find(|r| r.key == key).ok_or_else(|| user("ไม่พบรีโมตนี้"))?;
+            let line = accounts::own_command(&["remote", &r.remote.account, r.remote.path.as_deref().unwrap_or("")]);
+            ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line }))
+        }))
+        .route("/api/pipelines/check", post(|b: Bytes| async move { ok(library::parse_pipeline("check", &body::<Text>(&b)?.source, Source::Personal)?) }))
+        .route("/api/pipelines/{id}", get(|Seg(id): Seg<String>| async move { let source = library::read_source(Kind::Pipelines, &id)?; ok(json!({ "pipeline": library::parse_pipeline(&id, &source, Source::Personal).ok(), "source": source })) })
+            .put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { library::save_source(Kind::Pipelines, &id, &body::<Text>(&b)?.source)?; changed(&e) })
+            .delete(|State(e): App, Seg(id): Seg<String>| async move { library::remove_source(Kind::Pipelines, &id)?; changed(&e) }))
+        .route("/api/roles/{id}", get(|Seg(id): Seg<String>| async move { ok(json!({ "source": library::read_source(Kind::Roles, &id)? })) })
+            .put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { library::save_source(Kind::Roles, &id, &body::<Text>(&b)?.source)?; changed(&e) })
+            .delete(|State(e): App, Seg(id): Seg<String>| async move { library::remove_source(Kind::Roles, &id)?; changed(&e) }))
+        .route("/api/rules", get(|| async { ok(json!({ "source": std::fs::read_to_string(at("rules.md")).unwrap_or_default() })) })
+            .put(|b: Bytes| async move { write_atomic(&at("rules.md"), &body::<Text>(&b)?.source)?; done() }))
+        .route("/api/accounts", post(|State(e): App, b: Bytes| async move { let n: NewAccount = body(&b)?; let a = accounts::add(n.agent, &n.label, n.billing)?; e.bridge.push(&Push::Library); ok(a) }))
+        .route("/api/accounts/{id}", delete(|State(e): App, Seg(id): Seg<String>| async move {
+            for r in e.remotes.list().into_iter().filter(|r| r.remote.account == id) { e.remotes.turn_off(&r.key).await?; }
+            accounts::remove(&id)?;
+            changed(&e)
+        }))
+        .route("/api/accounts/{id}/status", get(|Seg(id): Seg<String>| async move { ok(accounts::status(&accounts::get(&id)?).await) }))
+        .route("/api/accounts/{id}/login", post(|Seg(id): Seg<String>| async move { let line = accounts::own_command(&["login", &accounts::get(&id)?.id]); ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
+        .route("/api/accounts/{id}/bridge", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { accounts::set_bridge(&accounts::get(&id)?, body::<On>(&b)?.on).await?; changed(&e) }))
+        .route("/api/accounts/{id}/pair", post(|Seg(id): Seg<String>| async move { ok(remote::pair(&accounts::get_for(&id, Agent::Codex)?).await?) }))
+        .route("/api/projects", put(|State(e): App, b: Bytes| async move { let mut p: Project = body(&b)?; p.path = git::inspect(&p.path).await?.root; let path = p.path.clone(); library::save_project(p)?; e.bridge.push(&Push::Library); ok(json!({ "path": path })) })
+            .delete(|State(e): App, b: Bytes| async move {
+                let path = body::<At>(&b)?.path;
+                for r in e.remotes.list().into_iter().filter(|r| r.remote.path.as_ref() == Some(&path)) { e.remotes.turn_off(&r.key).await?; }
+                library::remove_project(&path)?;
+                changed(&e)
+            }))
+        .route("/api/folders", get(folders))
+        .fallback(page)
+        .layer(middleware::from_fn(move |r: Request, n: Next| guard(port, r, n)))
+        .with_state(all)
+}
+
+/// Sizes of what both CLIs and Interline keep. Measured on request, since it reads every folder.
+async fn disk_report() -> Reply {
+    let all = accounts::load()?;
+    let homes = disk::sizes(all.iter().map(accounts::home).collect()).await;
+    let old = at("worktrees");
+    let own = disk::sizes(vec![at("history.json"), at("runs"), at("helpers"), old.clone()]).await;
+    ok(json!({ "accounts": all.iter().zip(homes).map(|(a, mb)| (a.id.clone(), mb)).collect::<HashMap<_, _>>(), "interlineMb": own[..3].iter().sum::<u64>(), "oldMb": if old.exists() { own[3] } else { 0 }, "oldPath": old }))
+}
+
+/// This server can run commands, so another website must not be able to reach it through the browser.
+async fn guard(port: u16, req: Request, next: Next) -> Response {
+    let refuse = |code, msg: &str| (code, Json(json!({ "error": msg }))).into_response();
+    let h = req.headers();
+    let get = |k| h.get(k).and_then(|v| v.to_str().ok());
+    let ours = |host: &str| host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}");
+    if !get(header::HOST).is_some_and(ours) { return refuse(StatusCode::FORBIDDEN, "host ไม่ถูกต้อง"); }
+    if h.contains_key(header::ORIGIN) && !get(header::ORIGIN).and_then(|o| o.strip_prefix("http://")).is_some_and(ours) { return refuse(StatusCode::FORBIDDEN, "origin ไม่ถูกต้อง"); }
+    if req.method() != Method::GET && !get(header::CONTENT_TYPE).is_some_and(|c| c.starts_with("application/json")) { return refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "ต้องส่งเป็น JSON"); }
+    next.run(req).await
+}
+
+async fn state(State(e): App) -> Reply {
+    let mut v = serde_json::to_value(library::load(None))?;
+    let more = json!({ "home": *HOME, "asks": e.bridge.asks(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos") });
+    if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
+    Ok(Json(v))
+}
+
+/// Tells the memory watcher that a page is open, for as long as the stream lives.
+struct Viewer(Arc<All>);
+impl Drop for Viewer { fn drop(&mut self) { self.0.bridge.memory.viewer(false); } }
+async fn live(State(e): App) -> Response {
+    let rx = e.bridge.subscribe();
+    e.bridge.memory.viewer(true);
+    let stream = futures_util::stream::unfold((rx, Viewer(e), true), |(mut rx, v, first)| async move {
+        let chunk = if first { ": ok\n\n".to_string() } else {
+            tokio::select! {
+                m = rx.recv() => match m {
+                    Ok(s) => format!("data: {s}\n\n"),
+                    // This page fell behind. Dropping the stream makes it reconnect and read everything fresh.
+                    Err(RecvError::Lagged(_) | RecvError::Closed) => return None,
+                },
+                () = tokio::time::sleep(std::time::Duration::from_secs(25)) => ": \n\n".into(),
+            }
+        };
+        Some((Ok::<_, Infallible>(chunk), (rx, v, false)))
+    });
+    ([(header::CONTENT_TYPE, "text/event-stream"), (header::CACHE_CONTROL, "no-store")], Body::from_stream(stream)).into_response()
+}
+
+async fn folders(Query(q): Q) -> Reply {
+    let path = q.get("path").filter(|p| !p.is_empty()).map_or_else(user_home, Into::into);
+    if !path.is_absolute() || !path.is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", path.display())).into()); }
+    let mut all: Vec<_> = std::fs::read_dir(&path).map_err(|_| user("ไม่มีสิทธิ์อ่านโฟลเดอร์นี้"))?.flatten()
+        .filter(|d| d.path().is_dir()).filter_map(|d| d.file_name().into_string().ok()).filter(|n| !n.starts_with('.')).collect();
+    all.sort_by_key(|n| n.to_lowercase());
+    let is_repo = |p: &Path| p.join(".git").exists();
+    ok(json!({ "path": path, "parent": path.parent(), "git": is_repo(&path), "folders": all.iter().map(|n| { let p = path.join(n); json!({ "name": n, "git": is_repo(&p), "path": p }) }).collect::<Vec<_>>() }))
+}
+
+async fn page(method: Method, uri: Uri) -> Response {
+    if uri.path().starts_with("/api/") || method != Method::GET { return (StatusCode::NOT_FOUND, Json(json!({ "error": "ไม่มีคำสั่งนี้" }))).into_response(); }
+    let name = uri.path().trim_start_matches('/');
+    let Some(f) = WEB.get_file(name).or_else(|| WEB.get_file("index.html")) else { return StatusCode::NOT_FOUND.into_response() };
+    let kind = match f.path().extension().and_then(|e| e.to_str()) { Some("html") => "text/html; charset=utf-8", Some("js") => "text/javascript", Some("css") => "text/css", Some("woff2") => "font/woff2", Some("svg") => "image/svg+xml", _ => "application/octet-stream" };
+    let mut h = HeaderMap::new();
+    for (k, v) in [(header::CONTENT_TYPE, kind), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"), (header::REFERRER_POLICY, "no-referrer"),
+        (header::CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'")] { h.insert(k, header::HeaderValue::from_static(v)); }
+    (h, f.contents()).into_response()
+}

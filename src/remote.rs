@@ -1,0 +1,325 @@
+//! Keeps each vendor's own remote access running, so sessions on this computer show up in the
+//! Claude app and the ChatGPT app. Interline starts and watches them. It never sees what is said.
+use crate::accounts::{self, bin, env_for};
+use crate::bridge::Bridge;
+use crate::error::user;
+use crate::library::base_name;
+use crate::paths::{HOME, at, write_atomic};
+use crate::proc::{self, Keep};
+use crate::types::*;
+use anyhow::{Context, Result};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio_util::sync::CancellationToken;
+
+struct Watched { status: RemoteStatus, stop: CancellationToken, again: Arc<tokio::sync::Notify> }
+pub struct Remotes { bridge: Arc<Bridge>, all: Mutex<BTreeMap<String, Watched>> }
+
+impl Remotes {
+    pub fn new(bridge: Arc<Bridge>) -> Arc<Remotes> {
+        let me = Arc::new(Remotes { bridge, all: Mutex::default() });
+        let saved: Vec<Remote> = std::fs::read_to_string(at("remotes.yaml")).ok().and_then(|t| serde_yaml_ng::from_str(&t).ok()).unwrap_or_default();
+        for r in saved { me.begin(r); }
+        tokio::spawn(me.clone().keep_awake());
+        me
+    }
+    pub fn list(&self) -> Vec<RemoteStatus> { self.all.lock().unwrap().values().map(|w| w.status.clone()).collect() }
+    fn save(&self) -> Result<()> { write_atomic(&at("remotes.yaml"), &serde_yaml_ng::to_string(&self.list().into_iter().map(|s| s.remote).collect::<Vec<_>>())?) }
+
+    pub fn turn_on(self: &Arc<Self>, r: Remote) -> Result<()> {
+        accounts::get_for(&r.account, r.agent)?;
+        if r.agent == Agent::Claude && !r.path.as_deref().is_some_and(|p| Path::new(p).is_dir()) { return Err(user("Claude ต้องเลือกโฟลเดอร์ที่จะเปิดรีโมต")); }
+        // Two servers in one folder would archive each other's sessions.
+        for s in self.list() { if s.remote.agent == r.agent && s.remote.path == r.path && s.remote.account == r.account { self.drop_one(&s.key); } }
+        self.begin(r);
+        self.save()
+    }
+    pub async fn turn_off(&self, key: &str) -> Result<()> {
+        let Some(s) = self.drop_one(key) else { return Ok(()) };
+        self.save()?;
+        self.tell();
+        if s.remote.agent == Agent::Codex {
+            let a = accounts::get(&s.remote.account)?;
+            let mut c = proc::command(bin(Agent::Codex), &HOME, &env_for(&a));
+            c.args(["remote-control", "stop"]);
+            let _ = tokio::time::timeout(Duration::from_secs(30), proc::run(c, Keep::Tail(2000))).await;
+        }
+        Ok(())
+    }
+    pub fn retry(&self, key: &str) { if let Some(w) = self.all.lock().unwrap().get(key) { w.again.notify_one(); } }
+    fn drop_one(&self, key: &str) -> Option<RemoteStatus> {
+        let w = self.all.lock().unwrap().remove(key)?;
+        w.stop.cancel();
+        self.bridge.memory.host(key, "", None);
+        Some(w.status)
+    }
+    /// Claude's servers belong to this program and end with it. Their sessions can be picked up again for some hours.
+    pub async fn shutdown(&self) {
+        let any = { let all = self.all.lock().unwrap(); for w in all.values() { w.stop.cancel(); } all.values().any(|w| w.status.remote.agent == Agent::Claude) };
+        if any { tokio::time::sleep(Duration::from_millis(1500)).await; }
+    }
+
+    fn begin(self: &Arc<Self>, remote: Remote) {
+        let key = remote.key();
+        let (stop, again) = (CancellationToken::new(), Arc::new(tokio::sync::Notify::new()));
+        self.all.lock().unwrap().insert(key.clone(), Watched { status: RemoteStatus { key: key.clone(), remote: remote.clone(), state: RemoteState::Starting, detail: String::new(), url: None }, stop: stop.clone(), again: again.clone() });
+        self.tell();
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut wait = Duration::from_secs(5);
+            while !stop.is_cancelled() {
+                me.set(&key, RemoteState::Starting, "กำลังเปิด", None);
+                let began = Instant::now();
+                // Asking first keeps a signed-out Codex from copying hundreds of MB just to fail.
+                let signed_in = match accounts::get_for(&remote.account, remote.agent) { Ok(a) => Ok(accounts::status(&a).await), Err(e) => Err(e) };
+                let why = match signed_in { Err(e) => format!("{e:#}"), Ok(s) if !s.installed => s.detail, Ok(s) if !s.logged_in => "not logged in".into(), Ok(_) => match remote.agent { Agent::Claude => me.claude(&key, &remote, &stop).await, Agent::Codex => me.codex(&key, &remote, &stop).await }.unwrap_or_else(|e| format!("{e:#}")) };
+                me.bridge.memory.host(&key, "", None);
+                if stop.is_cancelled() { return; }
+                if let Some(ask) = needs_person(&why, remote.agent) {
+                    me.set(&key, RemoteState::You, &ask, None);
+                    tokio::select! { () = stop.cancelled() => return, () = again.notified() => {} }
+                    continue;
+                }
+                if began.elapsed() > Duration::from_secs(120) { wait = Duration::from_secs(5); } // it had been fine, so start over quickly
+                me.set(&key, RemoteState::Retrying, &format!("หลุด จะลองใหม่ใน {} วินาที\n{}", wait.as_secs(), proc::tail(why.trim(), 600)), None);
+                tokio::select! { () = stop.cancelled() => return, () = again.notified() => {}, () = tokio::time::sleep(wait) => {} }
+                wait = (wait * 2).min(Duration::from_secs(300));
+            }
+        });
+    }
+    fn set(&self, key: &str, state: RemoteState, detail: &str, url: Option<String>) {
+        if let Some(w) = self.all.lock().unwrap().get_mut(key) {
+            if w.status.state == state && w.status.detail == detail && w.status.url == url { return; }
+            (w.status.state, w.status.detail, w.status.url) = (state, detail.into(), url);
+        }
+        self.tell();
+    }
+    fn tell(&self) { self.bridge.push(&Push::Remotes { remotes: self.list() }); }
+
+    /// Runs `claude remote-control` in the folder until it ends, and returns the last thing it said.
+    async fn claude(&self, key: &str, r: &Remote, stop: &CancellationToken) -> Result<String> {
+        let (a, path) = (accounts::get_for(&r.account, Agent::Claude)?, r.path.as_deref().context("ไม่มีโฟลเดอร์")?);
+        let mut child = claude_command(&a, r).stdin(Stdio::null()).spawn().map_err(|e| missing(e, Agent::Claude))?;
+        self.bridge.memory.host(key, &format!("รีโมต Claude: {}", base_name(path)), child.id());
+        let (out, err) = (child.stdout.take().context("stdout")?, child.stderr.take().context("stderr")?);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(32);
+        for r in [Box::pin(out) as std::pin::Pin<Box<dyn tokio::io::AsyncRead + Send>>, Box::pin(err)] {
+            let tx = tx.clone();
+            tokio::spawn(async move { let mut r = r; let mut b = [0u8; 4096]; while let Ok(n @ 1..) = r.read(&mut b).await { if tx.send(String::from_utf8_lossy(&b[..n]).into_owned()).await.is_err() { return; } } });
+        }
+        drop(tx);
+        let (mut said, mut url) = (String::new(), None);
+        let settled = tokio::time::sleep(Duration::from_secs(8));
+        tokio::pin!(settled);
+        let mut up = false;
+        loop {
+            tokio::select! {
+                () = stop.cancelled() => { proc::stop_gently(&mut child).await; return Ok(said); }
+                () = &mut settled, if !up => { up = true; self.set(key, RemoteState::On, "เปิดอยู่", url.clone()); }
+                got = rx.recv() => match got {
+                    Some(s) => {
+                        proc::push_tail(&mut said, &plain(&s), 4000);
+                        if let Some(u) = find_url(&said) && url.as_ref() != Some(&u) { url = Some(u); up = true; self.set(key, RemoteState::On, "เปิดอยู่", url.clone()); }
+                    }
+                    None => { let _ = child.wait().await; return Ok(said); }
+                }
+            }
+        }
+    }
+
+    /// Codex keeps its own background program. This starts it and looks in on it.
+    async fn codex(&self, key: &str, r: &Remote, stop: &CancellationToken) -> Result<String> {
+        let a = accounts::get_for(&r.account, Agent::Codex)?;
+        let mut c = proc::command(bin(Agent::Codex), &HOME, &env_for(&a));
+        c.args(["remote-control", "start"]);
+        // The first start copies a whole Codex into the account's folder.
+        let d = tokio::select! {
+            () = stop.cancelled() => return Ok(String::new()),
+            d = tokio::time::timeout(Duration::from_secs(180), proc::run(c, Keep::Tail(4000))) => d.context("codex remote-control start ไม่ตอบใน 3 นาที")?.map_err(|e| missing_any(e, Agent::Codex))?,
+        };
+        if d.code != 0 { return Ok(plain(&format!("{}\n{}", d.out, d.err))); }
+        let mut lost = 0;
+        loop {
+            match codex_call(&a, "remoteControl/status/read", json!({})).await {
+                Ok(v) if v["status"] == "connected" => { lost = 0; self.set(key, RemoteState::On, &format!("เปิดอยู่ในชื่อ {}", v["serverName"].as_str().unwrap_or("เครื่องนี้")), None); }
+                Ok(v) => { lost += 1; self.set(key, RemoteState::Starting, &format!("สถานะ {}", v["status"].as_str().unwrap_or("ไม่ทราบ")), None); }
+                Err(e) => { lost += 1; if lost > 2 { return Err(e); } }
+            }
+            if lost > 10 { return Ok("ต่อกับ OpenAI ไม่ได้".into()); }
+            self.bridge.memory.host(key, &format!("รีโมต Codex: {}", a.label), codex_pid(&a));
+            tokio::select! { () = stop.cancelled() => return Ok(String::new()), () = tokio::time::sleep(Duration::from_secs(if lost > 0 { 3 } else { 30 })) => {} }
+        }
+    }
+
+    async fn keep_awake(self: Arc<Self>) {
+        if !cfg!(target_os = "macos") { return; }
+        let mut held: Option<tokio::process::Child> = None;
+        loop {
+            let want = self.bridge.settings().keep_awake && self.list().iter().any(|r| r.state == RemoteState::On);
+            if want && held.is_none() { held = proc::command("caffeinate", &HOME, &vec![]).args(["-i", "-s"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok(); }
+            if !want && let Some(mut c) = held.take() { let _ = c.kill().await; }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    }
+}
+
+pub fn claude_command(a: &Account, r: &Remote) -> tokio::process::Command {
+    let path = r.path.as_deref().unwrap_or(".");
+    let mut c = proc::command(bin(Agent::Claude), Path::new(path), &env_for(a));
+    c.args(["remote-control", "--spawn", match r.spawn { Spawn::SameDir => "same-dir", Spawn::Worktree => "worktree" }]);
+    c
+}
+/// Gives a phone the right to use this Codex. The code is short-lived and only shown on this computer.
+pub async fn pair(a: &Account) -> Result<Value> {
+    let mut c = proc::command(bin(Agent::Codex), &HOME, &env_for(a));
+    c.args(["remote-control", "pair", "--json"]);
+    let d = tokio::time::timeout(Duration::from_secs(30), proc::run(c, Keep::Tail(4000))).await.context("codex ไม่ตอบ")??;
+    let v: Option<Value> = d.out.lines().rev().find_map(|l| serde_json::from_str(l).ok()).or_else(|| serde_json::from_str(&d.out).ok());
+    match v { Some(v) if d.code == 0 && v["pairingCode"].is_string() => Ok(json!({ "code": v["manualPairingCode"].as_str().or(v["pairingCode"].as_str()), "expiresAt": v["expiresAt"] })), _ => Err(user(format!("ขอรหัสจับคู่ไม่ได้\n{}", plain(d.err.trim())))) }
+}
+
+fn missing(e: std::io::Error, a: Agent) -> anyhow::Error { if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", a.id())) } else { e.into() } }
+fn missing_any(e: anyhow::Error, a: Agent) -> anyhow::Error { if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", a.id())) } else { e } }
+
+/// Problems that trying again cannot fix.
+fn needs_person(said: &str, agent: Agent) -> Option<String> {
+    let s = said.to_lowercase();
+    let any = |w: &[&str]| w.iter().any(|w| s.contains(w));
+    let last = proc::tail(said.trim(), 400);
+    if any(&["ไม่พบคำสั่ง", "ไม่พบบัญชี"]) { return Some(last.into()); }
+    if agent == Agent::Claude && any(&["not trusted", "trust <", "trust this", "enable remote control?", "isn't a terminal", "not a terminal"]) { return Some("ต้องเปิดครั้งแรกใน terminal เพื่อยืนยันว่าเชื่อถือโฟลเดอร์นี้และเปิด Remote Control".into()); }
+    if any(&["logged in", "log in", "login", "sign in", "signed in", "subscription", "unauthorized", "api-key auth", "organization's policy", "isn't enabled"]) { return Some(if s.trim() == "not logged in" { "บัญชีนี้ยังไม่ได้ล็อกอิน".into() } else { format!("ต้องล็อกอินหรือเปิดสิทธิ์ก่อน\n{last}") }); }
+    if s.contains("unrecognized subcommand") || s.contains("unknown command") { return Some(format!("CLI รุ่นนี้ยังไม่มีรีโมต อัปเดตก่อน\n{last}")); }
+    None
+}
+/// Takes out the codes that colour and move text in a terminal.
+fn plain(s: &str) -> String {
+    let (mut out, mut it) = (String::with_capacity(s.len()), s.chars().peekable());
+    while let Some(c) = it.next() {
+        match c {
+            '\u{1b}' => match it.next() {
+                Some('[') => for c in it.by_ref() { if ('@'..='~').contains(&c) { break; } },
+                Some(']') => while let Some(c) = it.next() { match c { '\u{7}' => break, '\u{1b}' => { it.next(); break } _ => {} } },
+                _ => {}
+            },
+            '\r' => out.push('\n'),
+            c if c.is_control() && c != '\n' && c != '\t' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+fn find_url(s: &str) -> Option<String> {
+    let from = s.rfind("https://claude.ai/")?;
+    let u: String = s[from..].chars().take_while(|c| !c.is_whitespace() && !"\"'<>│|".contains(*c)).collect();
+    // Without something after it, the line may still be on its way.
+    (s[from + u.len()..].chars().next().is_some()).then_some(u)
+}
+
+/// Asks the background Codex one question. `app-server proxy` only passes bytes along, and the
+/// other end of its socket speaks WebSocket, so this does the small part of that needed here.
+async fn codex_call(a: &Account, method: &str, params: Value) -> Result<Value> {
+    let mut c = proc::command(bin(Agent::Codex), &HOME, &env_for(a));
+    let mut child = c.args(["app-server", "proxy"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()?;
+    let (mut i, mut o) = (child.stdin.take().context("stdin")?, BufReader::new(child.stdout.take().context("stdout")?));
+    let talk = async {
+        // The key only has to be 16 bytes in base64. Nothing here depends on it being secret.
+        i.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: cGVyc29uYWwtaGFybmVzcw==\r\nSec-WebSocket-Version: 13\r\n\r\n").await?;
+        let (mut line, mut first) = (String::new(), true);
+        loop {
+            line.clear();
+            if o.read_line(&mut line).await? == 0 { anyhow::bail!("ตัว Codex เบื้องหลังไม่ได้วิ่งอยู่"); }
+            if first && !line.contains(" 101 ") { anyhow::bail!("ตัว Codex เบื้องหลังไม่รับการเชื่อมต่อ: {}", line.trim()); }
+            first = false;
+            if line.trim().is_empty() { break; }
+        }
+        let init = json!({ "id": 1, "method": "initialize", "params": { "clientInfo": { "name": "interline", "title": "Interline", "version": env!("CARGO_PKG_VERSION") }, "capabilities": { "experimentalApi": true, "requestAttestation": false } } });
+        i.write_all(&frame(&init)?).await?;
+        while let Some(v) = message(&mut o).await? {
+            if v["id"] == 1 {
+                if !v["error"].is_null() { anyhow::bail!("{}", v["error"]["message"]); }
+                i.write_all(&frame(&json!({ "method": "initialized" }))?).await?;
+                i.write_all(&frame(&json!({ "id": 2, "method": method, "params": params }))?).await?;
+            }
+            if v["id"] == 2 { if v["error"].is_null() { return Ok(v["result"].clone()); } anyhow::bail!("{}", v["error"]["message"]); }
+        }
+        anyhow::bail!("ตัว Codex เบื้องหลังปิดการเชื่อมต่อ")
+    };
+    let r = tokio::time::timeout(Duration::from_secs(10), talk).await.unwrap_or_else(|_| Err(anyhow::anyhow!("ตัว Codex เบื้องหลังไม่ตอบ")));
+    let _ = child.kill().await;
+    r
+}
+/// One WebSocket text message from a client, which has to be masked.
+fn frame(v: &Value) -> Result<Vec<u8>> {
+    let (body, mut mask) = (v.to_string().into_bytes(), [0u8; 4]);
+    getrandom::fill(&mut mask).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut f = vec![0x81];
+    match body.len() {
+        n if n < 126 => f.push(0x80 | n as u8),
+        n if n <= 0xffff => { f.push(0x80 | 126); f.extend((n as u16).to_be_bytes()); }
+        n => { f.push(0x80 | 127); f.extend((n as u64).to_be_bytes()); }
+    }
+    f.extend(mask);
+    f.extend(body.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+    Ok(f)
+}
+/// The next JSON message from the server, joined if it came in parts. `None` once it closes.
+async fn message<R: tokio::io::AsyncRead + Unpin>(o: &mut R) -> Result<Option<Value>> {
+    let mut whole = Vec::new();
+    loop {
+        let mut h = [0u8; 2];
+        if o.read_exact(&mut h).await.is_err() { return Ok(None); }
+        let n = match h[1] & 0x7f { 126 => u64::from(o.read_u16().await?), 127 => o.read_u64().await?, n => u64::from(n) };
+        if n > 1 << 24 { anyhow::bail!("ข้อความจาก Codex ยาวผิดปกติ"); }
+        let mut part = vec![0; n as usize];
+        o.read_exact(&mut part).await?;
+        match h[0] & 0x0f { 8 => return Ok(None), 0..=2 => whole.extend(part), _ => continue }
+        if h[0] & 0x80 != 0 { return Ok(Some(serde_json::from_slice(&whole).unwrap_or_default())); }
+    }
+}
+fn codex_pid(a: &Account) -> Option<u32> {
+    let dir = accounts::home(a).join("packages/app-server-daemon").canonicalize().ok()?;
+    proc::with_program_under(&dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reads_what_a_terminal_program_prints() {
+        let s = plain("\u{1b}[2J\u{1b}[1;32mReady\u{1b}[0m \u{1b}]8;;x\u{7}https://claude.ai/code/session_01AB?m=0\u{1b}]8;;\u{7}\r\nspace");
+        assert_eq!(find_url(&s).as_deref(), Some("https://claude.ai/code/session_01AB?m=0"));
+        assert_eq!(find_url("https://claude.ai/code/ses"), None, "still arriving");
+    }
+    #[test]
+    fn knows_what_only_the_person_can_fix() {
+        assert!(needs_person("Error: You must be logged in to use Remote Control.", Agent::Claude).is_some());
+        assert!(needs_person("Workspace not trusted", Agent::Claude).unwrap().contains("terminal"));
+        assert!(needs_person("network unreachable", Agent::Claude).is_none());
+    }
+    #[tokio::test]
+    async fn speaks_enough_websocket() {
+        let f = frame(&json!({ "a": "x".repeat(200) })).unwrap();
+        assert_eq!((f[0], f[1], f.len()), (0x81, 0x80 | 126, 8 + 208));
+        let got = |b: &'static [u8]| async move { let mut b = b; message(&mut b).await.unwrap() };
+        assert_eq!(got(b"\x89\x00\x01\x04{\"id\x80\x04\":2}").await, Some(json!({ "id": 2 })), "a ping, then a message in two parts");
+        assert_eq!(got(b"\x88\x00").await, None, "closed");
+    }
+    /// Needs a real Codex whose background program is running:
+    /// `CODEX_HOME=... INTERLINE_CODEX_BIN=... cargo test -- --ignored`
+    #[tokio::test]
+    #[ignore]
+    async fn reads_the_real_daemon() {
+        let a: Account = serde_json::from_value(json!({ "id": "codex", "label": "Codex", "agent": "codex", "billing": "subscription" })).unwrap();
+        let v = codex_call(&a, "remoteControl/status/read", json!({})).await.unwrap();
+        assert!(v["status"].is_string(), "{v}");
+        let pid = codex_pid(&a).expect("finds the program");
+        let args = std::fs::read_to_string(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        assert!(args.is_empty() || args.contains("--listen"), "the server, not its updater: {args}");
+    }
+}

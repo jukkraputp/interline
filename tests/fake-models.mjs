@@ -1,0 +1,56 @@
+/** Stands in for the Anthropic and OpenAI APIs, so the real CLIs can be driven without an account.
+ *  `brain` decides every reply: { text }, { json } for a structured answer, or { call: [name, input] }. */
+import http from 'node:http';
+
+export async function fakeModels() {
+  const calls = [], me = { calls, brain: () => ({ text: 'ok' }) };
+  let n = 0;
+  const server = http.createServer((q, r) => {
+    let b = '';
+    q.on('data', (d) => (b += d));
+    q.on('end', async () => {
+      let j = {};
+      try { j = JSON.parse(b); } catch {}
+      const id = ++n;
+      const sse = (list) => { r.writeHead(200, { 'content-type': 'text/event-stream' }); for (const d of list) r.write(`event: ${d.type}\ndata: ${JSON.stringify(d)}\n\n`); r.end(); };
+      if (q.url.startsWith('/v1/messages') && !q.url.includes('count_tokens')) {
+        const users = j.messages.filter((m) => m.role === 'user');
+        const parts = [users.at(-1).content].flatMap((c) => (typeof c === 'string' ? [{ type: 'text', text: c }] : c)).filter((c) => c.type !== 'text' || !c.text.startsWith('<system-reminder>'));
+        const results = parts.filter((c) => c.type === 'tool_result');
+        const said = parts.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+        const c = {
+          cli: 'claude', helper: b.includes('You are helping another coding agent'), after: results.length > 0 && !said, prompt: said, turns: users.length, system: JSON.stringify(j.system ?? '') + JSON.stringify(j.messages.filter((m) => m.role === 'system')),
+          result: results.map((x) => (typeof x.content === 'string' ? x.content : (x.content ?? []).map((y) => y.text).join('\n'))).join('\n'), tools: (j.tools ?? []).map((t) => t.name), cwd: /Primary working directory: ([^\\\n"]+)/.exec(b)?.[1],
+        };
+        calls.push(c);
+        const a = await me.brain(c, id);
+        const block = a.call ? { type: 'tool_use', id: `toolu_${id}`, name: a.call[0], input: a.call[1] } : a.json ? { type: 'tool_use', id: `toolu_${id}`, name: 'StructuredOutput', input: a.json } : { type: 'text', text: a.text };
+        const text = block.type === 'text';
+        return sse([
+          { type: 'message_start', message: { id: `msg_${id}`, type: 'message', role: 'assistant', model: j.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } },
+          { type: 'content_block_start', index: 0, content_block: text ? { type: 'text', text: '' } : { ...block, input: {} } },
+          { type: 'content_block_delta', index: 0, delta: text ? { type: 'text_delta', text: block.text } : { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } },
+          { type: 'content_block_stop', index: 0 }, { type: 'message_delta', delta: { stop_reason: text ? 'end_turn' : 'tool_use', stop_sequence: null }, usage: { output_tokens: 20 } }, { type: 'message_stop' },
+        ]);
+      }
+      if (q.url.startsWith('/v1/responses')) {
+        const last = j.input.at(-1), after = !!last?.type?.endsWith('_output');
+        const users = j.input.filter((i) => i.role === 'user').map((i) => i.content.map((c) => c.text ?? '').join('')).filter((t) => !t.startsWith('<environment_context>'));
+        const c = {
+          cli: 'codex', helper: b.includes('You are helping another coding agent'), after, prompt: users.at(-1), turns: users.length, system: JSON.stringify(j.input.filter((i) => i.role === 'developer')) + (j.instructions ?? ''),
+          result: after ? (typeof last.output === 'string' ? last.output : last.output.map((o) => o.text).join('\n')) : '', tools: (j.tools ?? []).map((t) => t.name ?? t.type),
+        };
+        calls.push(c);
+        const a = await me.brain(c, id);
+        const item = a.call ? { type: 'function_call', id: `fc_${id}`, call_id: `call_${id}`, name: a.call[0].replace('mcp__interline__', ''), ...(a.call[0].startsWith('mcp__') ? { namespace: 'mcp__interline' } : {}), arguments: JSON.stringify(a.call[1]) }
+          : { type: 'message', id: `msg_${id}`, role: 'assistant', content: [{ type: 'output_text', text: a.json ? JSON.stringify(a.json) : a.text }] };
+        return sse([{ type: 'response.created', response: { id: `resp_${id}` } }, { type: 'response.output_item.done', output_index: 0, item },
+          { type: 'response.completed', response: { id: `resp_${id}`, usage: { input_tokens: 11, input_tokens_details: { cached_tokens: 0 }, output_tokens: 5, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 16 } } }]);
+      }
+      r.writeHead(200, { 'content-type': 'application/json' });
+      r.end('{"input_tokens":1,"data":[],"models":[]}');
+    });
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  return Object.assign(me, { url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections(); server.close(); } });
+}

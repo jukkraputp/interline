@@ -1,0 +1,297 @@
+/**
+ * Opens real `claude` and `codex` sessions against a fake model API and lets them call each other.
+ * Run it after upgrading either CLI: it fails if something Interline relies on has changed.
+ */
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import http from 'node:http';
+import net from 'node:net';
+import { createInterface } from 'node:readline';
+import { fakeModels } from './fake-models.mjs';
+
+const CLAUDE = process.env.INTERLINE_CLAUDE_BIN ?? 'claude', CODEX = process.env.INTERLINE_CODEX_BIN ?? 'codex';
+const BIN = process.env.INTERLINE_BIN ?? join(import.meta.dirname, '../target/debug/interline');
+const has = (bin) => { try { execFileSync(bin, ['--version'], { stdio: 'ignore' }); return true; } catch { return false; } };
+const ready = has(CLAUDE) && has(CODEX);
+const it = (name, fn) => test(name, { skip: ready ? false : 'needs claude and codex on this computer', timeout: 120_000 }, fn);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function eventually(f, what) { for (let i = 0; i < 400; i++) { const v = await f(); if (v) return v; await wait(50); } throw new Error(`never happened: ${what}`); }
+
+const base = mkdtempSync(join(tmpdir(), 'interline-test-')), home = join(base, 'home');
+const claudeHome = join(base, 'claude'), codexHome = join(base, 'codex');
+let models, env, app, port, repo;
+const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' }).trim();
+const api = async (method, path, body, at = port) => {
+  const r = await fetch(`http://127.0.0.1:${at}/api/${path}`, { method, headers: { 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  return j;
+};
+async function start(more = {}) {
+  const p = spawn(BIN, ['--no-open', '--port', '0'], { env: { ...env, ...more }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const at = await new Promise((ok, no) => { p.stdout.on('data', (d) => { const m = /127\.0\.0\.1:(\d+)/.exec(d); if (m) ok(Number(m[1])); }); p.once('exit', (c) => no(new Error(`interline exited ${c}`))); });
+  return [p, at];
+}
+const quit = (p) => new Promise((ok) => { p.once('exit', ok); p.kill('SIGTERM'); });
+
+before(async () => {
+  models = await fakeModels();
+  mkdirSync(claudeHome); mkdirSync(codexHome);
+  writeFileSync(join(codexHome, 'config.toml'), `# my own notes\nmodel = "mock"\nmodel_provider = "mock"\n\n[model_providers.mock]\nname = "mock"\nbase_url = "${models.url}/v1"\nwire_api = "responses"\n`);
+  env = { ...process.env, INTERLINE_HOME: home, HOME: base, CLAUDE_CONFIG_DIR: claudeHome, CODEX_HOME: codexHome, ANTHROPIC_BASE_URL: models.url, ANTHROPIC_API_KEY: 'sk-test', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', INTERLINE_CLAUDE_BIN: CLAUDE, INTERLINE_CODEX_BIN: CODEX };
+  for (const k of ['ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']) delete env[k];
+  [app, port] = await start();
+  for (const id of ['claude', 'codex']) await api('PUT', `accounts/${id}/bridge`, { on: true });
+});
+after(async () => { if (app) await quit(app); models?.close(); });
+beforeEach(() => {
+  models.calls.length = 0;
+  repo = mkdtempSync(join(base, 'repo-'));
+  git('init', '-q', '-b', 'main'); git('config', 'user.email', 'a@b.c'); git('config', 'user.name', 'T');
+  writeFileSync(join(repo, 'a.txt'), 'one\n'); git('add', '-A'); git('commit', '-qm', 'first');
+});
+
+/** A session the person opened themselves, the way the vendor's app would run it. */
+const session = (cmd, args) => new Promise((ok) => {
+  const p = spawn(cmd, args, { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  p.stdout.on('data', (d) => (out += d)); p.stderr.on('data', (d) => (out += d));
+  p.on('exit', (code) => ok({ code, out }));
+});
+const inClaude = (text) => session(CLAUDE, ['-p', text, '--allowedTools', 'mcp__interline__ask,mcp__interline__playbook']);
+const inCodex = (text) => session(CODEX, ['exec', '--dangerously-bypass-approvals-and-sandbox', text]);
+
+/** Talks to the bridge directly, the way a CLI does. */
+function client(from, more = {}) {
+  const p = spawn(BIN, ['mcp', '--from', from], { env: { ...env, ...more }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const open = new Map(), beats = [];
+  let n = 0;
+  createInterface({ input: p.stdout }).on('line', (l) => { const m = JSON.parse(l); if (m.id !== undefined) open.get(m.id)?.(m); else beats.push(m); });
+  const send = (method, params) => new Promise((ok) => { const id = ++n; open.set(id, ok); p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });
+  return {
+    p, beats, send, note: (method, params) => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n'),
+    async tool(name, args) { const r = await send('tools/call', { name, arguments: args, _meta: { progressToken: 7 } }); if (!r.result) throw new Error(JSON.stringify(r)); return { text: r.result.content[0].text, bad: r.result.isError }; },
+    close: () => p.kill(),
+  };
+}
+const writes = (file) => ({ codex: { call: ['exec_command', { cmd: `echo hi > ${file}` }] }, claude: (c) => ({ call: ['Write', { file_path: join(c.cwd, file), content: 'hi\n' }] }) });
+
+it('a Claude session hands work to Codex and reads the report', async () => {
+  writeFileSync(join(repo, 'staged.txt'), 'mine\n'); git('add', 'staged.txt');
+  const status = git('status', '--porcelain');
+  models.brain = (c) => c.helper ? (c.after ? { text: 'REPORT: wrote it' } : writes('made.txt').codex)
+    : c.after ? { text: `RELAY ${c.result}` } : { call: ['mcp__interline__ask', { task: 'WRITE-THE-FILE', folder: repo, access: 'write' }] };
+  const { out } = await inClaude('SECRET-CHAT please get codex to do it');
+  assert.match(out, /REPORT: wrote it[\s\S]*Files changed:\nA\tmade\.txt[\s\S]*session "/);
+  assert.equal(readFileSync(join(repo, 'made.txt'), 'utf8'), 'hi\n');
+  assert.equal(git('status', '--porcelain'), `${status}\n?? made.txt`, 'what was staged stays as it was');
+  const helper = models.calls.find((c) => c.helper);
+  assert.equal(helper.cli, 'codex');
+  assert.match(helper.prompt, /WRITE-THE-FILE/);
+  assert.doesNotMatch(JSON.stringify(helper), /SECRET-CHAT/);
+  assert.ok(!helper.tools.some((t) => t.includes('interline')), 'a helper cannot start helpers');
+  assert.match(models.calls.find((c) => !c.helper).system, /Bridge between Claude Code and Codex/);
+  const [ask] = (await api('GET', 'state')).asks;
+  assert.deepEqual([ask.from, ask.agent, ask.status, ask.access], ['claude', 'codex', 'done', 'write']);
+});
+
+it('a Codex session gets a review from Claude, who sees uncommitted work and cannot change it', async () => {
+  writeFileSync(join(repo, 'a.txt'), 'two\n'); writeFileSync(join(repo, 'new.txt'), 'untracked\n');
+  models.brain = (c) => c.helper ? { json: { pass: false, summary: 'Broken.', findings: [{ severity: 'high', file: 'a.txt', line: 1, issue: 'BUG', fix: 'FIX' }] } }
+    : c.after ? { text: `RELAY ${c.result}` } : { call: ['mcp__interline__ask', { task: 'Review this.', folder: repo, role: 'code-reviewer', diff_from: 'HEAD' }] };
+  const { out } = await inCodex('review please');
+  assert.match(out, /Verdict: FAIL[\s\S]*\[high\] a\.txt:1 BUG/);
+  const helper = models.calls.find((c) => c.helper);
+  assert.equal(helper.cli, 'claude');
+  assert.match(helper.prompt, /-one\n\+two[\s\S]*\+untracked/);
+  assert.match(helper.system, /did not write it/);
+  assert.deepEqual(helper.tools.filter((t) => !['StructuredOutput', 'DeferredToolPlaceholder'].includes(t)).sort(), ['Glob', 'Grep', 'Read']);
+});
+
+it('the same helper can be asked again', async () => {
+  models.brain = () => ({ text: 'fine' });
+  const c = client('claude');
+  const id = /session "([^"]+)"/.exec((await c.tool('ask', { task: 'FIRST', folder: repo })).text)[1];
+  assert.equal((await c.tool('ask', { task: 'SECOND', folder: repo, session: id })).bad, false);
+  assert.equal(models.calls.at(-1).turns, 2);
+  assert.match((await c.tool('ask', { task: 'x', folder: repo, session: 'nope' })).text, /No helper with session/);
+  c.close();
+});
+
+it('an isolated helper leaves a branch and touches nothing else', async () => {
+  models.brain = (c) => (c.after ? { text: 'done' } : writes('iso.txt').codex);
+  const c = client('claude');
+  const { text } = await c.tool('ask', { task: 'try it', folder: repo, isolated: true });
+  const branch = /branch (interline\/\w+)/.exec(text)[1];
+  assert.equal(git('status', '--porcelain'), '');
+  assert.match(git('diff', '--name-only', `HEAD...${branch}`), /iso\.txt/);
+  assert.equal(git('worktree', 'list').split('\n').length, 1);
+  models.brain = () => ({ text: 'nothing to do' });
+  await c.tool('ask', { task: 'look', folder: repo, isolated: true });
+  assert.equal(git('branch', '--list', 'interline/*').split('\n').length, 1, 'no branch without work');
+  assert.deepEqual(readdirSync(join(home, 'helpers')), []);
+  c.close();
+});
+
+it('a Claude helper runs commands shut in, and hands back what needs a person', async () => {
+  const outside = join(base, 'outside.txt');
+  const steps = [['Bash', { command: 'echo in > inside.txt', description: 'x' }], ['Bash', { command: `echo out > ${outside}`, description: 'x', dangerouslyDisableSandbox: true }]];
+  let i = 0;
+  models.brain = () => (i < steps.length ? { call: steps[i++] } : { text: 'did what I could' });
+  const c = client('codex');
+  const { text } = await c.tool('ask', { task: 'x', folder: repo, access: 'write' });
+  assert.ok(!existsSync(outside), text);
+  if (process.platform === 'darwin' || has('bwrap')) assert.ok(existsSync(join(repo, 'inside.txt')), text);
+  c.close();
+});
+
+it('hanging up stops the helper', async () => {
+  models.brain = async (c) => (c.after ? { text: 'late' } : { call: ['exec_command', { cmd: `sleep 47.${process.pid}` }] });
+  const c = client('claude');
+  void c.tool('ask', { task: 'slow', folder: repo, access: 'write' });
+  const running = () => { try { return execFileSync('pgrep', ['-f', `^sleep 47.${process.pid}`], { encoding: 'utf8' }).trim(); } catch { return ''; } };
+  await eventually(running, 'helper is running');
+  c.close();
+  await eventually(async () => (await api('GET', 'state')).asks[0].status === 'stopped', 'ask is stopped');
+  await eventually(() => !running(), 'its command is gone');
+});
+
+it('cancelling one call leaves the session usable', async () => {
+  models.brain = async () => { await wait(20_000); return { text: 'late' }; };
+  const c = client('claude');
+  const first = c.tool('ask', { task: 'slow', folder: repo });
+  await eventually(async () => (await api('GET', 'state')).asks[0]?.status === 'running' && (await api('GET', 'state')).asks[0].task === 'slow', 'running');
+  c.note('notifications/cancelled', { requestId: 1 });
+  assert.equal((await first).bad, true);
+  await eventually(async () => (await api('GET', 'state')).asks[0].status === 'stopped', 'stopped');
+  models.brain = () => ({ text: 'quick' });
+  assert.match((await c.tool('ask', { task: 'fast', folder: repo })).text, /quick/);
+  c.close();
+});
+
+it('playbooks tell the orchestrator who does what', async () => {
+  await api('PUT', 'projects', { path: repo, test: 'npm test', setup: '', copy: [] });
+  const c = client('claude');
+  assert.match((await c.tool('playbook', {})).text, /- feature:[\s\S]*- code-reviewer:/);
+  const { text } = await c.tool('playbook', { name: 'Feature', folder: repo });
+  assert.match(text, /You are the orchestrator[\s\S]*wait for their answer[\s\S]*agent "codex", access "write"[\s\S]*Run: npm test[\s\S]*role "code-reviewer"/);
+  assert.match((await c.tool('playbook', { name: 'nope' })).text, /no playbook "nope"/);
+  c.close();
+});
+
+it('bad requests are refused with a reason', async () => {
+  const c = client('claude'), plain = mkdtempSync(join(base, 'plain-'));
+  for (const [args, want] of [
+    [{ task: 'x', folder: 'rel' }, /absolute path/], [{ task: 'x', folder: base }, /too wide/], [{ task: 'x', folder: plain, access: 'write' }, /not a git repository/],
+    [{ task: 'x', folder: repo, role: 'nope' }, /no role "nope"/], [{ task: 'x', folder: repo, diff_from: '--output=/tmp/x' }, /must be a commit/], [{ task: 'x', folder: repo, extra: 1 }, /Bad arguments/],
+  ]) { const r = await c.tool('ask', args); assert.ok(r.bad && want.test(r.text), r.text); }
+  c.close();
+});
+
+it('memory: only as many helpers as allowed, and a runaway one is stopped', async () => {
+  await api('PUT', 'memory', { maxAgents: 1 });
+  models.brain = async () => { await wait(1500); return { text: 'ok' }; };
+  const c = client('claude');
+  const both = Promise.all([c.tool('ask', { task: 'a', folder: repo }), c.tool('ask', { task: 'b', folder: repo })]);
+  await eventually(async () => { const m = await api('GET', 'memory'); assert.ok(m.items.filter((i) => !i.remote).length <= 1); return m.queue.some((q) => /ครบ 1 ตัว/.test(q.reason)); }, 'one waits');
+  assert.ok((await both).every((r) => !r.bad));
+  await api('PUT', 'memory', { maxAgents: 0, stepLimitMb: 700 });
+  models.brain = (x) => (x.after ? { text: 'late' } : { call: ['exec_command', { cmd: 'node -e "globalThis.x=[];setInterval(()=>x.push(Buffer.alloc(40e6,1)),60)"', yield_time_ms: 30000 }] });
+  const r = await c.tool('ask', { task: 'hog', folder: repo, access: 'write' });
+  assert.match(r.text, /เกินเพดาน 700 MB/);
+  await api('PUT', 'memory', { maxAgents: 0 });
+  c.close();
+});
+
+it('disk: says what a worktree takes, and will not make one without room', async () => {
+  writeFileSync(join(repo, '.gitignore'), 'node_modules\n'); git('add', '-A'); git('commit', '-qm', 'i');
+  mkdirSync(join(repo, 'node_modules')); writeFileSync(join(repo, 'node_modules/big'), Buffer.alloc(20e6, 1));
+  const e = await api('GET', `disk/estimate?project=${encodeURIComponent(repo)}`);
+  assert.ok(e.ignoredMb >= 19 && e.worktreeMb >= 20, JSON.stringify(e));
+  await api('PUT', 'disk', { reserveMb: (await api('GET', 'memory')).disk.freeMb + 2000 });
+  const c = client('claude');
+  assert.match((await c.tool('ask', { task: 'x', folder: repo, isolated: true })).text, /ดิสก์อาจไม่พอ/);
+  await api('PUT', 'disk', { reserveMb: 0 });
+  assert.ok((await api('GET', 'disk')).accounts.codex > 0);
+  c.close();
+});
+
+it('installing the bridge keeps the rest of the settings, and removing it leaves them as they were', async () => {
+  const file = join(codexHome, 'config.toml'), now = readFileSync(file, 'utf8');
+  assert.match(now, /^# my own notes\nmodel = "mock"/);
+  assert.doesNotMatch(now, /trust_level/, 'helpers do not decide what the person trusts');
+  assert.match(now, /\[mcp_servers\.interline\][\s\S]*tool_timeout_sec = 86400/);
+  for (const id of ['claude', 'codex']) { await api('PUT', `accounts/${id}/bridge`, { on: false }); assert.equal((await api('GET', `accounts/${id}/status`)).bridge, false); }
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /mcp_servers/);
+  assert.match(readFileSync(file, 'utf8'), /# my own notes[\s\S]*wire_api = "responses"/);
+  assert.equal(JSON.parse(readFileSync(join(claudeHome, '.claude.json'), 'utf8')).mcpServers?.interline, undefined);
+  for (const id of ['claude', 'codex']) { await api('PUT', `accounts/${id}/bridge`, { on: true }); assert.equal((await api('GET', `accounts/${id}/status`)).bridge, true); }
+});
+
+it('without Interline the session is told what to do', async () => {
+  const c = client('claude', { INTERLINE_HOME: mkdtempSync(join(base, 'none-')) });
+  const r = await c.tool('ask', { task: 'x', folder: repo });
+  assert.ok(r.bad && /start it with the command `interline`/.test(r.text));
+  c.close();
+});
+
+it('the doors are shut to everyone else', async () => {
+  const get = (headers) => new Promise((ok) => http.get({ host: '127.0.0.1', port, path: '/api/state', headers }, (r) => { r.resume(); ok(r.statusCode); }));
+  assert.equal(await get({ host: 'evil.example' }), 403);
+  assert.equal(await get({ origin: 'http://evil.example' }), 403);
+  assert.equal(await get({}), 200);
+  const door = JSON.parse(readFileSync(join(home, 'bridge.json'), 'utf8'));
+  const knock = (text) => new Promise((ok) => { const s = net.connect(door.port, '127.0.0.1', () => s.write(text)); let o = ''; s.on('data', (d) => (o += d)); s.on('close', () => ok(o)); s.on('error', () => ok(o)); });
+  assert.equal(await knock('POST / HTTP/1.1\r\n\r\n'), '');
+  assert.equal(await knock(JSON.stringify({ token: 'guess', from: 'claude', tool: 'playbook', args: {} }) + '\n'), '');
+});
+
+it('remotes: a signed-out account waits for the person', async () => {
+  await api('PUT', 'accounts/codex/bridge', { on: true });
+  await api('PUT', 'remotes', { agent: 'codex', account: 'codex' });
+  const r = await eventually(async () => (await api('GET', 'state')).remotes.find((x) => x.state === 'you'), 'asks for the person');
+  assert.match(r.detail, /ยังไม่ได้ล็อกอิน/);
+  await api('DELETE', 'remotes', { key: r.key });
+  assert.deepEqual((await api('GET', 'state')).remotes, []);
+});
+
+// Remote access needs a real subscription, so these two stand in for the CLIs and only copy how they behave.
+test('remotes: started, watched, brought back, and stopped politely', async () => {
+  const dir = mkdtempSync(join(base, 'stub-')), log = join(dir, 'log');
+  const stub = (name, body) => { const f = join(dir, name); writeFileSync(f, `#!/bin/sh\necho "$0 $* in $PWD cfg=$CLAUDE_CONFIG_DIR" >> ${log}\n${body}\n`); chmodSync(f, 0o755); return f; };
+  const claude = stub('claude', `if [ "$1" = auth ]; then echo '{"loggedIn":true}'; exit 0; fi
+trap 'echo bye >> ${log}; exit 0' INT
+printf '\\033[2JReady\\r\\nhttps://claude.ai/code/session_%s\\r\\n' $$
+while [ ! -f ${dir}/die ]; do sleep 0.1; done; rm ${dir}/die; echo "network unreachable"; exit 1`);
+  const codex = stub('codex', `case "$1 $2" in "login status") echo "Logged in using ChatGPT"; exit 0;; "remote-control start") exit 0;; "remote-control stop") exit 0;;
+"remote-control pair") echo '{"pairingCode":"long","manualPairingCode":"ABCD-1234","environmentId":"e","expiresAt":1}'; exit 0;;
+"app-server proxy") exec ${process.execPath} ${join(import.meta.dirname, 'fake-codex-proxy.mjs')};; esac`);
+  const own = { INTERLINE_HOME: join(dir, 'home'), INTERLINE_CLAUDE_BIN: claude, INTERLINE_CODEX_BIN: codex };
+  let [p, at] = await start(own);
+  const on = (agent) => eventually(async () => (await api('GET', 'state', null, at)).remotes.find((r) => r.agent === agent && r.state === 'on' && (agent === 'codex' || r.url)), `${agent} is on`);
+  await api('PUT', 'remotes', { agent: 'claude', account: 'claude', path: repo, spawn: 'worktree' }, at);
+  await api('PUT', 'remotes', { agent: 'codex', account: 'codex' }, at);
+  const first = await on('claude');
+  assert.match(first.url, /^https:\/\/claude\.ai\/code\/session_\d+$/);
+  assert.match(readFileSync(log, 'utf8'), new RegExp(`remote-control --spawn worktree in ${repo}`));
+  assert.match((await on('codex')).detail, /my-mac/);
+  assert.equal((await api('POST', 'accounts/codex/pair', {}, at)).code, 'ABCD-1234');
+  await eventually(async () => (await api('GET', 'memory', null, at)).items.some((i) => i.remote), 'its memory is counted');
+
+  writeFileSync(join(dir, 'die'), '');
+  await eventually(async () => (await api('GET', 'state', null, at)).remotes.some((r) => r.state === 'retrying'), 'notices');
+  await api('POST', 'remotes/retry', { key: first.key }, at);
+  assert.notEqual((await eventually(async () => { const r = await on('claude'); return r.url !== first.url && r; }, 'a new server')).url, first.url);
+
+  await quit(p);
+  assert.match(readFileSync(log, 'utf8'), /bye/, 'the server was asked to stop, so its sessions can be resumed');
+  [p, at] = await start(own);
+  await on('claude'); await on('codex');
+  await api('DELETE', 'remotes', { key: first.key }, at);
+  assert.equal((await api('GET', 'state', null, at)).remotes.length, 1);
+  await quit(p);
+});

@@ -1,0 +1,37 @@
+[package]
+name = "interline"
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.95"
+description = "A bridge between Claude Code and Codex, each used through its own app"
+repository = "https://github.com/jukkraputp/interline"
+publish = false
+
+[[bin]]
+name = "interline"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+[dependencies]
+anyhow = "1.0.105"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+fs4 = "1.1.1"
+futures-util = "0.3.34"
+getrandom = "0.4.4"
+include_dir = "0.7.4"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+serde_yaml_ng = "0.10.0"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+tokio = { version = "1.55.0", features = ["rt", "macros", "process", "io-util", "io-std", "net", "sync", "time", "signal", "fs"] }
+tokio-util = "0.7.20"
+toml_edit = "0.25.22"
+which = "8.0.7"
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.192"

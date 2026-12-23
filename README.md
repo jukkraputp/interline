@@ -1,0 +1,132 @@
+# Interline
+
+[ภาษาไทย](README.th.md)
+
+A bridge between Claude Code and Codex on your own computer. You talk to each one through its own app as usual (the Claude app or ChatGPT on your phone, the web, or a terminal), and that session can call the other one in to help.
+
+The name comes from airline interline agreements: you keep one carrier's ticket and still connect onto another's flight.
+
+![Interline's overview: both apps connected to this computer, with the bridge between them](docs/overview.png)
+
+It does four things:
+
+1. Starts and watches each vendor's own remote access.
+2. Gives both CLIs two tools: `ask`, which calls the other side, and `playbook`, which reads your own steps.
+3. Keeps several accounts apart.
+4. Limits the memory and disk used by the helpers it starts.
+
+Your conversations do not pass through Interline. It sees only the jobs and reports that cross the bridge, and keeps everything in `~/.interline`. The settings page and the command line are in Thai.
+
+> **Status:** tested with Claude Code 2.1.357 and Codex 0.180.0 on Linux, against fake model APIs. It is written for macOS but has not been run there yet, and remote access has not been tried with real accounts.
+
+## Install
+
+You need `git`, `claude`, `codex` and Rust 1.95 or later.
+
+```sh
+cargo install --git https://github.com/jukkraputp/interline --locked
+interline
+```
+
+If the shell cannot find `interline`, add `~/.cargo/bin` to your PATH. The settings page is at http://127.0.0.1:4517 and answers only to this computer.
+
+| Command | What it does |
+|---|---|
+| `interline` | Runs the bridge and the remotes. It has to stay running while you use them |
+| `interline autostart on` | Runs in the background and starts when you log in to your Mac (`off` to undo) |
+| `interline accounts` | Shows accounts, sign-in state and bridge state |
+| `interline login <id>` | Signs in through the real CLI |
+| `interline remote <id> <path>` | Opens a Claude remote in the terminal, to answer its first-time questions |
+
+## Set up
+
+1. **Install the bridge.** On the accounts page (บัญชี), press ติดสะพาน for both Claude and Codex, then open new sessions. Sessions that are already open will not see the tools.
+2. **Claude remote.** On the projects page (โปรเจกต์), add a folder and turn its remote on. Each folder has its own. The first time, Claude Code asks whether you trust the folder and want remote access, which you answer once in a terminal. Then pick the session in the Code tab of the Claude app.
+3. **Codex remote.** OpenAI's documented way is to turn it on in the ChatGPT app on your Mac and pair your phone. If you do that, leave Codex's remote off in Interline. The button on the accounts page uses `codex remote-control`, which the CLI still marks as experimental. It suits a second account or a computer without the app. The first time, Codex copies about 420 MB of its own program.
+
+Both remotes need a subscription sign-in, not an API key, and a Mac that stays awake. The accounts page has a setting for that.
+
+## Use
+
+Say it to either session:
+
+- Have Codex review everything I changed before I commit.
+- Ask Claude where this approach is weak.
+- Use the Feature playbook to build a CSV export page.
+
+The session you opened is the orchestrator, with all of its own skills, MCP servers and CLAUDE.md or AGENTS.md. A helper starts with a fresh context, sees only the job and the files in the folder, and cannot call further helpers.
+
+| Helper | Read only (default) | May change files |
+|---|---|---|
+| Claude | Read, Glob and Grep only | Edits in the folder, commands in a sandbox |
+| Codex | Read-only sandbox | Sandbox that can write only to the folder |
+
+Helpers have no network and cannot commit. They report anything beyond that back to your session, which asks for your approval in its app as usual. A helper can also work in its own worktree and leave the result on a branch.
+
+## Playbooks
+
+A playbook says which step goes to which agent. Edit them on the settings page or as files in `~/.interline/pipelines`. A file in a project's own `.interline/pipelines` replaces your personal one of the same name.
+
+```yaml
+name: Feature
+steps:
+  - id: plan
+    title: Plan
+    kind: agent                # agent | race | shell | approve
+    agent: claude              # the first step is the session to open
+    access: read
+    prompt: Write an implementation plan.
+  - { id: ok, title: Approve the plan, kind: approve }
+  - id: code
+    title: Write
+    kind: agent
+    agent: codex
+    account: codex-work        # leave out to use the helper account from the settings
+    access: write
+    inputs: [plan]             # results of earlier steps, or diff
+    prompt: Implement the plan.
+  - id: review
+    title: Review
+    kind: agent
+    agent: claude
+    role: code-reviewer        # leave out for a general helper
+    inputs: [diff]
+    prompt: Review the diff.
+    onFail: { goto: code, max: 3 }
+```
+
+The orchestrator reads this and follows it. Interline does not enforce the order, the number of rounds or your approval. For something that must not be skipped, use that CLI's own hooks or permissions.
+
+Roles are in `~/.interline/roles/*.md`. Rules given to every helper are in `~/.interline/rules.md`.
+
+## Accounts
+
+Each account is a folder handed to the CLI through `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Interline does not read or copy tokens, and does not switch accounts when a quota runs out. A new account starts with empty settings and needs its own bridge.
+
+Installing the bridge changes that CLI's settings: through `claude mcp add --scope user` for Claude, and by adding `[mcp_servers.interline]` to `config.toml` for Codex, whose earlier file is kept as `config.toml.before-interline`. The remove button undoes both.
+
+## Memory and disk
+
+Interline itself takes about 5 MB, plus about 4 MB for each session with the bridge. The CLIs take far more, so it measures whole process trees.
+
+| Limit | Default | When reached |
+|---|---|---|
+| Total, remotes included | 60% of memory | New helpers wait |
+| Per helper | 40% of memory | That helper and everything it started is stopped |
+| Kept free | 10% (0.5 to 4 GB) | New helpers do not start |
+| At the same time | 4 | New helpers wait |
+| Free disk | 5% (2 to 20 GB) | New helpers wait. Close to full, running ones are stopped |
+
+Sessions you opened yourself are never stopped.
+
+## Develop
+
+```sh
+cargo test
+cargo build && node --test tests/interline.test.mjs   # the real claude and codex against fake model APIs, no quota used
+cd web && npm install && npm run build                # after changing the page, then cargo build
+```
+
+Run these after upgrading either CLI. Two things may change without notice: Claude Code's `--permission-prompt-tool stdio`, which its documentation does not explain, and Codex's `remoteControl/*`, which is still an experimental API.
+
+A personal project, not affiliated with Anthropic or OpenAI. The fonts and libraries in the page keep their own licenses: see `web/THIRD_PARTY_LICENSES.txt`.

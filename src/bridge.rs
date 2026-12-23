@@ -1,0 +1,314 @@
+//! Carries a job from a session in one CLI to a helper in the other, and the answer back.
+//!
+//! The session belongs to the vendor's own app: that is where the person talks, approves and sees
+//! the work. A helper has nobody to ask, so it runs shut in: it reads, or it writes inside one
+//! folder without network. Whatever needs more than that is handed back to the session.
+use crate::accounts;
+use crate::agents::{self, Turn, allowed_by_prefix};
+use crate::disk::{self, gb};
+use crate::error::{Stopped, user};
+use crate::git;
+use crate::library;
+use crate::memory::{Memory, Request};
+use crate::paths::{at, user_home, write_atomic};
+use crate::playbook;
+use crate::proc::{self, clip};
+use crate::types::*;
+use anyhow::{Context, Result};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::{broadcast, mpsc};
+use tokio_util::sync::CancellationToken;
+
+const KEPT: usize = 100;
+
+pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64) }
+pub fn new_id() -> String {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let mixed = (now() << 10 | (N.fetch_add(1, Ordering::Relaxed) & 0x3ff)).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(std::process::id());
+    format!("{:010x}", mixed >> 24)
+}
+
+/// Arguments of the `ask` tool. Its schema is in `mcp.rs`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AskArgs {
+    pub task: String,
+    pub folder: String,
+    pub agent: Option<Agent>,
+    pub access: Option<Access>,
+    pub role: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub account: Option<String>,
+    pub session: Option<String>,
+    pub diff_from: Option<String>,
+    #[serde(default)] pub isolated: bool,
+}
+#[derive(Debug, Default, Deserialize)]
+pub struct PlaybookArgs { pub name: Option<String>, pub folder: Option<String> }
+
+pub struct Bridge {
+    pub memory: Memory,
+    bus: broadcast::Sender<Arc<str>>,
+    asks: Mutex<VecDeque<Ask>>,
+    live: Mutex<HashMap<String, CancellationToken>>,
+    settings: Mutex<Settings>,
+}
+
+/// What a helper's turn can do to the outside: say what it is doing, and hit a wall.
+pub struct Host { bridge: Arc<Bridge>, id: String, allow: Vec<String>, tell: mpsc::Sender<String> }
+impl Host {
+    pub fn session(&self, id: &str) { self.bridge.change(&self.id, |a| a.session = Some(id.into())); }
+    pub fn activity(&self, s: &str) {
+        let s = clip(s.lines().next().unwrap_or_default(), 200);
+        self.bridge.change(&self.id, |a| a.activity.clone_from(&s));
+        let _ = self.tell.try_send(s); // a slow reader only misses a progress line
+    }
+    pub fn allows(&self, command: &str) -> bool { allowed_by_prefix(command, self.allow.iter().map(String::as_str)) }
+    pub fn blocked(&self, what: &str) { let w = clip(what, 500); self.bridge.change(&self.id, |a| if !a.blocked.contains(&w) { a.blocked.push(w) }); }
+}
+
+impl Bridge {
+    pub fn new() -> Arc<Bridge> {
+        // Copies left by an Interline that was cut off. Finished work is on a branch, not in here.
+        for d in std::fs::read_dir(at("helpers")).into_iter().flatten().flatten() { let _ = std::fs::remove_dir_all(d.path()); }
+        let mut asks: VecDeque<Ask> = std::fs::read_to_string(at("history.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        for a in asks.iter_mut().filter(|a| matches!(a.status, AskStatus::Queued | AskStatus::Running)) { a.status = AskStatus::Stopped; a.activity.clear(); a.ended_at = Some(now()); }
+        let peaks: Vec<_> = asks.iter().rev().filter_map(|a| Some((a.agent.id(), a.peak_mb?))).collect();
+        let settings = std::fs::read_to_string(at("bridge.yaml")).ok().and_then(|t| serde_yaml_ng::from_str(&t).ok()).unwrap_or_default();
+        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), live: Mutex::default(), settings: Mutex::new(settings) })
+    }
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> { self.bus.subscribe() }
+    pub fn push(&self, m: &Push) {
+        if self.bus.receiver_count() == 0 { return; } // nobody is looking, so do not even write it out
+        if let Ok(s) = serde_json::to_string(m) { let _ = self.bus.send(s.into()); }
+    }
+    pub fn asks(&self) -> Vec<Ask> { self.asks.lock().unwrap().iter().cloned().collect() }
+    pub fn settings(&self) -> Settings { self.settings.lock().unwrap().clone() }
+    pub fn set_settings(&self, s: Settings) -> Result<()> {
+        for (agent, id) in &s.accounts { accounts::get_for(id, *agent)?; }
+        write_atomic(&at("bridge.yaml"), &serde_yaml_ng::to_string(&s)?)?;
+        *self.settings.lock().unwrap() = s;
+        self.push(&Push::Library);
+        Ok(())
+    }
+    pub fn stop(&self, id: &str) { if let Some(t) = self.live.lock().unwrap().get(id) { t.cancel(); } }
+    pub async fn shutdown(&self) {
+        for t in self.live.lock().unwrap().values() { t.cancel(); }
+        for _ in 0..80 { if self.live.lock().unwrap().is_empty() { return; } tokio::time::sleep(Duration::from_millis(50)).await; }
+    }
+    fn change(&self, id: &str, f: impl FnOnce(&mut Ask)) {
+        let mut all = self.asks.lock().unwrap();
+        if let Some(a) = all.iter_mut().find(|a| a.id == id) { f(a); self.push(&Push::Ask { ask: a }); }
+    }
+    fn keep(&self) {
+        let all: Vec<Ask> = self.asks.lock().unwrap().iter().map(|a| Ask { output: clip(&a.output, 6000), ..a.clone() }).collect();
+        if let Err(e) = serde_json::to_string(&all).map_err(Into::into).and_then(|t| write_atomic(&at("history.json"), &t)) { eprintln!("บันทึกประวัติไม่ได้: {e}"); }
+    }
+
+    pub async fn playbook(&self, from: &Account, a: PlaybookArgs) -> Result<String> {
+        let root = match &a.folder { Some(f) => git::inspect(f).await.ok().map(|r| r.root), None => None };
+        let lib = library::load(root.as_deref().map(Path::new));
+        let Some(name) = a.name.filter(|n| !n.trim().is_empty()) else { return Ok(playbook::list(&lib.pipelines, &lib.roles)) };
+        let want = name.trim().to_lowercase();
+        let p = lib.pipelines.iter().find(|p| p.id == want || p.name.to_lowercase() == want).ok_or_else(|| user(format!("There is no playbook \"{name}\".\n{}", playbook::list(&lib.pipelines, &lib.roles))))?;
+        let test = library::load_projects().into_iter().find(|p| Some(&p.path) == root.as_ref()).map(|p| p.test).unwrap_or_default();
+        Ok(playbook::write(p, &lib.roles, from.agent, &test))
+    }
+
+    /// Runs one job to its end. `tell` gets a line whenever the helper does something new.
+    pub async fn ask(self: &Arc<Self>, from: &Account, a: AskArgs, tell: mpsc::Sender<String>, stop: CancellationToken) -> Result<String> {
+        if a.task.trim().is_empty() { return Err(user("`task` is empty.")); }
+        // Going on with an earlier helper means its account, and unless told otherwise its rights.
+        let earlier = match &a.session {
+            None => None,
+            Some(s) => Some(self.asks.lock().unwrap().iter().find(|x| x.session.as_ref() == Some(s)).cloned().ok_or_else(|| user(format!("No helper with session \"{s}\" is known. Leave `session` out to start a new one.")))?),
+        };
+        let agent = earlier.as_ref().map(|e| e.agent).or(a.agent).unwrap_or(match from.agent { Agent::Claude => Agent::Codex, Agent::Codex => Agent::Claude });
+        let folder = Path::new(&a.folder).canonicalize().ok().filter(|p| Path::new(&a.folder).is_absolute() && p.is_dir()).ok_or_else(|| user("`folder` must be the absolute path of an existing folder."))?;
+        if folder.parent().is_none() || user_home().canonicalize().is_ok_and(|h| h.starts_with(&folder)) { return Err(user("`folder` is too wide. Use the project's own folder.")); }
+        let repo = git::inspect(&folder.to_string_lossy()).await.ok();
+
+        let lib = library::load(repo.as_ref().map(|r| Path::new(&r.root)));
+        let role_id = a.role.clone().or_else(|| earlier.as_ref().and_then(|e| e.role.clone())).filter(|r| r != "general");
+        let role = match &role_id { None => None, Some(id) => Some(lib.roles.iter().find(|r| r.id == *id).ok_or_else(|| user(format!("There is no role \"{id}\". Call `playbook` to see the roles.")))?) };
+        let judge = role.is_some_and(|r| r.output == OutputKind::Verdict);
+        let access = if judge { Access::Read } else if a.isolated { Access::Write } else { a.access.or(earlier.as_ref().map(|e| e.access)).or(role.map(|r| r.access)).unwrap_or(Access::Read) };
+        if (access == Access::Write || a.diff_from.is_some()) && repo.is_none() { return Err(user("This folder is not a git repository with a commit, so a helper may only read it, without `diff_from`.")); }
+        if a.isolated && a.session.is_some() { return Err(user("`isolated` starts fresh, so it cannot go with `session`.")); }
+        let account_id = a.account.clone().or_else(|| earlier.as_ref().map(|e| e.account.clone())).unwrap_or_else(|| {
+            self.settings().accounts.get(&agent).cloned().unwrap_or_else(|| if from.agent == agent { from.id.clone() } else { agent.id().into() })
+        });
+        let account = accounts::get_for(&account_id, agent)?;
+        let project = library::load_projects().into_iter().find(|p| repo.as_ref().is_some_and(|r| r.root == p.path));
+
+        let mut prompt = a.task.trim().to_string();
+        if let (Some(base), Some(r)) = (&a.diff_from, &repo) {
+            if base.starts_with('-') { return Err(user("`diff_from` must be a commit or branch.")); }
+            const MAX: usize = 120_000;
+            let root = Path::new(&r.root);
+            let d = git::diff(root, base, &git::snapshot(root).await?, MAX).await?;
+            prompt += &format!("\n\n<diff from=\"{base}\">\n{}\n</diff>{}", if d.trim().is_empty() { "(nothing changed)" } else { d.trim() }, if d.len() >= MAX { "\nThe diff is cut here. Read the files for the rest." } else { "" });
+        }
+
+        let id = new_id();
+        {
+            let mut all = self.asks.lock().unwrap();
+            all.push_front(Ask {
+                id: id.clone(), from: from.id.clone(), agent, account: account.id.clone(), role: role_id.clone(), model: a.model.clone(), access, folder: folder.to_string_lossy().into_owned(),
+                task: clip(a.task.trim(), 4000), status: AskStatus::Queued, activity: String::new(), output: String::new(), session: a.session.clone(), branch: None, changed: String::new(),
+                blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None,
+            });
+            all.truncate(KEPT);
+        }
+        self.change(&id, |_| {});
+        self.live.lock().unwrap().insert(id.clone(), stop.clone());
+        // Also runs when the caller hangs up and this future is dropped halfway.
+        let _closing = Closing { bridge: self.clone(), id: id.clone() };
+
+        let job = Job { id: &id, folder, repo: repo.as_ref().map(|r| PathBuf::from(&r.root)), project, account, access, judge, isolated: a.isolated, model: a.model, effort: a.effort, resume: a.session,
+            system: [library::load_rules(repo.as_ref().map_or(Path::new("/nonexistent"), |r| Path::new(&r.root))), role.map(|r| r.body.clone()).unwrap_or_default(), HELPER.into()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"), prompt };
+        let r = self.carry_out(job, tell, &stop).await;
+        self.change(&id, |x| {
+            x.activity.clear();
+            x.ended_at = Some(now());
+            match &r { Ok(t) => { x.status = AskStatus::Done; x.output.clone_from(t); } Err(e) if e.is::<Stopped>() || stop.is_cancelled() => x.status = AskStatus::Stopped, Err(e) => { x.status = AskStatus::Failed; x.output = format!("{e:#}"); } }
+        });
+        self.keep();
+        r?;
+        Ok(self.asks.lock().unwrap().iter().find(|x| x.id == id).map(report).unwrap_or_default())
+    }
+
+    async fn carry_out(self: &Arc<Self>, j: Job<'_>, tell: mpsc::Sender<String>, stop: &CancellationToken) -> Result<String> {
+        let agent = j.account.agent;
+        if j.isolated {
+            let p = Project { path: j.repo.as_ref().context("repo")?.to_string_lossy().into_owned(), ..j.project.clone().unwrap_or_default() };
+            let e = disk::estimate(&p).await?;
+            let (need, v) = (if p.setup.is_empty() { e.files_mb } else { e.worktree_mb }, self.memory.volume());
+            if v.free_mb < v.reserve_mb + need { return Err(user(format!("ดิสก์อาจไม่พอสำหรับ worktree ใหม่ที่น่าจะใช้ {} ดิสก์เหลือ {} และกันไว้ {} (Not enough disk space for an isolated helper. Tell the person.)", gb(need), gb(v.free_mb), gb(v.reserve_mb)))); }
+        }
+        let label = format!("{} ช่วยงานใน {}", agent.name(), library::base_name(&j.folder.to_string_lossy()));
+        let permit = {
+            let wait = self.memory.admit(Request { key: j.id.into(), label, kind: agent.id() }, stop);
+            tokio::pin!(wait);
+            loop {
+                tokio::select! {
+                    p = &mut wait => break p?,
+                    () = tokio::time::sleep(Duration::from_secs(1)) => if let Some(why) = self.memory.waiting_for(j.id) {
+                        self.change(j.id, |a| a.activity.clone_from(&why));
+                        let _ = tell.try_send(format!("Waiting in line: {why}"));
+                    }
+                }
+            }
+        };
+        self.change(j.id, |a| { a.status = AskStatus::Running; a.activity = "เริ่มทำงาน".into(); a.started_at = now(); });
+
+        let tree = match (&j.repo, j.isolated) { (Some(repo), true) => Some(Worktree::add(repo, j.id).await?), _ => None };
+        // An isolated helper works in the same subfolder of its own copy.
+        let cwd = match (&tree, &j.repo) { (Some(t), Some(repo)) => t.path.join(j.folder.strip_prefix(repo.canonicalize()?).unwrap_or(Path::new(""))), _ => j.folder.clone() };
+        let r = self.turn(&j, &cwd, tree.as_ref(), tell, stop, &permit).await;
+        self.change(j.id, |a| a.peak_mb = permit.peak());
+        if let Some(t) = tree { t.close(r.is_ok()).await; }
+        r
+    }
+
+    async fn turn(self: &Arc<Self>, j: &Job<'_>, cwd: &Path, tree: Option<&Worktree>, tell: mpsc::Sender<String>, stop: &CancellationToken, permit: &crate::memory::Permit) -> Result<String> {
+        let copy = j.project.as_ref().map_or(&[][..], |p| &p.copy);
+        if let Some(t) = tree {
+            git::copy_extras(&t.repo, &t.path, copy)?;
+            if let Some(line) = j.project.as_ref().map(|p| p.setup.trim()).filter(|s| !s.is_empty()) {
+                self.change(j.id, |a| a.activity = format!("เตรียมโปรเจกต์: {line}"));
+                let d = proc::run_step(proc::shell(line, &t.path), stop, &self.memory, permit).await?;
+                if d.code != 0 { return Err(user(format!("The project's setup command failed ({line}):\n{}", proc::tail(&d.out, 3000)))); }
+                git::reset_hard(&t.path, copy).await?;
+            }
+        }
+        let watched = match (&j.repo, tree, j.access) { (Some(r), None, Access::Write) => Some((r, git::snapshot(r).await?)), _ => None };
+        let host = Arc::new(Host { bridge: self.clone(), id: j.id.into(), tell, allow: j.project.iter().map(|p| p.test.clone()).collect() });
+        let file = at("runs").join(format!("{}.system.md", j.id));
+        let turn = Turn {
+            has_bridge: accounts::bridge_installed(&j.account), account: j.account.clone(), cwd: cwd.into(), prompt: j.prompt.clone(), system: j.system.clone(), system_file: file.clone(),
+            model: j.model.clone(), effort: j.effort.clone(), access: j.access, schema: j.judge.then(verdict_schema), resume: j.resume.clone(),
+        };
+        let r = agents::run(turn, host, &self.memory, permit, stop).await;
+        let _ = std::fs::remove_file(file);
+        let r = r?;
+        self.change(j.id, |a| a.usage = r.usage);
+        if let Some((repo, before)) = watched {
+            let changed = git::diff_names(repo, &before, &git::snapshot(repo).await?).await?;
+            self.change(j.id, |a| a.changed = changed);
+        }
+        if let Some(t) = tree {
+            let from = git::head(&t.path).await?;
+            let any = git::commit_all(&t.path, &clip(j.prompt.lines().next().unwrap_or("helper"), 72), copy).await?;
+            let changed = if any { git::diff_names(&t.path, &from, "HEAD").await? } else { String::new() };
+            self.change(j.id, |a| { a.changed = changed; a.branch = any.then(|| t.branch.clone()); });
+        }
+        if !j.judge { return Ok(r.text); }
+        let v: Verdict = serde_json::from_value(r.structured).context("the reviewer's answer was not in the expected form")?;
+        Ok(verdict_text(&v))
+    }
+}
+
+struct Job<'a> {
+    id: &'a str, folder: PathBuf, repo: Option<PathBuf>, project: Option<Project>, account: Account, access: Access, judge: bool, isolated: bool,
+    model: Option<String>, effort: Option<String>, resume: Option<String>, system: String, prompt: String,
+}
+struct Closing { bridge: Arc<Bridge>, id: String }
+impl Drop for Closing {
+    fn drop(&mut self) {
+        if let Some(t) = self.bridge.live.lock().unwrap().remove(&self.id) { t.cancel(); }
+        self.bridge.change(&self.id, |a| if a.ended_at.is_none() { a.status = AskStatus::Stopped; a.activity.clear(); a.ended_at = Some(now()); });
+    }
+}
+/// A helper's own copy of the project. The branch outlives it when there is work on it.
+struct Worktree { repo: PathBuf, path: PathBuf, branch: String }
+impl Worktree {
+    async fn add(repo: &Path, id: &str) -> Result<Worktree> {
+        let t = Worktree { repo: repo.into(), path: at("helpers").join(id), branch: format!("interline/{id}") };
+        git::add_worktree(repo, &t.path, &t.branch, "HEAD").await?;
+        Ok(t)
+    }
+    async fn close(self, keep: bool) {
+        let empty = git::ahead(&self.repo, &self.branch).await == 0;
+        git::remove_worktree(&self.repo, &self.path, (!keep || empty).then_some(self.branch.as_str())).await;
+    }
+}
+
+const HELPER: &str = "You are helping another coding agent, which will read your answer. No person is watching, so no one can answer questions or approve anything.
+Stay inside the folder you were started in. There is no network, and you cannot commit. If something needs more than that, finish what you can and say exactly what still has to be done and why.
+If the task is unclear, choose the most reasonable reading and say which one you took. End with a short, factual report: what you found or changed, what you checked and how, and what you are unsure of.";
+
+fn verdict_schema() -> Value {
+    let s = |d: &str| json!({ "type": "string", "description": d });
+    json!({
+        "type": "object", "additionalProperties": false, "required": ["pass", "summary", "findings"],
+        "properties": {
+            "pass": { "type": "boolean" }, "summary": s("One or two sentences."),
+            "findings": { "type": "array", "items": {
+                "type": "object", "additionalProperties": false, "required": ["severity", "file", "line", "issue", "fix"],
+                "properties": { "severity": { "type": "string", "enum": ["high", "medium", "low"] }, "file": s("Path from the repository root."), "line": { "type": ["integer", "null"] }, "issue": s("The input or state, and the wrong outcome it causes."), "fix": s("What to change.") },
+            } },
+        },
+    })
+}
+fn verdict_text(v: &Verdict) -> String {
+    std::iter::once(format!("Verdict: {}\n{}", if v.pass { "PASS" } else { "FAIL" }, v.summary))
+        .chain(v.findings.iter().map(|f| format!("- [{}] {}{} {}\n  Fix: {}", f.severity, f.file, f.line.map_or(String::new(), |l| format!(":{l}")), f.issue, f.fix))).collect::<Vec<_>>().join("\n")
+}
+/// What the session that asked gets to read.
+fn report(a: &Ask) -> String {
+    let mut s = clip(&a.output, 45_000);
+    if let Some(b) = &a.branch { s += &format!("\n\nIts work is committed on branch {b}. Nothing in the current folder has changed. See it with: git diff HEAD...{b}"); }
+    if !a.changed.is_empty() { s += &format!("\n\nFiles changed:\n{}", clip(&a.changed, 4000)); }
+    else if a.access == Access::Write { s += "\n\nNo files were changed."; }
+    if !a.blocked.is_empty() { s += &format!("\n\nIt was not allowed to do the following. If it is needed, do it yourself so that the person can approve it:\n{}", a.blocked.iter().map(|b| format!("- {b}")).collect::<Vec<_>>().join("\n")); }
+    if let (Some(id), None) = (&a.session, &a.branch) { s += &format!("\n\nTo go on with this same helper, call `ask` with session \"{id}\"."); }
+    s
+}

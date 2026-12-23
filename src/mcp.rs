@@ -1,0 +1,175 @@
+//! Both ends of the bridge's own line.
+//!
+//! `interline mcp` is what each CLI starts inside a session. It is tiny: it speaks MCP to the CLI and
+//! passes every call to the running Interline, which does the work and keeps the limits.
+use crate::bridge::{AskArgs, Bridge, PlaybookArgs};
+use crate::paths::{at, write_atomic};
+use crate::{accounts, error::user};
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Serialize, Deserialize)]
+struct Door { port: u16, token: String }
+#[derive(Serialize, Deserialize)]
+struct Knock { token: String, from: String, tool: String, args: Value }
+
+// ───── In Interline ─────
+
+pub async fn listen(bridge: Arc<Bridge>) -> Result<()> {
+    let l = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let mut raw = [0u8; 32];
+    getrandom::fill(&mut raw).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+    // The folder is private to this user, so only their programs can read the token.
+    write_atomic(&at("bridge.json"), &serde_json::to_string(&Door { port: l.local_addr()?.port(), token: token.clone() })?)?;
+    tokio::spawn(async move {
+        while let Ok((s, _)) = l.accept().await {
+            let (b, t) = (bridge.clone(), token.clone());
+            tokio::spawn(async move { let _ = answer(b, &t, s).await; });
+        }
+    });
+    Ok(())
+}
+async fn answer(bridge: Arc<Bridge>, token: &str, s: TcpStream) -> Result<()> {
+    let (r, mut w) = s.into_split();
+    let mut r = BufReader::new(tokio::io::AsyncReadExt::take(r, 4_000_000));
+    let mut line = String::new();
+    tokio::time::timeout(Duration::from_secs(10), r.read_line(&mut line)).await??;
+    let Ok(k) = serde_json::from_str::<Knock>(&line) else { return Ok(()) };
+    if k.token != token { return Ok(()); }
+    let (tell, mut told) = mpsc::channel(16);
+    let stop = CancellationToken::new();
+    // The job is a task of its own, so that it also cleans up after itself when the session goes away.
+    let mut job = tokio::spawn({
+        let stop = stop.clone();
+        async move {
+            let from = accounts::get(&k.from)?;
+            match k.tool.as_str() {
+                "ask" => bridge.ask(&from, serde_json::from_value::<AskArgs>(k.args).map_err(|e| user(format!("Bad arguments: {e}")))?, tell, stop).await,
+                "playbook" => bridge.playbook(&from, serde_json::from_value::<PlaybookArgs>(k.args)?).await,
+                _ => Err(user("There is no such tool.")),
+            }
+        }
+    });
+    let mut rest = String::new();
+    loop {
+        tokio::select! {
+            Some(t) = told.recv() => w.write_all(format!("{}\n", json!({ "doing": t })).as_bytes()).await.unwrap_or_else(|_| stop.cancel()),
+            _ = r.read_line(&mut rest), if !stop.is_cancelled() => stop.cancel(), // the other end only ever hangs up
+            done = &mut job => {
+                let v = match done? { Ok(t) => json!({ "done": t }), Err(e) => json!({ "failed": format!("{e:#}") }) };
+                let _ = w.write_all(format!("{v}\n").as_bytes()).await;
+                return Ok(());
+            }
+        }
+    }
+}
+
+// ───── In the session ─────
+
+fn tools(peer: &str) -> Value {
+    json!([
+        {
+            "name": "ask", "title": "Ask another agent",
+            "description": format!("Hand a bounded job to a helper agent on this computer ({peer} unless you choose otherwise) and get its report. Use it for a second opinion, a review by someone who did not write the code, or work you want done by the other model. The helper sees only `task` and the files in `folder`, not this conversation. It works alone, without network, and cannot ask the person anything. It can take minutes."),
+            "inputSchema": {
+                "type": "object", "additionalProperties": false, "required": ["task", "folder"],
+                "properties": {
+                    "task": { "type": "string", "description": "The whole job, standing on its own: goal, constraints, relevant files, what done looks like." },
+                    "folder": { "type": "string", "description": "Absolute path of the project folder you are working in." },
+                    "agent": { "type": "string", "enum": ["claude", "codex"], "description": "Who helps. Leave out for the other CLI." },
+                    "access": { "type": "string", "enum": ["read", "write"], "description": "read (default): looks only. write: may change files in `folder`, so do not edit there until it is done." },
+                    "role": { "type": "string", "description": "A specialist from `playbook`, such as code-reviewer. Leave out for a general helper." },
+                    "diff_from": { "type": "string", "description": "Commit or branch. Attaches everything that changed since then, uncommitted work included. Use it for reviews." },
+                    "isolated": { "type": "boolean", "description": "Work in a separate copy and leave the result on a new branch. Implies write." },
+                    "session": { "type": "string", "description": "Go on with an earlier helper, using the session id from its report." },
+                    "model": { "type": "string" }, "effort": { "type": "string" }, "account": { "type": "string", "description": "Only when a playbook or the person names one." },
+                },
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+            "_meta": { "anthropic/alwaysLoad": true, "anthropic/maxResultSizeChars": 60000 },
+        },
+        {
+            "name": "playbook", "title": "Playbooks",
+            "description": "The person's own ways of working. Without `name`: the list of playbooks and helper roles. With `name`: the steps to follow, including which step goes to which agent. Call it when the person names a playbook or pipeline.",
+            "inputSchema": { "type": "object", "additionalProperties": false, "properties": { "name": { "type": "string" }, "folder": { "type": "string", "description": "Absolute path of the project folder, to include the project's own playbooks." } } },
+            "annotations": { "readOnlyHint": true },
+        },
+    ])
+}
+const ABOUT: &str = "Bridge between Claude Code and Codex on the person's own computer. `ask` hands a job to a helper in the other CLI. `playbook` holds the person's own multi-step workflows. You stay in charge: helpers report to you, and only you can talk to the person.";
+
+/// Speaks MCP on standard input and output until the CLI closes it.
+pub async fn serve(from: String) -> Result<()> {
+    let agent = accounts::get(&from).map(|a| a.agent).ok();
+    let peer = match agent { Some(crate::types::Agent::Codex) => "Claude Code", _ => "Codex" };
+    // A helper that was itself started by the bridge gets no tools, so jobs cannot go round in circles.
+    let helper = std::env::var_os("INTERLINE_HELPER").is_some();
+    let (out, mut lines_out) = mpsc::unbounded_channel::<Value>();
+    let writer = tokio::spawn(async move {
+        let mut o = tokio::io::stdout();
+        while let Some(v) = lines_out.recv().await { if o.write_all(format!("{v}\n").as_bytes()).await.is_err() || o.flush().await.is_err() { return; } }
+    });
+    let calls: Arc<Mutex<HashMap<String, CancellationToken>>> = Arc::default();
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    while let Some(l) = lines.next_line().await? {
+        let Ok(m) = serde_json::from_str::<Value>(&l) else { continue };
+        let (id, p) = (m["id"].clone(), &m["params"]);
+        let reply = |r: Value| { let _ = out.send(json!({ "jsonrpc": "2.0", "id": id, "result": r })); };
+        match m["method"].as_str().unwrap_or_default() {
+            "initialize" => reply(json!({ "protocolVersion": p["protocolVersion"].as_str().unwrap_or("2025-06-18"), "capabilities": { "tools": {} }, "serverInfo": { "name": "interline", "title": "Interline", "version": env!("CARGO_PKG_VERSION") }, "instructions": if helper { "" } else { ABOUT } })),
+            "ping" => reply(json!({})),
+            "tools/list" => reply(json!({ "tools": if helper { json!([]) } else { tools(peer) } })),
+            "notifications/cancelled" => if let Some(t) = calls.lock().unwrap().get(&p["requestId"].to_string()) { t.cancel(); },
+            "tools/call" if !helper => {
+                let stop = CancellationToken::new();
+                calls.lock().unwrap().insert(id.to_string(), stop.clone());
+                let (out, calls, from) = (out.clone(), calls.clone(), from.clone());
+                let (tool, args, progress) = (p["name"].as_str().unwrap_or_default().to_string(), p["arguments"].clone(), p["_meta"]["progressToken"].clone());
+                tokio::spawn(async move {
+                    let (text, bad) = tokio::select! {
+                        r = call(from, tool, args, &out, progress) => match r { Ok(t) => (t, false), Err(e) => (format!("{e:#}"), true) },
+                        () = stop.cancelled() => ("Cancelled.".into(), true),
+                    };
+                    calls.lock().unwrap().remove(&id.to_string());
+                    let _ = out.send(json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [{ "type": "text", "text": text }], "isError": bad } }));
+                });
+            }
+            _ if !id.is_null() => { let _ = out.send(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } })); }
+            _ => {}
+        }
+    }
+    drop(out);
+    writer.abort(); // running calls end with this program, and Interline notices
+    Ok(())
+}
+async fn call(from: String, tool: String, args: Value, out: &mpsc::UnboundedSender<Value>, progress: Value) -> Result<String> {
+    const CLOSED: &str = "Interline is not running on this computer. Tell the person to start it with the command `interline`. Until then, go on without the bridge.";
+    let door: Door = std::fs::read_to_string(at("bridge.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).context(CLOSED)?;
+    let mut s = TcpStream::connect(("127.0.0.1", door.port)).await.context(CLOSED)?;
+    s.write_all(format!("{}\n", serde_json::to_string(&Knock { token: door.token, from, tool, args: if args.is_null() { json!({}) } else { args } })?).as_bytes()).await?;
+    let mut lines = BufReader::new(s).lines();
+    let (mut n, mut doing) = (0u64, "Working".to_string());
+    loop {
+        // The regular beat tells the CLI that a long job is still alive.
+        tokio::select! {
+            l = lines.next_line() => {
+                let v: Value = serde_json::from_str(&l?.context(CLOSED)?)?;
+                if let Some(t) = v["done"].as_str() { return Ok(t.into()); }
+                if let Some(t) = v["failed"].as_str() { return Err(user(t)); }
+                if let Some(t) = v["doing"].as_str() { doing = t.into(); }
+            }
+            () = tokio::time::sleep(Duration::from_secs(10)) => {}
+        }
+        n += 1;
+        if !progress.is_null() { let _ = out.send(json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": { "progressToken": progress, "progress": n, "message": doing } })); }
+    }
+}

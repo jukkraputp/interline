@@ -1,0 +1,48 @@
+import { Fragment, useState, type ReactNode } from 'react';
+
+export function ago(t: number): string {
+  const m = Math.floor((Date.now() - t) / 60000);
+  if (m < 1) return 'เมื่อกี้';
+  if (m < 60) return `${m} นาทีก่อน`;
+  if (m < 1440) return `${Math.floor(m / 60)} ชม.ก่อน`;
+  return new Date(t).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+}
+export function took(from: number, to: number): string {
+  const n = Math.round((to - from) / 1000);
+  if (n < 1) return 'ไม่ถึง 1 วิ';
+  return n < 60 ? `${n} วิ` : `${Math.floor(n / 60)} นาที ${n % 60} วิ`;
+}
+export const ram = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
+export const tokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}k` : String(n));
+
+export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return <label className="field"><span className="label">{label}</span>{children}{hint && <span className="hint">{hint}</span>}</label>;
+}
+/** A button that says it is busy and cannot be pressed twice. */
+export function Action({ run, children, className = '', disabled }: { run: () => Promise<unknown>; children: ReactNode; className?: string; disabled?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  return <button type="button" className={className} disabled={busy || disabled} aria-busy={busy} onClick={async () => { setBusy(true); try { await run(); } finally { setBusy(false); } }}>{children}</button>;
+}
+
+function inline(s: string): ReactNode[] {
+  return s.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((p, i) => p.startsWith('`') && p.length > 2 ? <code key={i}>{p.slice(1, -1)}</code>
+    : p.startsWith('**') && p.length > 4 ? <strong key={i}>{p.slice(2, -2)}</strong> : <Fragment key={i}>{p}</Fragment>);
+}
+/** Enough markdown for what agents write. Text is only ever rendered as text. */
+export function Markdown({ text }: { text: string }) {
+  const out: ReactNode[] = [];
+  const src = text.split('\n');
+  for (let i = 0; i < src.length; i++) {
+    const l = src[i]!;
+    if (/^\s*```/.test(l)) {
+      const code: string[] = [];
+      while (++i < src.length && !/^\s*```/.test(src[i]!)) code.push(src[i]!);
+      out.push(<pre key={i}>{code.join('\n')}</pre>);
+    } else if (/^#{1,4}\s/.test(l)) out.push(<h4 key={i}>{inline(l.replace(/^#+\s/, ''))}</h4>);
+    else if (/^\s*([-*]|\d+[.)])\s/.test(l)) {
+      const m = /^(\s*)([-*]|\d+[.)])\s+(.*)$/.exec(l);
+      if (m) out.push(<p key={i} className="li" style={{ marginInlineStart: `${Math.min(m[1]!.length, 8) * 0.5}rem` }}><span>{/\d/.test(m[2]!) ? m[2] : '•'}</span><span>{inline(m[3]!)}</span></p>);
+    } else if (l.trim()) out.push(<p key={i}>{inline(l)}</p>);
+  }
+  return <div className="md">{out}</div>;
+}
