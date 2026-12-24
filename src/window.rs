@@ -63,7 +63,7 @@ fn menu() -> Result<Menu, Box<dyn std::error::Error>> {
     Ok(menu)
 }
 
-/// The mark in one ink, so that macOS can draw it for a light or a dark bar. Its square is filled while something works.
+/// The mark in one ink, so that macOS can draw it for a light or a dark bar. Its stop is filled while something works.
 fn mark(busy: bool) -> Option<Icon> {
     let ink: &[u8] = if busy { include_bytes!("../assets/bar-busy.alpha") } else { include_bytes!("../assets/bar-idle.alpha") };
     Icon::from_rgba_with_scale(ink.iter().flat_map(|a| [0, 0, 0, *a]).collect(), 36, 36, 2.0).ok()

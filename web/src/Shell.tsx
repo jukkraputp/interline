@@ -94,5 +94,5 @@ export function Shell({ error }: { error: string }) {
     </div>
   );
 }
-/** Two lines that meet. */
-const Mark = () => <svg viewBox="0 0 24 24" fill="none" strokeWidth="3" strokeLinecap="round" aria-hidden="true"><path d="M7 6c0 4 9 3 9 6s-9 2-9 6" stroke="var(--codex)" strokeWidth="2.5" /><path d="M7 3v18" stroke="var(--claude)" strokeWidth="2.5" /><rect x="13.5" y="9.5" width="5" height="5" rx="1" fill="var(--sunk)" stroke="var(--codex)" strokeWidth="2" /></svg>;
+/** Two lines that meet at one stop. The stop is wider here than in the app's icon, to stay open when small. */
+const Mark = () => { const half = 'M3 3H21V10.58A8 8 0 0 1 26 18H22A4 4 0 0 0 14 18H10A8 8 0 0 1 15 10.58V9H3Z'; return <svg viewBox="0 0 36 36" aria-hidden="true"><path d={half} fill="var(--claude)" /><path d={half} fill="var(--codex)" transform="rotate(180 18 18)" /></svg>; };
