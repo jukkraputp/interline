@@ -38,7 +38,8 @@ async function start(more = {}) {
   const at = await new Promise((ok, no) => { p.stdout.on('data', (d) => { const m = /127\.0\.0\.1:(\d+)/.exec(d); if (m) ok(Number(m[1])); }); p.once('exit', (c) => no(new Error(`interline exited ${c}`))); });
   return [p, at];
 }
-const quit = (p) => new Promise((ok) => { p.once('exit', ok); p.kill('SIGTERM'); });
+// One that does not go is made to, or the whole test run would never end.
+const quit = (p) => new Promise((ok, no) => { if (p.exitCode !== null || p.signalCode) { ok(); return; } const late = setTimeout(() => { p.kill('SIGKILL'); no(new Error('interline did not quit')); }, 20_000); p.once('exit', () => { clearTimeout(late); ok(); }); p.kill('SIGTERM'); });
 
 before(async () => {
   models = await fakeModels();
@@ -52,7 +53,8 @@ before(async () => {
 });
 after(async () => { for (const c of clients) c.kill(); if (app) await quit(app); models?.close(); });
 beforeEach(() => {
-  models.calls.length = 0;
+  // Never the model of the test before, which may have been up to something.
+  models.calls.length = 0; models.brain = () => ({ text: 'ok' });
   repo = mkdtempSync(join(base, 'repo-'));
   git('init', '-q', '-b', 'main'); git('config', 'user.email', 'a@b.c'); git('config', 'user.name', 'T');
   writeFileSync(join(repo, 'a.txt'), 'one\n'); git('add', '-A'); git('commit', '-qm', 'first');
@@ -613,7 +615,7 @@ it('memory: only as many helpers as allowed, and a runaway one is stopped', asyn
   await eventually(async () => { const m = await api('GET', 'memory'); assert.ok(m.items.filter((i) => !i.remote).length <= 1); return m.queue.some((q) => /ครบ 1 ตัว/.test(q.reason)); }, 'one waits');
   assert.ok((await both).every((r) => !r.bad));
   await api('PUT', 'memory', { maxAgents: 0, stepLimitMb: 700 });
-  models.brain = (x) => (x.after ? { text: 'late' } : { call: ['exec_command', { cmd: 'node -e "globalThis.x=[];setInterval(()=>x.push(Buffer.alloc(40e6,1)),60)"', yield_time_ms: 30000 }] });
+  models.brain = (x) => (x.after ? { text: 'late' } : { call: ['exec_command', { cmd: 'node -e "globalThis.x=[];setInterval(()=>x.length<50?x.push(Buffer.alloc(40e6,1)):process.exit(),60)"', yield_time_ms: 30000 }] });
   const r = await c.tool('ask', { task: 'hog', folder: repo, access: 'write' });
   assert.match(r.text, /เกินเพดาน 700 MB/);
   await api('PUT', 'memory', { maxAgents: 0 });
