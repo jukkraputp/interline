@@ -77,7 +77,7 @@ pub fn set_auth(id: &str, billing: Billing, var: Option<&str>) -> Result<Account
     a.var = var.filter(|v| Some(*v) != usual(billing)).map(String::from);
     let a = a.clone();
     save(&list)?;
-    CHECKED.lock().unwrap().remove(id);
+    recheck(id);
     Ok(a)
 }
 
@@ -215,6 +215,7 @@ fn mismatch(a: &Account, key_found: Option<bool>, how: &str, source: &str) -> Op
 }
 /// Accounts that were fine a moment ago, so a run of helpers does not ask the CLI every time.
 static CHECKED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
+pub fn recheck(id: &str) { CHECKED.lock().unwrap().remove(id); }
 /// Refuses an account that would sign in, and so be billed, in another way than the person chose.
 pub async fn ready(a: &Account) -> Result<()> {
     let refuse = |why: &str| Err(user(format!("The {} account \"{}\" is not set up. Tell the person to open the accounts page of Interline: {why}", a.agent.name(), a.label)));
@@ -286,6 +287,25 @@ pub fn home(a: &Account) -> PathBuf {
     let (var, name) = match a.agent { Agent::Claude => ("CLAUDE_CONFIG_DIR", ".claude"), Agent::Codex => ("CODEX_HOME", ".codex"), Agent::Agy => return user_home().join(".gemini/antigravity-cli") };
     a.dir.clone().or_else(|| env::var_os(var).map(PathBuf::from)).unwrap_or_else(|| user_home().join(name))
 }
+/// Which login the CLI has for this account right now, where it says so in a file. Only for telling that it is another one than before.
+pub fn signed_in(a: &Account) -> Option<String> {
+    let read = |p: PathBuf| fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    match a.agent {
+        Agent::Claude if a.billing == Billing::Subscription => { let v = read(claude_config(a))?; let o = &v["oauthAccount"]; Some(format!("{} {}", o["accountUuid"].as_str()?, o["organizationUuid"].as_str().unwrap_or(""))) }
+        Agent::Codex => {
+            let v = read(home(a).join("auth.json"))?;
+            if let Some(id) = v["tokens"]["account_id"].as_str() { return Some(id.into()); }
+            // A key is never kept, not even in memory: only a number that comes from it.
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut h = DefaultHasher::new();
+            v["OPENAI_API_KEY"].as_str()?.hash(&mut h);
+            Some(h.finish().to_string())
+        }
+        _ => None,
+    }
+}
+/// Whether the person has signed in to another account since. Not knowing is not a change.
+pub fn switched(before: Option<&String>, now: Option<&String>) -> bool { before.zip(now).is_some_and(|(a, b)| a != b) }
 /// Claude keeps its server list inside a folder it was pointed at, and next to its usual one otherwise.
 pub fn claude_config(a: &Account) -> PathBuf {
     if a.dir.is_some() || env::var_os("CLAUDE_CONFIG_DIR").is_some() { home(a).join(".claude.json") } else { user_home().join(".claude.json") }

@@ -38,17 +38,23 @@ pub struct Reading {
 const OLD: u64 = 10 * 60_000;
 const SOON: u64 = 90_000;
 
-pub struct Limits { bridge: Arc<Bridge>, all: Mutex<BTreeMap<String, Reading>>, asking: tokio::sync::Mutex<()> }
+pub struct Limits { bridge: Arc<Bridge>, who: Mutex<BTreeMap<String, String>>, all: Mutex<BTreeMap<String, Reading>>, asking: tokio::sync::Mutex<()> }
 impl Limits {
-    pub fn new(bridge: Arc<Bridge>) -> Arc<Limits> { Arc::new(Limits { bridge, all: Mutex::default(), asking: tokio::sync::Mutex::default() }) }
+    pub fn new(bridge: Arc<Bridge>) -> Arc<Limits> { Arc::new(Limits { bridge, who: Mutex::default(), all: Mutex::default(), asking: tokio::sync::Mutex::default() }) }
     pub fn all(&self) -> BTreeMap<String, Reading> { self.all.lock().unwrap().clone() }
     pub async fn watch(self: Arc<Self>) {
         tokio::time::sleep(Duration::from_secs(3)).await;
         loop {
             self.bridge.memory.watched().await;
-            for a in accounts::load().unwrap_or_default() { if self.due(&a) { let _ = self.read(&a).await; } }
+            for a in accounts::load().unwrap_or_default() { self.same(&a); if self.due(&a) { let _ = self.read(&a).await; } }
             tokio::time::sleep(Duration::from_secs(10)).await;
         }
+    }
+    /// What was known of an account is another person's, or another plan's, once somebody else is signed in to it.
+    fn same(&self, a: &Account) {
+        let Some(now) = accounts::signed_in(a) else { return };
+        let before = self.who.lock().unwrap().insert(a.id.clone(), now.clone());
+        if accounts::switched(before.as_ref(), Some(&now)) { accounts::recheck(&a.id); crate::host::models::forget(&a.id); self.forget(&a.id); }
     }
     fn due(&self, a: &Account) -> bool {
         let (all, id) = (self.all.lock().unwrap(), a.id.as_str());

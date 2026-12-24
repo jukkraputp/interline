@@ -24,6 +24,25 @@ pub fn read(a: &Account, native: &str, folder: &str) -> Option<Vec<Item>> {
     let skip = items.len().saturating_sub(400);
     Some(items.split_off(skip))
 }
+/// What was said and done in a Codex session, in the form that Codex takes it in again, for a login that cannot open the rest.
+/// Its reasoning is left out, since that is locked to the account that it was made on. So is a last message without an answer.
+pub fn carried(a: &Account, native: &str, folder: &str) -> Vec<Value> {
+    const ROOM: usize = 600_000;
+    let Some(rows) = find_record(a, native, folder).and_then(|f| tail(&f, f.metadata().ok()?.len(), MOST)) else { return vec![] };
+    let person = |p: &Value| p["type"] == "message" && p["role"] == "user";
+    let mut all: Vec<Value> = rows.into_iter().filter(|r| r["type"] == "response_item").map(|mut r| r["payload"].take()).filter(|p| match p["type"].as_str() {
+        Some("message") => p["role"] == "assistant" || person(p) && typed(&p["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n")).is_some(),
+        Some(t) => ["function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output"].contains(&t),
+        None => false,
+    }).map(|mut p| { if let Some(o) = p.as_object_mut() { for k in ["id", "internal_chat_message_metadata_passthrough", "encrypted_content"] { o.remove(k); } } p }).collect();
+    while all.last().is_some_and(person) { all.pop(); }
+    // The newest that fit, from a message of the person's on, so that no answer stands there without its question.
+    let mut size = 0;
+    let fits = all.iter().rev().take_while(|p| { size += p.to_string().len(); size <= ROOM }).count();
+    let from = all.len() - fits;
+    let from = from + all[from..].iter().position(person).unwrap_or(fits);
+    all.split_off(from)
+}
 fn when(r: &Value) -> u64 { r["timestamp"].as_str().and_then(millis).unwrap_or(0) }
 /// `2026-12-23T15:31:47.986Z`, the only form either CLI writes.
 fn millis(s: &str) -> Option<u64> {
@@ -98,8 +117,8 @@ fn codex_row(r: &Value) -> Vec<Change> {
     let words = || p["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
     let call = p["call_id"].as_str().unwrap_or_default();
     let item = match (p["type"].as_str().unwrap_or_default(), p["role"].as_str()) {
-        ("message", Some("user")) => { let t = words(); if typed(&t).is_none() { return vec![]; } Item { id: format!("{at}.u"), ..Item::user(t.trim()) } }
-        ("message", Some("assistant")) => { let t = words(); if t.trim().is_empty() { return vec![]; } Item::text(p["id"].as_str().unwrap_or(&format!("{at}.a")), &t) }
+        ("message", Some("user")) => { let t = words(); if typed(&t).is_none() { return vec![]; } Item { id: p["id"].as_str().map_or_else(|| format!("{at}.{}.u", r["ordinal"]), String::from), ..Item::user(t.trim()) } }
+        ("message", Some("assistant")) => { let t = words(); if t.trim().is_empty() { return vec![]; } Item::text(p["id"].as_str().unwrap_or(&format!("{at}.{}.a", r["ordinal"])), &t) }
         ("function_call", _) => {
             let a: Value = p["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
             match (p["namespace"].as_str(), p["name"].as_str().unwrap_or("tool")) {

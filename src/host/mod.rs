@@ -444,10 +444,18 @@ impl Hosts {
     }
 
     async fn run(self: Arc<Self>, id: String, talk: Talk, mut rx: mpsc::UnboundedReceiver<Do>) {
-        let r = self.serve(&id, &talk, &mut rx).await;
-        self.bridge.memory.host(&id, "", None);
-        // They were children of the program that has just gone.
-        self.change(&id, |t| { t.pid = None; for j in t.jobs.iter_mut().filter(|j| j.running()) { j.end(JobState::Stopped); } });
+        let (mut talk, mut first) = (talk, None);
+        let r = loop {
+            let r = self.serve(&id, &talk, &mut rx, first.take()).await;
+            self.bridge.memory.host(&id, "", None);
+            // They were children of the program that has just gone.
+            self.change(&id, |t| { t.pid = None; for j in t.jobs.iter_mut().filter(|j| j.running()) { j.end(JobState::Stopped); } });
+            match (r, self.get(&id)) {
+                // The same session in a new program, which has the login that is there now.
+                (Ok(Some(text)), Ok(t)) => (talk, first) = (t, Some(text)),
+                (r, _) => break r,
+            }
+        };
         let busy = self.get(&id).is_ok_and(|t| t.state != TalkState::Idle);
         if let Err(e) = r { self.over(&id, Some(format!("{e:#}"))); } else if busy { self.over(&id, None); self.change(&id, |t| t.needs = Some(Needs::Cut)); self.save(); }
         // A message that came in as the program was leaving starts it again.
@@ -459,13 +467,16 @@ impl Hosts {
         l.tx = None;
         if !late.is_empty() { l.talk.state = TalkState::Working; self.bridge.push(&Push::Talk { talk: &l.talk }); self.spawn(&id, l, Do::Send(late.join("\n\n"))); }
     }
-    async fn serve(&self, id: &str, talk: &Talk, rx: &mut mpsc::UnboundedReceiver<Do>) -> Result<()> {
+    /// Runs the CLI for as long as it is needed. Gives a message back when it has to be said to a new one, because the person signed in to another account:
+    /// a CLI that runs keeps the login it began with. `again` is such a message.
+    async fn serve(&self, id: &str, talk: &Talk, rx: &mut mpsc::UnboundedReceiver<Do>, again: Option<String>) -> Result<Option<String>> {
         let account = accounts::get_for(&talk.account, talk.agent)?;
         accounts::ready(&account).await?;
         if !Path::new(&talk.folder).is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", talk.folder))); }
         let suggest = !self.bridge.settings().skip_suggestions;
         let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest), Agent::Agy => acp::open(&account, talk) };
         cmd.env("INTERLINE_TALK", id);
+        let who = accounts::signed_in(&account);
         let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", talk.agent.id())) } else { e.into() })?;
         self.bridge.memory.host(id, &format!("{} ใน {}", talk.agent.name(), crate::library::base_name(&talk.folder)), child.id());
         self.change(id, |t| t.pid = child.id());
@@ -481,21 +492,30 @@ impl Hosts {
         let mut out = BufReader::new(child.stdout.take().context("stdout")?);
         let say = Say(tx);
         driver.begin(&say);
+        // What the turn that runs was asked, and whether it has done anything yet.
+        let mut retried = again.is_some();
+        let mut turn = again.map(|t| (t, false));
+        if let Some((t, _)) = &turn { driver.send(t, &say); }
         let mut buf = Vec::new();
-        let r = loop {
+        let r = 'on: loop {
             if buf.capacity() > 1 << 20 { buf = Vec::new(); }
             for c in driver.late() { self.apply(id, c); }
-            if driver.gone() { break Ok(()); }
+            if driver.gone() { break Ok(None); }
             tokio::select! {
                 d = rx.recv() => match d {
-                    Some(Do::Send(t)) => driver.send(&t, &say),
+                    Some(Do::Send(t)) => {
+                        let free = turn.is_none() && self.get(id).is_ok_and(|t| !t.jobs.iter().any(Job::running));
+                        if free && accounts::switched(who.as_ref(), accounts::signed_in(&account).as_ref()) { break Ok(Some(t)); }
+                        driver.send(&t, &say);
+                        turn = Some(match turn { Some((before, made)) => (format!("{before}\n\n{t}"), made), None => (t, false) });
+                    }
                     Some(Do::Stop) => driver.stop(&say),
                     Some(Do::Answer(a)) => driver.answer(&a, &say),
                     Some(Do::Mode(m)) => driver.mode(m, &say),
                     Some(Do::Model(m)) => driver.model(&m, &say),
                     Some(Do::Effort(e)) => driver.effort(e.as_deref(), &say),
                     Some(Do::StopJob(j)) => driver.stop_job(&j, &say),
-                    Some(Do::Close) | None => break Ok(()),
+                    Some(Do::Close) | None => break Ok(None),
                 },
                 n = out.read_until(b'\n', &mut buf) => match n {
                     Ok(0) | Err(_) => {
@@ -509,10 +529,25 @@ impl Hosts {
                             let using = self.get(id).ok().and_then(|t| t.using.or(t.model));
                             match crate::limits::agy_back(&account, using.as_deref()).await { Some(at) => Change::Full(at), None => continue }
                         } else { c };
+                        match &c {
+                            Change::Words(_) => if let Some(t) = &mut turn { t.1 = true; },
+                            Change::Item(i) if matches!(i.kind, ItemKind::Text | ItemKind::Step) => if let Some(t) = &mut turn { t.1 = true; },
+                            Change::Done(why) => {
+                                let asked = turn.take();
+                                // Codex has found another account's login where its own was. It never takes that one by itself.
+                                if why.as_deref().is_some_and(|w| w.contains("signed in to another account")) {
+                                    if let Some((t, false)) = asked && !retried { break 'on Ok(Some(t)); }
+                                    self.apply(id, Change::Done(Some("บัญชีในเครื่องถูกสลับระหว่างที่ทำงานอยู่ ส่งข้อความต่อได้เลย session นี้จะใช้บัญชีที่ล็อกอินอยู่ตอนนี้".into())));
+                                    break 'on Ok(None);
+                                }
+                                retried = false;
+                            }
+                            _ => {}
+                        }
                         self.apply(id, c);
                     } } buf.clear(); }
                 },
-                () = tokio::time::sleep(QUIET), if self.get(id).is_ok_and(|t| t.state == TalkState::Idle && !t.jobs.iter().any(Job::running)) => break Ok(()),
+                () = tokio::time::sleep(QUIET), if self.get(id).is_ok_and(|t| t.state == TalkState::Idle && !t.jobs.iter().any(Job::running)) => break Ok(None),
             }
         };
         say.end();

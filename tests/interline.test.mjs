@@ -261,6 +261,58 @@ it('a session of AGY: asks, edits, stops, calls a helper, waits for its quota, a
   rmSync(join(own, 'out')); await api('POST', `talks/${out.id}/send`, { text: 'again' }, at); await eventually(async () => (await api('GET', 'state', undefined, at)).talks.find((y) => y.id === out.id).needs === 'look', 'and works once signed in');
 });
 
+it('another account signed in on this computer: a session that is open goes on with it', async (t) => {
+  const dir = mkdtempSync(join(base, 'switch-')), day = Math.floor(Date.now() / 1000) + 9e4, b64 = (x) => Buffer.from(JSON.stringify(x)).toString('base64url');
+  mkdirSync(join(dir, '.codex'));
+  const token = (who) => `${b64({ alg: 'none' })}.${b64({ email: `${who}@b.c`, exp: day, 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus', chatgpt_account_id: who, chatgpt_user_id: who } })}.x`;
+  const signIn = (who) => writeFileSync(join(dir, '.codex/auth.json'), JSON.stringify({ auth_mode: 'chatgpt', OPENAI_API_KEY: null, tokens: { id_token: token(who), access_token: token(who), refresh_token: `r-${who}`, account_id: who }, last_refresh: new Date().toISOString() }));
+  signIn('one');
+  writeFileSync(join(dir, '.codex/config.toml'), `chatgpt_base_url = "${models.url}/backend-api/"\nmodel = "mock"\nmodel_provider = "m"\n[model_providers.m]\nname = "m"\nbase_url = "${models.url}/v1"\nwire_api = "responses"\nrequires_openai_auth = true\n`);
+  const own = { INTERLINE_HOME: join(dir, 'home'), HOME: dir, CLAUDE_CONFIG_DIR: undefined, CODEX_HOME: undefined, ANTHROPIC_API_KEY: undefined };
+  let [p, at] = await start(own);
+  t.after(() => quit(p));
+  const state = () => api('GET', 'state', undefined, at), one = async (id) => (await state()).talks.find((x) => x.id === id), quiet = (id) => eventually(async () => { const x = await one(id); return x.state === 'idle' && x; }, 'the turn ends');
+  await api('PUT', 'settings', { ...(await state()).settings, skipSuggestions: true }, at);
+  let valid = 'one'; models.calls.length = 0; models.brain = (c) => (c.token === token(valid) ? { text: `AS-${valid}` } : { signedOut: true });
+  const { id } = await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'first', mode: 'ask' }, at);
+  const first = await quiet(id); assert.equal(first.error, null);
+  signIn('two'); valid = 'two';
+  await api('POST', `talks/${id}/send`, { text: 'continue' }, at);
+  const x = await quiet(id); assert.equal(x.error, null); assert.equal(x.native, first.native, 'the same conversation');
+  const lines = async (id, at2 = at) => (await api('GET', `talks/${id}`, undefined, at2)).items.filter((i) => i.kind !== 'note').map((i) => i.text), say = (id, text) => api('POST', `talks/${id}/send`, { text }, at);
+  assert.deepEqual(await lines(id), ['first', 'AS-one', 'continue', 'AS-two']);
+  assert.equal(models.calls.at(-1).turns, 2, 'and it knows what was said before');
+
+  // Switched while a turn runs. Nothing was done in it yet, so it is asked again. Something was, so the person says how to go on.
+  const by = (c, a) => (c.token === token(valid) ? a : { signedOut: true });
+  models.brain = (c) => { if (c.prompt === 'early' && valid === 'two') { signIn('three'); valid = 'three'; } return by(c, { text: `AS-${valid}` }); };
+  await say(id, 'early'); assert.equal((await quiet(id)).error, null); assert.deepEqual((await lines(id)).slice(-2), ['early', 'AS-three']);
+  models.brain = (c) => { if (c.prompt !== 'late') return by(c, { text: `AS-${valid}` }); if (!c.after) return by(c, { call: ['exec_command', { cmd: 'echo hi' }] }); signIn('four'); valid = 'four'; return { signedOut: true }; };
+  await say(id, 'late'); assert.match((await quiet(id)).error, /ถูกสลับระหว่างที่ทำงานอยู่/);
+  await say(id, 'go on'); assert.equal((await quiet(id)).error, null); assert.deepEqual((await lines(id)).slice(-2), ['go on', 'AS-four']);
+
+  // OpenAI locks what Codex thought to the account, so the readable part goes on in a new thread.
+  models.brain = (c) => (c.token !== token(valid) ? { signedOut: true } : ['four', 'five'].some((w) => w !== valid && c.body.includes(`SEALED-${w}`)) ? { refused: { message: 'The encrypted content gAAA could not be verified. Reason: Encrypted content organization_id did not match the target organization.', type: 'invalid_request_error', param: null, code: 'invalid_encrypted_content' } }
+    : c.prompt === 'look' && !c.after ? { sealed: `SEALED-${valid}`, call: ['exec_command', { cmd: 'echo FOUND' }] } : { sealed: `SEALED-${valid}`, text: `DEEP-${valid}` });
+  const b = (await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'look', mode: 'edit' }, at)).id, was = await quiet(b); assert.equal(was.error, null);
+  await say(b, 'and then'); await quiet(b);
+  signIn('five'); valid = 'five'; await say(b, 'continue');
+  const y = await quiet(b); assert.deepEqual([y.error, y.needs], [null, 'look']); assert.notEqual(y.native, was.native);
+  const talk = ['look', 'echo FOUND', 'DEEP-four', 'and then', 'DEEP-four', 'continue', 'DEEP-five']; assert.deepEqual(await lines(b), talk);
+  assert.match((await api('GET', `talks/${b}`, undefined, at)).items.find((i) => i.kind === 'note').text, /พาบทสนทนามาทำต่อ/);
+  const seen = models.calls.at(-1); assert.equal(seen.turns, 3); assert.ok(/FOUND/.test(seen.body) && !/SEALED-four/.test(seen.body), 'it knows what was found');
+  await say(b, 'more'); assert.equal((await quiet(b)).native, y.native, 'and it stays there');
+  await quit(p); [p, at] = await start(own); assert.deepEqual(await lines(b, at), [...talk, 'more', 'DEEP-five']);
+
+  // Claude Code as well: it would go on for a while on the login it began with.
+  const claude = (who) => { mkdirSync(join(dir, '.claude'), { recursive: true }); writeFileSync(join(dir, '.claude/.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: `sk-ant-oat01-${who}`, refreshToken: 'x', expiresAt: day * 1000, scopes: ['user:inference', 'user:profile'], subscriptionType: 'max' } }));
+    const f = join(dir, '.claude.json'), v = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : {}; writeFileSync(f, JSON.stringify({ ...v, oauthAccount: { accountUuid: who, organizationUuid: who, emailAddress: `${who}@b.c` } })); };
+  claude('one'); models.brain = (c) => ({ text: `AS-${c.token.split('-').at(-1)}` });
+  const c = (await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'first', mode: 'ask' }, at)).id, { pid } = await quiet(c);
+  await say(c, 'same login'); assert.equal((await quiet(c)).pid, pid);
+  claude('two'); await say(c, 'other login'); assert.notEqual((await quiet(c)).pid, pid); assert.deepEqual(await lines(c), ['first', 'AS-one', 'same login', 'AS-one', 'other login', 'AS-two']);
+});
+
 it('out of quota: a session waits, and goes on by itself on the same account when told to', async (t) => {
   const dir = mkdtempSync(join(base, 'quota-')), day = Date.now() + 9e7, b64 = (x) => Buffer.from(JSON.stringify(x)).toString('base64url');
   mkdirSync(join(dir, '.claude')); mkdirSync(join(dir, '.codex'));

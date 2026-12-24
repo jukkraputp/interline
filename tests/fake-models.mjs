@@ -1,5 +1,7 @@
 /** Stands in for the Anthropic and OpenAI APIs, so the real CLIs can be driven without an account.
  *  `brain` decides every reply: { text }, { text, call } for Claude, { json } for a structured answer, or { call: [name, input] }.
+ *  { signedOut: true } turns the login away, and `token` in the call says which one it was.
+ *  { sealed } adds Codex reasoning that is encrypted, and { refused } is an error of the API.
  *  { full: seconds } says that the plan's quota is used up until then. */
 import http from 'node:http';
 
@@ -23,8 +25,10 @@ export async function fakeModels() {
           cli: 'claude', model: j.model, step: b.split('"type":"tool_use"').length - 1, body: b, helper: b.includes('You are helping another coding agent'), after: results.length > 0 && !said, prompt: said, turns: users.length, system: JSON.stringify(j.system ?? '') + JSON.stringify(j.messages.filter((m) => m.role === 'system')),
           result: results.map((x) => (typeof x.content === 'string' ? x.content : (x.content ?? []).map((y) => y.text).join('\n'))).join('\n'), tools: (j.tools ?? []).map((t) => t.name), cwd: /Primary working directory: ([^\\\n"]+)/.exec(b)?.[1],
         };
+        c.token = (q.headers.authorization ?? '').slice(7);
         calls.push(c);
         const a = await me.brain(c, id);
+        if (a.signedOut) { r.writeHead(401, { 'content-type': 'application/json' }); return r.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'token no longer valid' } })); }
         if (a.full) { const at = String(a.full); r.writeHead(429, { 'content-type': 'application/json', 'anthropic-ratelimit-unified-status': 'rejected', 'anthropic-ratelimit-unified-reset': at, 'anthropic-ratelimit-unified-representative-claim': 'five_hour', 'anthropic-ratelimit-unified-5h-utilization': '1.0', 'anthropic-ratelimit-unified-5h-reset': at, 'anthropic-ratelimit-unified-5h-status': 'rejected' }); return r.end('{"type":"error","error":{"type":"rate_limit_error","message":"No more"}}'); }
         const block = a.call ? { type: 'tool_use', id: `toolu_${id}`, name: a.call[0], input: a.call[1] } : a.json ? { type: 'tool_use', id: `toolu_${id}`, name: 'StructuredOutput', input: a.json } : { type: 'text', text: a.text };
         const text = block.type === 'text';
@@ -44,12 +48,15 @@ export async function fakeModels() {
           cli: 'codex', model: j.model, step: b.split('"type":"function_call"').length - 1, body: b, helper: b.includes('You are helping another coding agent'), after, prompt: users.at(-1), turns: users.length, system: JSON.stringify(j.input.filter((i) => i.role === 'developer')) + (j.instructions ?? ''),
           result: after ? (typeof last.output === 'string' ? last.output : last.output.map((o) => o.text).join('\n')) : '', tools: (j.tools ?? []).map((t) => t.name ?? t.type),
         };
+        c.token = (q.headers.authorization ?? '').slice(7);
         calls.push(c);
         const a = await me.brain(c, id);
+        if (a.signedOut) { r.writeHead(401, { 'content-type': 'application/json' }); return r.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'token no longer valid' } })); }
         if (a.full) { r.writeHead(429, { 'content-type': 'application/json', 'x-codex-primary-used-percent': '100', 'x-codex-primary-window-minutes': '300', 'x-codex-primary-reset-at': String(a.full) }); return r.end(JSON.stringify({ error: { type: 'usage_limit_reached', message: 'No more', plan_type: 'plus', resets_at: a.full } })); }
         const item = a.call ? { type: 'function_call', id: `fc_${id}`, call_id: `call_${id}`, name: a.call[0].split('__').pop(), ...(a.call[0].includes('__') ? { namespace: a.call[0].split('__').slice(0, -1).join('__') } : {}), arguments: JSON.stringify(a.call[1]) }
           : { type: 'message', id: `msg_${id}`, role: 'assistant', content: [{ type: 'output_text', text: a.json ? JSON.stringify(a.json) : a.text }] };
-        return sse([{ type: 'response.created', response: { id: `resp_${id}` } }, { type: 'response.output_item.done', output_index: 0, item },
+        if (a.refused) { r.writeHead(400, { 'content-type': 'application/json' }); return r.end(JSON.stringify({ error: a.refused })); }
+        return sse([{ type: 'response.created', response: { id: `resp_${id}` } }, ...(a.sealed ? [{ type: 'response.output_item.done', output_index: 0, item: { type: 'reasoning', id: `rs_${id}`, summary: [], encrypted_content: a.sealed } }] : []), { type: 'response.output_item.done', output_index: a.sealed ? 1 : 0, item },
           { type: 'response.completed', response: { id: `resp_${id}`, usage: { input_tokens: 11, input_tokens_details: { cached_tokens: 0 }, output_tokens: 5, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 16 } } }]);
       }
       // Signed in with ChatGPT, Codex also asks after the plan and its apps. There is nothing to say about those.

@@ -1,5 +1,5 @@
 //! A Codex session held through `codex app-server`.
-use super::{Answer, Change, Driver};
+use super::{Answer, Change, Driver, history};
 use crate::accounts::{bin, env_for};
 use crate::agents::{Say, unwrap_shell};
 use crate::bridge::new_id;
@@ -28,8 +28,10 @@ struct Codex {
     suggest: bool, guessing: Option<u64>,
     /// While Codex's own review runs.
     reviewing: bool,
+    /// What the turn was started with, and what a new thread needs, for when this one cannot be used by the account that is signed in now.
+    last: String, account: Account, fresh: Value, carried: bool,
 }
-enum Sent { Init, Thread, Turn, Steer(String), Guess, Other }
+enum Sent { Init, Thread, Anew(Vec<Value>), Carried(String), Turn, Steer(String), Guess, Other }
 /// Codex can answer a question beside a thread without it becoming part of it. It has no words of its own for this one.
 const GUESS: &str = "Predict the next message this person will send you, the way they would type it: in the language they write in, in their own style, at most 12 words. If you asked them something or offered choices, give the answer they would most likely pick. If the work is done and one next step is obvious, such as running the tests or committing, give that. Never suggest something risky they have not asked for, thanks, or a question about you. Answer with that message alone, without quotes. If nothing is obvious, or something has just gone wrong, answer NONE.";
 
@@ -39,12 +41,13 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
     // What it may touch goes with each turn. Asked for here, it would mark the folder as trusted in the person's settings.
     let mut p = json!({ "cwd": t.folder, "sandbox": "read-only", "approvalPolicy": "on-request", "approvalsReviewer": "user" });
     if let Some(m) = &t.model { p["model"] = json!(m); }
+    let fresh = p.clone();
     let method = match (&t.fork_from, &t.native) {
         (Some(n), _) => { p["threadId"] = json!(n); "thread/fork" }
         (None, Some(n)) => { p["threadId"] = json!(n); "thread/resume" }
         _ => "thread/start",
     };
-    (c, Box::new(Codex { full: None, folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None, reviewing: false }))
+    (c, Box::new(Codex { full: None, folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None, reviewing: false, last: String::new(), account: a.clone(), fresh, carried: false }))
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
 fn input(t: &str) -> Value { json!([{ "type": "text", "text": t, "text_elements": [] }]) }
@@ -63,7 +66,7 @@ impl Codex {
         if let Some(id) = self.guessing.take() { self.ask(say, Sent::Other, "thread/sample/cancel", &json!({ "requestId": id })); }
         // The CLI's own commands are calls of their own here, so each takes a turn for itself.
         if let Some((method, more)) = self.queue.front().and_then(|t| command(t)) {
-            self.queue.pop_front();
+            self.last = self.queue.pop_front().unwrap_or_default();
             self.turn = Some(String::new());
             let mut p = json!({ "threadId": thread });
             if let (Value::Object(p), Value::Object(more)) = (&mut p, more) { p.extend(more); }
@@ -72,6 +75,7 @@ impl Codex {
         let ends = self.queue.iter().position(|t| command(t).is_some()).unwrap_or(self.queue.len());
         let t = self.queue.drain(..ends).collect::<Vec<_>>().join("\n\n");
         self.said.insert(t.clone());
+        self.last.clone_from(&t);
         self.turn = Some(String::new()); // its id comes with the answer
         let policy = match self.mode { Mode::Edit | Mode::Auto => json!({ "type": "workspaceWrite", "writableRoots": [], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false }), _ => json!({ "type": "readOnly", "networkAccess": false }) };
         let approval = if self.mode == Mode::Plan { "never" } else { "on-request" };
@@ -83,6 +87,17 @@ impl Codex {
         if let Some(m) = &self.model { p["model"] = json!(m); }
         if let Some(e) = &self.effort { p["effort"] = json!(e); }
         self.ask(say, Sent::Turn, "turn/start", &p);
+    }
+    /// The conversation goes on in a new thread, with all of it that can be read, and the message is sent again there. The old thread stays as it was.
+    fn carry_over(&mut self, say: &Say) -> Vec<Change> {
+        self.carried = true;
+        let old = self.thread.take().unwrap_or_default();
+        let items = history::carried(&self.account, &old, &self.folder);
+        self.queue.push_front(std::mem::take(&mut self.last));
+        self.last_error.clear();
+        let fresh = self.fresh.clone();
+        self.ask(say, Sent::Anew(items), "thread/start", &fresh);
+        vec![Change::Item(Item::note(&new_id(), "บัญชีที่ล็อกอินอยู่ตอนนี้เปิดบันทึกการคิดของบัญชีเดิมไม่ได้ จึงพาบทสนทนามาทำต่อใน session ใหม่ของ Codex"))]
     }
     /// Asks what the person may say next, once there is something to go on from.
     fn wonder(&mut self, turn: &Value, say: &Say) {
@@ -105,6 +120,17 @@ impl Codex {
                 self.thread = Some(t.clone());
                 self.go(say);
                 vec![Change::Native(t), Change::Using(text(&m["result"]["model"])), Change::Effort(m["result"]["reasoningEffort"].as_str().filter(|_| self.effort.is_none()).map(String::from))]
+            }
+            Some(Sent::Anew(items)) => {
+                if let Some(e) = failed { return vec![Change::Done(Some(e))]; }
+                let t = text(&m["result"]["thread"]["id"]);
+                if items.is_empty() { self.thread = Some(t.clone()); self.go(say); } else { self.ask(say, Sent::Carried(t.clone()), "thread/inject_items", &json!({ "threadId": t, "items": items })); }
+                vec![Change::Native(t)]
+            }
+            Some(Sent::Carried(t)) => {
+                self.thread = Some(t);
+                self.go(say);
+                failed.map(|e| Change::Item(Item::note(&new_id(), &format!("พาบทสนทนาเดิมมาไม่ได้ Codex จึงจำเรื่องก่อนหน้านี้ไม่ได้: {e}")))).into_iter().collect()
             }
             Some(Sent::Guess) => { self.guessing = None; m["result"]["text"].as_str().map(|t| Change::Suggest(t.into())).into_iter().collect() }
             Some(Sent::Turn) => match failed {
@@ -274,6 +300,7 @@ impl Driver for Codex {
                 self.turn = None;
                 let t = &p["turn"];
                 let why = (t["status"] == "failed").then(|| [text(&t["error"]["message"]), std::mem::take(&mut self.last_error), "Codex หยุดกลางทาง".into()].into_iter().find(|s| !s.is_empty()).unwrap_or_default());
+                if !self.carried && why.as_deref().is_some_and(sealed) { let mut c = self.left_running(); c.extend(self.carry_over(say)); return c; }
                 let more = !self.queue.is_empty();
                 self.go(say);
                 let mut c = self.left_running();
@@ -285,6 +312,8 @@ impl Driver for Codex {
         }
     }
 }
+/// Reasoning is locked to the account it was made on, and OpenAI turns the whole conversation away when another one sends it.
+fn sealed(why: &str) -> bool { let w = why.to_lowercase(); w.contains("invalid_encrypted_content") || w.contains("encrypted content") && w.contains("could not be verified") }
 /// Codex takes these as calls, not as words. Anything else that begins with a slash is just said.
 fn command(t: &str) -> Option<(&'static str, Value)> {
     let (name, rest) = t.trim().split_once(char::is_whitespace).unwrap_or((t.trim(), ""));
