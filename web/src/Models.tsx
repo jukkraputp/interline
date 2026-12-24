@@ -1,5 +1,5 @@
-import { Check, ChevronDown } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, TriangleAlert } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Level, Model } from './types.ts';
 import { api } from './api.ts';
 import { Popover } from './bits.tsx';
@@ -41,35 +41,80 @@ interface Pick {
   value: string | null; using?: string | null; effort: string | null; usingEffort?: string | null;
   onPick: (model: string | null, effort: string | null) => void; onEffort: (id: string | null) => void;
 }
-export function ModelPick({ account, value, using, effort, usingEffort, onPick, onEffort, up }: Pick) {
+/** The CLI's own word for a level, written the way Claude Code writes it. */
+const level = (id: string) => (id === 'xhigh' ? 'Extra' : id.charAt(0).toUpperCase() + id.slice(1));
+const COSTLY = ['max', 'ultra', 'persistent'];
+
+export function ModelPick(pick: Pick) {
+  const { account, value, using, effort, usingEffort, up } = pick;
   const { list, error } = useModels(account);
-  const group = useId();
-  const [more, setMore] = useState(false);
   const model = list?.find((m) => m.id === (value ?? using) || m.full === (value ?? using));
-  const name = (id: string) => list?.find((m) => m.id === id || m.full === id)?.name ?? id;
-  const own = !value || using === undefined, ownEffort = !effort || usingEffort === undefined;
-  const all = levels(list, value ?? using), now = effort ?? usingEffort ?? model?.effort ?? null;
-  const about = (id: string) => HARD[id] ?? all.find((e) => e.id === id)?.about ?? '';
-  const { now: latest, older } = split(list ?? [], model?.id);
-  const row = (m: Model, close: () => void, short = false) => <Row key={m.id} on={value ? value === m.id : model === m} name={m.name} about={short ? '' : m.about.split(', $')[0]!} note={!value && model === m ? 'ตาม CLI' : ''} pick={() => { if (value !== m.id) onPick(m.id, kept(list, m.id, effort)); close(); }} />;
+  const name = value ? model?.name ?? value : using ? model?.name ?? using : 'โมเดลตาม CLI', now = effort ?? usingEffort ?? model?.effort ?? null;
   return (
-    <Popover label="โมเดลและ effort" up={up ?? false} title="เลือกโมเดลและ effort" button={<><span className="sr">โมเดล: </span><span>{value ? name(value) : using ? name(using) : 'โมเดลตาม CLI'}</span>{now && <span className="level"><span className="sr">effort: </span>{now}</span>}<ChevronDown aria-hidden="true" className="chev" /></>}>{(close) => <>
-      {!list && !error && <p className="muted" role="status">กำลังถามจาก CLI</p>}
-      {error && <p className="bad">{error}</p>}
-      {list && <section className="models"><ul>
-        {/* Once it runs, the CLI has said which model that is, and the model itself carries the mark. */}
-        {own && !(model && !value) && <Row on={!value} name="ตามที่ตั้งใน CLI" about="" note="" pick={() => { if (value) onPick(null, kept(list, null, effort)); close(); }} />}
-        {latest.map((m) => row(m, close))}
-        {older.length > 0 && <li><button type="button" className="more-models" aria-expanded={more} onClick={() => setMore(!more)}><span>รุ่นก่อนหน้า</span><ChevronDown aria-hidden="true" className="chev" /></button></li>}
-        {more && older.map((m) => row(m, close, true))}
-      </ul></section>}
-      {all.length > 0 && <section className="levels">
-        <div className="levels-head"><h3 id={`${group}h`}>Effort</h3>{!effort ? <small>ตาม CLI</small> : ownEffort && <button type="button" className="quiet" onClick={() => onEffort(null)}>ใช้ตาม CLI</button>}</div>
-        <span className="pair" role="radiogroup" aria-labelledby={`${group}h`}>{all.map((e) => <label key={e.id}><input type="radio" name={group} checked={now === e.id} onChange={() => onEffort(e.id)} />{e.id}</label>)}</span>
-        <small>{now ? about(now) : 'ใช้ระดับที่ตั้งไว้ใน CLI ของบัญชีนี้'}</small>
-        {effort && usingEffort && usingEffort !== effort && <small className="bad">CLI ยังใช้ {usingEffort} เพราะค่าที่ตั้งไว้ในเครื่องหรือโมเดลนี้ไม่ให้เปลี่ยน</small>}
-      </section>}
-    </>}</Popover>
+    <Popover label="โมเดลและ effort" up={up ?? false} title="เลือกโมเดลและ effort" button={<><span className="sr">โมเดล: </span><span>{name}</span>{now && <span className="level"><span className="sr">effort: </span>{level(now)}</span>}<ChevronDown aria-hidden="true" className="chev" /></>}>{(close) => <ModelMenu {...pick} list={list} error={error} model={model} now={now} close={close} />}</Popover>
   );
 }
-const Row = ({ on, name, about, note, pick }: { on: boolean; name: string; about: string; note: string; pick: () => void }) => <li><button type="button" aria-pressed={on} onClick={pick}><span>{name}{note && <em>{note}</em>}{about && <small>{about}</small>}</span>{on && <Check aria-hidden="true" />}</button></li>;
+function ModelMenu({ value, using, effort, usingEffort, onPick, onEffort, list, error, model, now, close }: Pick & { list: Model[] | null; error: string; model: Model | undefined; now: string | null; close: () => void }) {
+  const box = useRef<HTMLDivElement>(null), wait = useRef(0);
+  const [open, setOpen] = useState<'effort' | 'older' | null>(null);
+  const { now: latest, older } = split(list ?? [], model?.id);
+  const all = levels(list, value ?? using), ownEffort = !effort || usingEffort === undefined;
+  const take = (id: string | null) => { if (value !== id) onPick(id, kept(list, id, effort)); close(); };
+  const think = (id: string | null) => { if (effort !== id) onEffort(id); close(); };
+  // Once it runs, the CLI has said which model that is, and the model itself carries the mark.
+  const top: (Model | null)[] = [...((!value || using === undefined) && !(model && !value) ? [null] : []), ...latest];
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || (e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) return;
+      const here = document.activeElement as HTMLElement | null, sub = here?.closest<HTMLElement>('.fly'), items = [...(sub ?? box.current)!.querySelectorAll<HTMLElement>(sub ? 'button' : ':scope > ul > li > button, :scope > button')], at = items.indexOf(here!);
+      const n = Number(e.key);
+      if (n >= 1 && n <= top.length) { e.preventDefault(); take(top[n - 1]?.id ?? null); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(at < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1) : at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus(); }
+      else if (e.key === 'ArrowRight' && here?.dataset.opens) { e.preventDefault(); setOpen(here.dataset.opens as 'effort'); requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('.fly [aria-pressed=true], .fly button')?.focus()); }
+      else if (e.key === 'Escape' && !open) { e.preventDefault(); e.stopPropagation(); close(); }
+      else if ((e.key === 'ArrowLeft' && sub) || (e.key === 'Escape' && open)) { e.preventDefault(); e.stopPropagation(); setOpen(null); box.current?.querySelector<HTMLElement>(`[data-opens=${open}]`)?.focus(); }
+    };
+    addEventListener('keydown', f, true);
+    return () => removeEventListener('keydown', f, true);
+  });
+  useEffect(() => () => clearTimeout(wait.current), []);
+  // A mouse that only passes by on its way to the other panel does not switch it.
+  const near = (to: typeof open) => ({ onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') { clearTimeout(wait.current); wait.current = window.setTimeout(() => setOpen(to), 160); } }, onPointerLeave: () => clearTimeout(wait.current) });
+  const row = (m: Model | null, n?: number) => { const on = m ? (value ? value === m.id : model === m) : !value; return <li key={m?.id ?? ''} {...(n ? near(null) : {})}><Row on={on} name={m?.name ?? 'ตามที่ตั้งใน CLI'} title={m?.about} tag={m && !value && on ? 'ตาม CLI' : ''} n={n} pick={() => take(m?.id ?? null)} /></li>; };
+  const opens = (what: 'effort' | 'older', name: string, says: string) => <button type="button" data-opens={what} aria-expanded={open === what} aria-haspopup="true" {...near(what)} onClick={() => { clearTimeout(wait.current); setOpen(open === what && !matchMedia('(hover: hover)').matches ? null : what); }}><span>{name}</span><small>{says}</small><ChevronRight aria-hidden="true" className="chev" /></button>;
+  if (!list) return <p className={error ? 'bad' : 'muted'} role="status">{error || 'กำลังถามจาก CLI'}</p>;
+  return (
+    <div className="modelmenu" ref={box}>
+      <ul>{top.map((m, i) => row(m, i + 1))}</ul>
+      {all.length > 0 && <><hr />{opens('effort', 'Effort', now ? level(now) : 'ตาม CLI')}</>}
+      {older.length > 0 && <><hr />{opens('older', 'รุ่นก่อนหน้า', '')}</>}
+      {open === 'effort' && <Fly key="effort" name="Effort" back={() => setOpen(null)}>
+        <p>ยิ่งสูงยิ่งละเอียด แต่ช้าลงและใช้โควตาเร็วขึ้น</p>
+        <ul>
+          {ownEffort && !(now && !effort) && <li><Row on={!effort} name="ตามที่ตั้งใน CLI" pick={() => think(null)} /></li>}
+          {all.map((e) => <li key={e.id}><Row on={now === e.id} name={level(e.id)} title={HARD[e.id] ?? e.about} tag={now === e.id && !effort ? 'ตาม CLI' : ''} warn={COSTLY.includes(e.id) ? 'ใช้โควตามาก' : ''} pick={() => think(e.id)} /></li>)}
+        </ul>
+        {effort && usingEffort && usingEffort !== effort && <p className="bad">CLI ยังใช้ {level(usingEffort)} เพราะค่าที่ตั้งไว้ในเครื่องหรือโมเดลนี้ไม่ให้เปลี่ยน</p>}
+      </Fly>}
+      {open === 'older' && <Fly key="older" name="รุ่นก่อนหน้า" back={() => setOpen(null)}><ul>{older.map((m) => row(m))}</ul></Fly>}
+    </div>
+  );
+}
+/** A second panel beside the menu, on the side with room. Where neither has any it takes the menu's place, with a way back. */
+function Fly({ name, back, children }: { name: string; back: () => void; children: ReactNode }) {
+  const me = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ side: 'right' | 'left' | 'over'; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const p = me.current, menu = p?.closest('.pop')?.getBoundingClientRect(), from = p?.parentElement?.querySelector('[data-opens][aria-expanded=true]')?.getBoundingClientRect();
+    if (!p || !menu || !from) return;
+    const side = menu.right + p.offsetWidth + 12 <= innerWidth ? 'right' : menu.left - p.offsetWidth - 12 >= 0 ? 'left' : 'over';
+    // Level with the row that opened it, as far as the window allows.
+    const top = Math.max(8, Math.min(from.top - 6, innerHeight - p.offsetHeight - 8));
+    setAt({ side, top: top - menu.top });
+  }, []);
+  return <div ref={me} className={`fly fly-${at?.side ?? 'right'}`} role="group" aria-label={name} style={at ? (at.side === 'over' ? {} : { top: at.top }) : { visibility: 'hidden' }}>
+    {at?.side === 'over' && <button type="button" className="fly-back" onClick={back}><ChevronLeft aria-hidden="true" className="chev" /><span>{name}</span></button>}
+    {children}
+  </div>;
+}
+const Row = ({ on, name, title, tag, warn, n, pick }: { on: boolean; name: string; title?: string | undefined; tag?: string; warn?: string; n?: number | undefined; pick: () => void }) => <button type="button" aria-pressed={on} title={title || undefined} onClick={pick}><span>{name}</span>{tag && <em>{tag}</em>}{warn && <em><TriangleAlert aria-hidden="true" />{warn}</em>}{on ? <Check aria-hidden="true" className="end" /> : n ? <kbd className="end" aria-hidden="true">{n}</kbd> : null}</button>;
