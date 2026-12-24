@@ -216,9 +216,9 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .switch input { appearance: none; width: 36px; height: 20px; padding: 0; border-radius: 10px; border: 1px solid var(--edge); background: var(--card); position: relative; cursor: pointer; transition: background-color 140ms var(--ease), border-color 140ms var(--ease); }
 .switch input::before { content: ''; position: absolute; inset: 3px auto auto 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--edge); transition: transform 140ms var(--ease), background-color 140ms var(--ease); }
 .switch input:checked { background: var(--act); border-color: var(--act); } .switch input:checked::before { background: var(--act-ink); transform: translateX(16px); } .switch input:disabled { opacity: .5; }
-.now .place .what a { display: inline; padding: 0; } .now .place .item { padding: 5px 12px; } .now .place .item:hover b { text-decoration: none; }
+.now .stuck .button { padding: 5px 12px; } .now .place .what a { display: inline; padding: 0; } .now .place .item { padding: 5px 12px; } .now .place .item:hover b { text-decoration: none; }
 .place > .picker > button { width: 36px; padding: 0; } .now .place { position: relative; } .now .place .what .clamp { -webkit-line-clamp: 2; display: -webkit-box; } .now .place small.mono { font-size: .8125rem; }
-section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > .queued { margin-bottom: 12px; } .queued > p { flex: 1 1 20rem; }
+section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.queued, .stuck) { margin-bottom: 12px; } .stuck { grid-template-columns: minmax(0, 1fr); } .stuck .box { background: var(--card); } .queued > p { flex: 1 1 20rem; }
 
 /* Memory and disk */
 .bar { position: relative; display: flex; height: 16px; background: var(--card); border: 1px solid var(--rule); border-radius: 4px; }

@@ -53,6 +53,8 @@ impl Remotes {
         for s in self.list() { if s.remote.account == account && s.remote.agent == Agent::Claude { self.drop_one(&s.key); self.begin(s.remote); } }
     }
     pub fn retry(&self, key: &str) { if let Some(w) = self.all.lock().unwrap().get(key) { w.again.notify_one(); } }
+    /// Goes on with those that waited for this account to be signed in.
+    pub fn retry_waiting(&self, account: &str) { for s in self.list() { if s.remote.account == account && s.state == RemoteState::You { self.retry(&s.key); } } }
     fn drop_one(&self, key: &str) -> Option<RemoteStatus> {
         let w = self.all.lock().unwrap().remove(key)?;
         w.stop.cancel();
@@ -210,9 +212,10 @@ impl Remotes {
 pub fn claude_command(a: &Account, r: &Remote) -> tokio::process::Command {
     let path = r.path.as_deref().unwrap_or(".");
     let mut c = proc::command(bin(Agent::Claude), Path::new(path), &env_for(a));
-    c.args(["remote-control", "--spawn", match r.spawn { Spawn::SameDir => "same-dir", Spawn::Worktree => "worktree" }]);
+    c.args(claude_args(r));
     c
 }
+pub fn claude_args(r: &Remote) -> Vec<String> { ["remote-control", "--spawn", match r.spawn { Spawn::SameDir => "same-dir", Spawn::Worktree => "worktree" }].map(String::from).into() }
 /// Gives a phone the right to use this Codex. The code is short-lived and only shown on this computer.
 pub async fn pair(a: &Account) -> Result<Value> {
     let mut c = proc::command(bin(Agent::Codex), &HOME, &env_for(a));
@@ -241,7 +244,7 @@ fn needs_person(said: &str, agent: Agent) -> Option<(Need, String)> {
     None
 }
 /// Takes out the codes that colour and move text in a terminal.
-fn plain(s: &str) -> String {
+pub fn plain(s: &str) -> String {
     let (mut out, mut it) = (String::with_capacity(s.len()), s.chars().peekable());
     while let Some(c) = it.next() {
         match c {
@@ -257,7 +260,7 @@ fn plain(s: &str) -> String {
     }
     out
 }
-fn find_url(s: &str) -> Option<String> {
+pub fn find_url(s: &str) -> Option<String> {
     let from = s.rfind("https://claude.ai/")?;
     let u: String = s[from..].chars().take_while(|c| !c.is_whitespace() && !"\"'<>│|".contains(*c)).collect();
     // Without something after it, the line may still be on its way.

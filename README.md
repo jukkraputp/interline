@@ -63,10 +63,16 @@ Limits: the check command and your project's setup command run outside the sandb
 
 Once a day Interline asks GitHub for the list of version tags, and says so in the sidebar when there is a newer one. Press update on the settings page (ตั้งค่า, then แอพและอัปเดต) and it builds that version with your own `cargo`, while you go on working. It changes over when you say so. Sessions and remotes close for a moment and come back. The daily check can be turned off there. Versions before 0.10 have to be updated by hand once, with the install command above.
 
+## Without a terminal
+
+After the first install, open Interline from the Dock and leave the terminal closed. Signing in to an account or a connector, and a remote's first questions, happen on the page: Interline runs the CLI behind it, shows what it says, and passes on your answer. The sign-in page itself opens in your browser. A code or an API key you type goes straight to the CLI. Interline does not store it, log it or show it again.
+
+Two things still need a terminal: the first `cargo install`, and an account or connector that reads its key from a shell variable, since you set that in `~/.zshrc` yourself.
+
 ## Set up
 
 1. **Install the bridge.** On the accounts page (บัญชี), press ติดสะพาน for both Claude and Codex, then open new sessions. Sessions that are already open will not see the tools.
-2. **Claude remote.** On the projects page (โปรเจกต์), pick a project from the list of git repositories on this computer, or paste its path, then press เปิดรีโมต. Each project has its own remote. The first time, Claude Code asks whether you trust the folder and want remote access. Answer in the terminal window that opens, press Ctrl+C, and the remote goes on by itself. Then pick the session in the Code tab of the Claude app.
+2. **Claude remote.** On the projects page (โปรเจกต์), pick a project from the list of git repositories on this computer, or paste its path, then press เปิดรีโมต. Each project has its own remote. The first time, Claude Code asks whether you trust the folder and want remote access. Press ดูคำถามแล้วตอบ to read its question and answer it on the page. The remote then opens by itself. After that, pick the session in the Claude app under Code.
 3. **Codex remote.** OpenAI's documented way is to turn it on in the ChatGPT app on your Mac and pair your phone. If you do that, leave Codex's remote off in Interline. The button on the accounts page uses `codex remote-control`, which the CLI still marks as experimental. It suits a second account or a computer without the app. The first time, Codex copies about 420 MB of its own program.
 
 Both remotes need a subscription sign-in, not an API key, and a Mac that stays awake. The accounts page has a setting for that.

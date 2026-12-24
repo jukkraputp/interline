@@ -12,6 +12,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { createInterface } from 'node:readline';
 import { fakeModels } from './fake-models.mjs';
+import { fakeOauth } from './fake-oauth.mjs';
 
 const CLAUDE = process.env.INTERLINE_CLAUDE_BIN ?? 'claude', CODEX = process.env.INTERLINE_CODEX_BIN ?? 'codex';
 const BIN = process.env.INTERLINE_BIN ?? join(import.meta.dirname, '../target/debug/interline');
@@ -691,7 +692,7 @@ test('remotes: started, watched, brought back, and stopped politely', async (t) 
   const dir = mkdtempSync(join(base, 'stub-')), log = join(dir, 'log');
   const stub = (name, body) => { const f = join(dir, name); writeFileSync(f, `#!/bin/sh\necho "$0 $* in $PWD cfg=$CLAUDE_CONFIG_DIR" >> ${log}\n${body}\n`); chmodSync(f, 0o755); return f; };
   const claude = stub('claude', `if [ "$1" = auth ]; then echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0; fi
-if [ "$PWD" = ${join(realpathSync(dir), 'new')} ] && [ ! -f ${dir}/trusted ]; then [ -f ${dir}/asking ] && touch ${dir}/trusted; echo 'Workspace not trusted'; exit 1; fi
+if [ "$PWD" = ${join(realpathSync(dir), 'new')} ] && [ ! -f ${dir}/trusted ]; then if [ -t 0 ] && [ -t 1 ]; then printf 'See https://claude.ai/code\\nEnable Remote Control? (y/n) '; read a; [ "$a" = y ] || exit 1; touch ${dir}/trusted; else echo 'Workspace not trusted'; exit 1; fi; fi
 trap 'echo bye >> ${log}; exit 0' INT
 printf '\\033[2JReady\\r\\nhttps://claude.ai/code/session_%s\\r\\n' $$
 while [ ! -f ${dir}/die ]; do sleep 0.1; done; rm ${dir}/die; echo "network unreachable"; exit 1`);
@@ -719,9 +720,11 @@ while [ ! -f ${dir}/die ]; do sleep 0.1; done; rm ${dir}/die; echo "network unre
   const fresh = join(realpathSync(dir), 'new'); mkdirSync(fresh);
   await api('PUT', 'remotes', { agent: 'claude', account: 'claude', path: fresh, spawn: 'same-dir' }, at);
   const you = await eventually(async () => (await api('GET', 'state', null, at)).remotes.find((r) => r.need === 'terminal'), 'the first time needs a terminal');
-  await api('POST', 'remotes/first', { key: you.key }, at);
-  writeFileSync(join(dir, 'asking'), '');
-  execFileSync(BIN, ['remote', 'claude', fresh], { env: { ...env, ...own }, stdio: 'ignore' }); // what the window runs
+  const { id } = await api('POST', 'errands', { what: 'remote', key: you.key }, at);
+  const errand = async () => (await api('GET', 'state', null, at)).errands.find((e) => e.id === id);
+  await eventually(async () => (await errand()).screen.includes('Enable Remote Control? (y/n)'), 'the question is on the page');
+  await api('POST', `errands/${id}`, { text: 'y\r' }, at);
+  await eventually(async () => (await errand()).state === 'done', 'answered');
   await eventually(async () => (await api('GET', 'state', null, at)).remotes.find((r) => r.path === fresh && r.state === 'on'), 'goes on by itself');
   await api('DELETE', 'remotes', { key: you.key }, at);
 
@@ -847,4 +850,42 @@ it('adds, checks, switches and removes connectors, and never holds a secret', as
     assert.ok(!one(await api('GET', at), 'bell') && one(await api('GET', at), 'interline'), id);
     await assert.rejects(api('DELETE', at, { name: 'interline' }), /ไม่พบ/);
   }
+});
+
+it('signs in from the page, without a terminal window', async () => {
+  const oauth = await fakeOauth(), dir = mkdtempSync(join(base, 'signin-')), quiet = join(dir, 'bin');
+  // Stands where the browser is, so none opens. The test follows the address itself.
+  for (const n of ['open', 'xdg-open']) { put(join(quiet, n), '#!/bin/sh\nexit 0\n'); chmodSync(join(quiet, n), 0o755); }
+  const [p, at] = await start({ INTERLINE_HOME: join(dir, 'home'), CLAUDE_CONFIG_DIR: join(dir, 'c'), CODEX_HOME: join(dir, 'x'), HOME: dir, PATH: `${quiet}:${process.env.PATH}`, BROWSER: join(quiet, 'open'), ANTHROPIC_API_KEY: '' });
+  mkdirSync(join(dir, 'c')); mkdirSync(join(dir, 'x'));
+  const see = async (id) => (await api('GET', 'state', null, at)).errands.find((e) => e.id === id), over = (id) => eventually(async () => { const e = await see(id); return e?.state !== 'running' && e; }, 'it ends');
+  try {
+    for (const account of ['claude', 'codex']) {
+      await api('POST', `accounts/${account}/kit/connectors`, { name: 'srv', target: oauth.url }, at);
+      const state = async () => (await api('POST', `accounts/${account}/kit/connectors/check`, {}, at)).connectors.find((c) => c.name === 'srv').state;
+      assert.equal(await state(), 'auth', account);
+      const { id } = await api('POST', 'errands', { what: 'connector', account, name: 'srv' }, at);
+      const { url } = await eventually(async () => { const e = await see(id); assert.notEqual(e.state, 'failed', e.screen); return e.url && e; }, `${account} gives the address`);
+      await fetch(url);
+      const e = await over(id);
+      assert.equal(e.state, 'done', e.screen);
+      assert.equal(await state(), 'ok', account);
+    }
+    // A code that is wrong is refused by Claude Code itself, and is not shown again.
+    const { id } = await api('POST', 'errands', { what: 'login', account: 'claude' }, at);
+    await eventually(async () => (await see(id)).url && /paste code/i.test((await see(id)).screen), 'it asks for the code');
+    await api('POST', `errands/${id}`, { text: 'hush-hush-code#hush-state\r' }, at);
+    await wait(1500);
+    assert.ok(!JSON.stringify(await api('GET', 'state', null, at)).includes('hush-hush-code'));
+    await api('DELETE', `errands/${id}`, {}, at);
+    assert.equal(await see(id), undefined);
+
+    const paid = await api('POST', 'accounts', { agent: 'codex', label: 'Paid', billing: 'api' }, at), key = await api('POST', 'errands', { what: 'login', account: paid.id }, at);
+    assert.equal(key.key, true);
+    await api('POST', `errands/${key.id}`, { text: 'sk-test-hush-hush' }, at);
+    const done = await over(key.id);
+    assert.equal(done.state, 'done', done.screen);
+    assert.ok(!JSON.stringify(done).includes('hush-hush'));
+    assert.equal((await api('GET', `accounts/${paid.id}/status`, null, at)).loggedIn, true);
+  } finally { oauth.close(); await quit(p); }
 });

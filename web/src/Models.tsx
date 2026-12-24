@@ -27,7 +27,7 @@ export function ModelPick({ account, value, using, onPick, up }: { account: stri
       {!list && !error && <p className="muted" role="status">กำลังถามจาก CLI</p>}
       {error && <p className="bad">{error}</p>}
       <ul>
-        {own && <Row on={!value} name="ตามที่ตั้งใน CLI" about={using ? `ตอนนี้คือ ${name(using)}` : 'ใช้ค่าเดียวกับที่เปิดใน terminal'} pick={() => { if (value) onPick(null); close(); }} />}
+        {own && <Row on={!value} name="ตามที่ตั้งใน CLI" about={using ? `ตอนนี้คือ ${name(using)}` : 'ใช้ค่าที่ตั้งไว้ใน CLI ของบัญชีนี้'} pick={() => { if (value) onPick(null); close(); }} />}
         {list?.map((m) => <Row key={m.id} on={value === m.id} name={m.name} about={m.about} pick={() => { if (value !== m.id) onPick(m.id); close(); }} />)}
       </ul>
     </>}</Popover>

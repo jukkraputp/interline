@@ -1,6 +1,6 @@
 [package]
 name = "interline"
-version = "0.12.1"
+version = "0.13.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A bridge between Claude Code and Codex, each used through its own app"
@@ -33,6 +33,7 @@ sysinfo = { version = "0.40.5", default-features = false, features = ["system"] 
 tokio = { version = "1.55.0", features = ["rt", "macros", "process", "io-util", "io-std", "net", "sync", "time", "signal", "fs"] }
 tokio-util = "0.7.20"
 toml_edit = "0.25.22"
+vt100 = "0.16.2"
 which = "8.0.7"
 
 [target."cfg(unix)".dependencies]

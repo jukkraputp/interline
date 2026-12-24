@@ -160,7 +160,10 @@ export interface Memory {
 }
 export interface DiskEstimate { worktreeMb: number; filesMb: number; ignoredMb: number; claudeWorktreesMb: number }
 
-export type Push = { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'improve'; improve: Improve } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
+export type What = { what: 'login'; account: string } | { what: 'connector'; account: string; name: string } | { what: 'remote'; key: string };
+/** A CLI that is asking the person something. */
+export interface Errand { id: string; what: What['what']; account?: string; name?: string; key_of?: string; state: 'running' | 'done' | 'failed'; screen: string; url: string | null; key: boolean }
+export type Push = { t: 'errands'; errands: Errand[] } | { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'improve'; improve: Improve } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
 
 /** A skill or an agent, as an account's CLI finds it. */
 export interface KitEntry { name: string; about: string; from: 'own' | 'shared' | 'plugin' | 'cli'; plugin: string | null; path: string; on: boolean; canSwitch: boolean; problem: string }

@@ -1,14 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { base, cliName } from './bits.tsx';
-import type { Account, Agent, Ask, Improve, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update } from './types.ts';
+import type { Account, Agent, Ask, Errand, Improve, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update } from './types.ts';
 
 export interface AppState {
-  home: string; userHome: string; mac: boolean; version: string; update: Update; improve: Improve; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; talks: Talk[]; remotes: RemoteStatus[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
+  home: string; userHome: string; mac: boolean; version: string; update: Update; improve: Improve; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; talks: Talk[]; remotes: RemoteStatus[]; errands: Errand[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
   broken: { kind: string; id: string; source: string; error: string }[];
 }
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(`/api/${path}`, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
-    .catch(() => { throw new Error('ต่อกับ Interline ไม่ได้ เช็กว่ายังเปิดอยู่ใน terminal'); });
+    .catch(() => { throw new Error('ต่อกับ Interline ไม่ได้ ถ้าปิดไปแล้วให้เปิดใหม่'); });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error);
   return j as T;
@@ -67,12 +67,13 @@ export function useAppState(): { app: App | null; error: string; notice: { text:
   useEffect(() => {
     const es = new EventSource('/api/live');
     es.onopen = () => { setOnline(true); void reload(); };
-    es.onerror = () => { setOnline(false); setError('ต่อกับ Interline ไม่ได้ เช็กว่ายังเปิดอยู่ใน terminal'); };
+    es.onerror = () => { setOnline(false); setError('ต่อกับ Interline ไม่ได้ ถ้าปิดไปแล้วให้เปิดใหม่'); };
     es.onmessage = (ev) => {
       const m = JSON.parse(ev.data) as Push;
       for (const f of listeners) f(m);
       if (m.t === 'library') void reload();
       if (m.t === 'improve') setState((s) => s && { ...s, improve: m.improve });
+      if (m.t === 'errands') setState((s) => s && { ...s, errands: m.errands });
       if (m.t === 'update') setState((s) => s && { ...s, update: m.update });
       if (m.t === 'talk') setState((s) => s && { ...s, talks: upsert(s.talks, m.talk, true) });
       if (m.t === 'talkgone') setState((s) => s && { ...s, talks: s.talks.filter((t) => t.id !== m.id) });

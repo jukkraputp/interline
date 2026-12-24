@@ -337,6 +337,7 @@ pub enum Push<'a> {
     Item { talk: &'a str, item: &'a Item },
     Words { talk: &'a str, text: &'a str },
     Remotes { remotes: Vec<RemoteStatus> },
+    Errands { errands: Vec<crate::errand::Errand> },
     Memory { memory: crate::memory::Snapshot },
     Update { update: crate::update::Status },
     Improve { improve: &'a crate::improve::Book },

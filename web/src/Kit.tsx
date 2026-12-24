@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { Account, Connector, KitEntry, Plugin, Shop } from './types.ts';
 import { api, useApp } from './api.ts';
 import { Action, Field, Popover, cliName } from './bits.tsx';
+import { ErrandBox, startErrand } from './Errand.tsx';
 
 type Files = 'skills' | 'agents';
 const WORD: Record<Files, string> = { skills: 'Skill', agents: 'Agent' };
@@ -177,13 +178,11 @@ export function Connectors() {
   const at = `accounts/${account?.id}/kit/connectors`;
   const { data, error, reload, set } = useKit<Links>(at);
   const [adding, setAdding] = useState(false), [checked, setChecked] = useState('');
-  const [command, setCommand] = useState('');
-  useEffect(() => { setCommand(''); }, [account?.id]);
   if (!account) return <main className="page"><h1>Connector</h1><p className="empty">ยังไม่มีบัญชี <a href="#/accounts">เพิ่มบัญชี</a></p></main>;
   const check = () => api<Links>('POST', `${at}/check`, {}).then((r) => { set(r); setChecked(account.id); }, fail);
   // Once checked, a change is followed by another look, so what is shown stays true.
   const after = () => (checked === account.id ? check() : reload());
-  const login = (c: Connector) => api<{ opened: boolean; command: string }>('POST', `${at}/login`, { name: c.name }).then((r) => { setCommand(r.command); toast(r.opened ? 'เปิด Terminal ให้ล็อกอินแล้ว เสร็จแล้วกดเช็กการเชื่อมต่อ' : 'เปิด Terminal ให้ไม่ได้ คัดลอกคำสั่งไปรันเอง'); }, fail);
+  const login = (c: Connector) => startErrand({ what: 'connector', account: account.id, name: c.name }).catch(fail);
   const vendor = account.agent === 'claude' ? 'claude.ai' : 'ChatGPT';
   const groups = [['own', 'ของบัญชีนี้'], ['plugin', 'จากปลั๊กอิน'], ['vendor', `จาก ${vendor}`], ['bridge', 'ของ Interline']] as const;
   return (
@@ -193,21 +192,20 @@ export function Connectors() {
       <p className="muted">MCP server ที่ทุก session ของบัญชีนี้ใช้ได้ การเช็กจะเปิดทุกตัวจริงเหมือนตอนเริ่ม session และแสดงตัวที่มาจาก {vendor} ด้วย</p>
       {adding && <AddConnector account={account} done={() => { setAdding(false); return after(); }} close={() => setAdding(false)} />}
       {!!data?.missing.length && <p className="queued"><span>ไม่พบ <code>{data.missing.join(', ')}</code> ใน shell ของคุณ connector ที่ใช้ตัวแปรนี้อาจใช้ไม่ได้ เพิ่มใน <code>~/.zshrc</code> แล้วกดเช็กการเชื่อมต่อ</span></p>}
-      {command && <p className="queued calm"><span>ถ้า Terminal ไม่เปิด รันคำสั่งนี้เอง<br /><code>{command}</code></span></p>}
       {!data ? <Loading error={error} again={reload} /> : <>
         {!data.connectors.some((c) => c.from === 'own') && <p className="empty">บัญชีนี้ยังไม่มี connector ที่เพิ่มเอง</p>}
         {groups.map(([from, name]) => { const list = data.connectors.filter((c) => c.from === from); return !!list.length && <section key={from}><h2>{name}</h2><ul className="now">{list.map((c) => { const s = c.state && c.on ? STATE[c.state] : null; return (
-          <li key={c.name} className="place">
+          <li key={c.name}><div className="place">
             <span className="what"><b>{c.name}</b>{c.at && <small className={from === 'vendor' ? 'clamp' : 'mono'}>{c.at}</small>}{!!c.given.length && <small>ได้รับ {c.given.join(', ')}</small>}{c.plugin && <small>ปลั๊กอิน {c.plugin}</small>}{c.detail && <small className="bad">{c.detail}</small>}</span>
             {s && <span className={`status s-${s[0]}`}>{s[1]}{c.tools !== null && c.state === 'ok' && `, ${c.tools} เครื่องมือ`}</span>}
-            {c.state === 'auth' && c.on && from !== 'vendor' && <Action run={() => login(c)}>ล็อกอิน</Action>}
+            {c.state === 'auth' && c.on && from !== 'vendor' && !state.errands.some((e) => e.account === account.id && e.name === c.name) && <Action run={() => login(c)}>ล็อกอิน</Action>}
             {c.canSwitch ? <Switch on={c.on} name={`ใช้ ${c.name}`} run={(on) => api('PUT', at, { name: c.name, on }).then(() => { toast(`${on ? 'เปิด' : 'ปิด'} ${c.name} แล้ว ${NEXT}`); return after(); }, fail)} /> : !c.on && <span className="status s-stopped">ปิดอยู่</span>}
             {from === 'own' && <More name={c.name}>{(close) => <>
               {c.remote && <Action className="quiet item" run={() => login(c).then(close)}>ล็อกอินใหม่</Action>}
               <Remove label="ลบ" warn="ค่าที่ตั้งไว้ใน connector นี้หายไป เอาคืนไม่ได้" run={() => api('DELETE', at, { name: c.name }).then(() => { toast(`ลบ ${c.name} แล้ว`); return after(); }, fail)} />
             </>}</More>}
             {from === 'bridge' && <a className="button quiet" href="#/accounts">จัดการที่หน้าบัญชี</a>}
-          </li>); })}</ul>{from === 'vendor' && <p className="hint">เพิ่มหรือถอนได้ในแอพของ {vendor}</p>}</section>; })}
+          </div><ErrandBox what={{ what: 'connector', account: account.id, name: c.name }} claude={account.agent === 'claude'} onDone={() => { toast(`ล็อกอิน ${c.name} แล้ว`); return check(); }} terminal={() => api('POST', `${at}/login`, { name: c.name })} /></li>); })}</ul>{from === 'vendor' && <p className="hint">เพิ่มหรือถอนได้ในแอพของ {vendor}</p>}</section>; })}
       </>}
       {state.accounts.length > 1 && !!data?.connectors.length && <p className="hint">คีย์และ token ที่อยู่ในไฟล์ของ CLI ไม่ถูกอ่านมาแสดงที่นี่ เห็นแค่ชื่อตัวแปร</p>}
     </main>

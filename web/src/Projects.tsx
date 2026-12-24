@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { DiskEstimate, Found, Project, Remote, RemoteStatus } from './types.ts';
+import type { DiskEstimate, Found, Project, Remote, RemoteStatus, What } from './types.ts';
 import { api, useApp } from './api.ts';
+import { ErrandBox, startErrand } from './Errand.tsx';
 import { Action, Field, ago, ram } from './bits.tsx';
 import { agentName } from './LineMap.tsx';
 
@@ -99,18 +100,13 @@ function opening(p: Project, accounts: ReturnType<typeof useApp>['state']['accou
 
 /** What stops the remote, and the one thing to do about it. */
 function Stuck({ remote }: { remote: RemoteStatus }) {
-  const { fail } = useApp();
-  const [command, setCommand] = useState('');
+  const { state, fail } = useApp();
   const again = () => api('POST', 'remotes/retry', { key: remote.key }).catch(fail);
-  if (remote.need === 'terminal') return (
+  const what: What = { what: 'remote', key: remote.key };
+  if (remote.need === 'terminal') return state.errands.some((e) => e.key_of === remote.key) ? <ErrandBox what={what} claude onDone={() => {}} terminal={() => api('POST', 'remotes/first', { key: remote.key })} /> : (
     <div className="stuck">
       <p><b>ครั้งแรกของโปรเจกต์นี้</b> {remote.detail}</p>
-      <ol>
-        <li>กดปุ่มนี้ แล้วตอบคำถามในหน้าต่าง terminal</li>
-        <li>พอขึ้นว่าพร้อม กด Ctrl+C ในหน้าต่างนั้น รีโมตจะเปิดต่อให้เอง</li>
-      </ol>
-      <div className="row"><Action className="primary" run={() => api<{ opened: boolean; command: string }>('POST', 'remotes/first', { key: remote.key }).then((r) => setCommand(r.command), fail)}>เปิด terminal</Action>{command && <Action run={again}>ตอบแล้ว ลองใหม่</Action>}</div>
-      {command && <p className="hint">ถ้าไม่มีหน้าต่างขึ้นมา รันคำสั่งนี้เอง: <code>{command}</code></p>}
+      <div className="row"><Action className="primary" run={() => startErrand(what).catch(fail)}>ดูคำถามแล้วตอบ</Action></div>
     </div>
   );
   return (

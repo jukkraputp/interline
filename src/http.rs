@@ -1,5 +1,6 @@
 //! The local web server. It listens on this computer only and answers only its own page.
 use crate::bridge::Bridge;
+use crate::errand::{Errands, What};
 use crate::error::{UserError, user};
 use crate::library::{self, Kind};
 use crate::memory::Settings;
@@ -73,7 +74,7 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct On { on: bool }
 #[derive(Deserialize)] struct Key { key: String }
 
-pub struct All { pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes>, pub hosts: Arc<Hosts>, pub updates: Arc<Updates>, pub improve: Arc<Improve> }
+pub struct All { pub errands: Arc<Errands>, pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes>, pub hosts: Arc<Hosts>, pub updates: Arc<Updates>, pub improve: Arc<Improve> }
 
 pub fn router(all: Arc<All>, port: u16) -> Router {
     Router::new()
@@ -126,6 +127,9 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         }))
         .route("/api/remotes", put(|State(e): App, b: Bytes| async move { let mut r: Remote = body(&b)?; if let Some(p) = &r.path { r.path = Some(git::inspect(p).await.map_or_else(|_| p.clone(), |x| x.root)); } e.remotes.turn_on(r)?; done() })
             .delete(|State(e): App, b: Bytes| async move { e.remotes.turn_off(&body::<Key>(&b)?.key).await?; done() }))
+        .route("/api/errands", post(|State(e): App, b: Bytes| async move { ok(e.errands.start(body::<What>(&b)?)?) }))
+        .route("/api/errands/{id}", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.errands.say(&id, body::<Say>(&b)?.text)?; done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.errands.end(&id); done() }))
+        .route("/api/errands/{id}/answered", post(|State(e): App, Seg(id): Seg<String>| async move { e.errands.answered(&id); done() }))
         .route("/api/remotes/retry", post(|State(e): App, b: Bytes| async move { e.remotes.retry(&body::<Key>(&b)?.key); done() }))
         .route("/api/remotes/first", post(|State(e): App, b: Bytes| async move {
             let key = body::<Key>(&b)?.key;
@@ -211,7 +215,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
 
 async fn state(State(e): App) -> Reply {
     let mut v = serde_json::to_value(library::load(None))?;
-    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
+    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
     if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
     Ok(Json(v))
 }

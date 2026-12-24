@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { Account, AccountStatus, Agent, Billing } from './types.ts';
+import { useEffect, useState } from 'react';
+import type { Account, AccountStatus, Agent, Billing, What } from './types.ts';
 import { api, useApp } from './api.ts';
 import { Action, Field } from './bits.tsx';
+import { ErrandBox, startErrand } from './Errand.tsx';
 import { agentName } from './LineMap.tsx';
 import { REMOTE } from './Connections.tsx';
 
@@ -40,10 +41,8 @@ export function Accounts({ statuses, check }: { statuses: Record<string, Account
 
 function AccountRow({ account: a, s, check }: { account: Account; s: AccountStatus | undefined; check: () => Promise<unknown> }) {
   const { state, fail, toast } = useApp();
-  const [command, setCommand] = useState('');
+  const what: What = { what: 'login', account: a.id };
   const [code, setCode] = useState('');
-  const poll = useCallback(check, []);
-  useEffect(() => { if (!command || s?.loggedIn) return; const t = setInterval(poll, 3000); return () => clearInterval(t); }, [command, s?.loggedIn, poll]);
   const remote = a.agent === 'codex' ? state.remotes.find((r) => r.agent === 'codex' && r.account === a.id) : undefined;
   return (
     <section className={`entry account b-${a.agent}`}>
@@ -58,7 +57,7 @@ function AccountRow({ account: a, s, check }: { account: Account; s: AccountStat
       {s?.problem && <p className="queued pre">{s.problem}</p>}
       {remote && remote.state !== 'starting' && remote.detail && <p className={remote.state === 'on' ? 'hint' : 'queued pre'}>{remote.detail}</p>}
       <div className="row">
-        {s?.installed && (!s.loggedIn || remote?.need === 'account') && (a.agent === 'codex' || a.billing === 'subscription' && !s.problem || a.billing === 'api' && a.dir) && <Action className="primary" run={async () => { try { const r = await api<{ opened: boolean; command: string }>('POST', `accounts/${a.id}/login`, {}); setCommand(r.command); toast(r.opened ? 'เปิดหน้าต่าง terminal ให้ล็อกอินแล้ว' : 'เปิด terminal ให้ไม่ได้ คัดลอกคำสั่งไปรันเอง'); } catch (e) { fail(e); } }}>{a.agent === 'claude' && a.billing === 'api' ? 'ล็อกอินผ่าน Console แทน' : s.loggedIn ? 'ล็อกอินใหม่' : 'ล็อกอิน'}</Action>}
+        {s?.installed && !state.errands.some((e) => e.what === 'login' && e.account === a.id) && (!s.loggedIn || remote?.need === 'account') && (a.agent === 'codex' || a.billing === 'subscription' && !s.problem || a.billing === 'api' && a.dir) && <Action className="primary" run={() => startErrand(what).catch(fail)}>{a.agent === 'claude' && a.billing === 'api' ? 'ล็อกอินผ่าน Console แทน' : s.loggedIn ? 'ล็อกอินใหม่' : 'ล็อกอิน'}</Action>}
         {s?.installed && <Action {...(s.loggedIn && !s.bridge ? { className: 'primary' } : {})} run={() => api('PUT', `accounts/${a.id}/bridge`, { on: !s.bridge }).then(() => { toast(s.bridge ? 'ถอดสะพานแล้ว' : 'ติดสะพานแล้ว session ที่เปิดอยู่ต้องเปิดใหม่ถึงจะเห็น'); return check(); }, fail)}>{s.bridge ? 'ถอดสะพาน' : 'ติดสะพาน'}</Action>}
         {a.agent === 'codex' && s?.loggedIn && !remote && a.billing === 'subscription' && <Action run={() => api('PUT', 'remotes', { agent: 'codex', account: a.id }).catch(fail)}>เปิดรีโมต Codex</Action>}
         {remote?.state === 'on' && <Action run={() => api<{ code: string }>('POST', `accounts/${a.id}/pair`, {}).then((r) => setCode(r.code), fail)}>จับคู่มือถือ</Action>}
@@ -68,7 +67,7 @@ function AccountRow({ account: a, s, check }: { account: Account; s: AccountStat
         {a.dir && <Action run={() => api('DELETE', `accounts/${a.id}`, {}).then(() => toast('เอาออกจากรายการแล้ว โฟลเดอร์ล็อกอินยังอยู่'), fail)}>เอาออกจากรายการ</Action>}
       </div>
       {code && <p className="code">ในแอพ ChatGPT เปิดหน้า Remote แล้วใส่รหัสนี้ <b>{code}</b> รหัสใช้ได้ไม่นาน และให้สิทธิ์สั่ง Codex บนเครื่องนี้ อย่าส่งต่อ</p>}
-      {command && (!s?.loggedIn || remote?.need === 'account') && <p className="hint">ถ้าไม่มีหน้าต่างขึ้นมา รันคำสั่งนี้ใน terminal: <code>{command}</code></p>}
+      <ErrandBox what={what} claude={a.agent === 'claude'} onDone={() => { toast(`ล็อกอิน ${a.label} แล้ว`); return check(); }} terminal={() => api('POST', `accounts/${a.id}/login`, {})} />
     </section>
   );
 }
