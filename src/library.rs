@@ -23,7 +23,7 @@ fn opt(v: &Value) -> Option<String> { let s = text(v); let s = s.trim(); (!s.is_
 fn list(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().map(text).filter(|s| !s.is_empty()).collect() }
 
 fn worker(raw: &Value, place: &str) -> Result<Worker> {
-    let agent = Agent::parse(&text(&raw["agent"])).ok_or_else(|| user(format!("{place}: agent ต้องเป็น claude หรือ codex")))?;
+    let agent = Agent::parse(&text(&raw["agent"])).ok_or_else(|| user(format!("{place}: agent ต้องเป็น claude, codex หรือ agy")))?;
     Ok(Worker { agent, account: opt(&raw["account"]), model: opt(&raw["model"]), effort: opt(&raw["effort"]), role: opt(&raw["role"]) })
 }
 fn fail_rule(raw: &Value, place: &str) -> Result<Option<FailRule>> {
@@ -64,6 +64,7 @@ pub fn parse_pipeline(id: &str, source_text: &str, source: Source) -> Result<Pip
         });
     }
     match &steps[0] {
+        Step::Agent(s) if s.worker.agent.only_helps() => return Err(user(format!("{}: step แรกเป็น orchestrator จึงใช้ claude หรือ codex เท่านั้น ส่วน agy เป็นผู้ช่วยใน step อื่นได้", s.id))),
         Step::Agent(s) if s.output != Some(OutputKind::Verdict) => {}
         Step::Agent(s) => return Err(user(format!("{}: step แรกเป็น orchestrator จึงให้ output เป็น verdict ไม่ได้", s.id))),
         _ => return Err(user("step แรกต้องเป็น kind: agent เพราะจะเป็น orchestrator ของทั้ง run")),
@@ -176,7 +177,8 @@ mod tests {
     fn pipelines_are_checked_before_use() {
         bad("steps: []", "อย่างน้อย 1");
         bad("steps: [{id: a, kind: shell, run: ls}]", "orchestrator");
-        bad("steps: [{id: a, kind: agent, agent: gemini}]", "claude หรือ codex");
+        bad("steps: [{id: a, kind: agent, agent: gemini}]", "claude, codex หรือ agy");
+        bad("steps: [{id: a, kind: agent, agent: agy}]", "เป็นผู้ช่วยใน step อื่น");
         bad("steps: [{id: a, kind: agent, agent: claude, output: verdict}]", "verdict ไม่ได้");
         bad("steps: [{id: a, kind: agent, agent: claude}, {id: b, kind: agent, agent: codex, inputs: [c]}]", "ไม่พบ \"c\"");
         bad("steps: [{id: a, kind: agent, agent: claude}, {id: b, kind: shell, run: ls, onFail: {goto: b}}]", "ก่อนหน้า");

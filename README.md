@@ -223,6 +223,14 @@ Interline never writes a key or token to disk or shows one. It reads the variabl
 
 Installing the bridge changes that CLI's settings: through `claude mcp add --scope user` for Claude, and by adding `[mcp_servers.interline]` to `config.toml` for Codex, whose earlier file is kept as `config.toml.before-interline`. The remove button undoes both.
 
+### AGY (Google's Antigravity) as a helper
+
+Install [agy](https://antigravity.google/docs/cli/install) 1.5.0 or later, sign in with `agy login`, then add Antigravity on the accounts page. After that any session can use it: "ask AGY to review this". Playbooks can name it with `agent: agy` in every step but the first.
+
+It only helps: it cannot be opened as a session here, and it does not call the others. Interline runs the official `agy acp` over the [Agent Client Protocol](https://agentclientprotocol.com) with its sandbox on, never touches its login, and leaves its automatic mode, which also works outside the folder. A helper reads, or edits files in the folder it was given. The one command it may run is the project's test command, and only when agy says in full what it would run. Whatever else it asks for goes back to your session. Rules you put under `permissions.allow` in agy's own settings still apply without a question, and with `toolPermission: always-proceed` Interline will not start it. There is one AGY account per computer, and its quota is not shown.
+
+This part is tested with a stand-in written from Google's documentation and with Gemini CLI over the same protocol, not yet with agy itself.
+
 ## Skills, agents, plugins and connectors
 
 Tools in the sidebar shows what each account's CLI has, and where it came from. A change reaches sessions you open afterwards.

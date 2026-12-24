@@ -31,6 +31,7 @@ fn file(a: &Account) -> PathBuf {
     let f = match a.agent {
         Agent::Claude => home.join("CLAUDE.md"),
         Agent::Codex => Some(home.join("AGENTS.override.md")).filter(|f| fs::read_to_string(f).is_ok_and(|t| !t.trim().is_empty())).unwrap_or_else(|| home.join("AGENTS.md")),
+        Agent::Agy => home.join("AGENTS.md"), // never asked for: it only helps
     };
     // Written through a link, such as one into a folder of dotfiles, and not over it.
     f.canonicalize().unwrap_or(f)
@@ -56,7 +57,7 @@ fn with(text: &str, body: Option<&str>) -> Result<String, ()> {
 
 pub fn places() -> Result<Vec<Place>> {
     let body = source();
-    Ok(accounts::load()?.iter().map(|a| {
+    Ok(accounts::load()?.iter().filter(|a| !a.agent.only_helps()).map(|a| {
         let f = file(a);
         let text = fs::read_to_string(&f).unwrap_or_default();
         let state = match find(&text) { Err(()) => State::Broken, Ok(None) => State::None, Ok(Some((x, y))) if text[x..y] == part(&body) => State::Same, Ok(_) => State::Old };
@@ -68,7 +69,7 @@ pub fn places() -> Result<Vec<Place>> {
 pub fn apply(ids: &[String], on: bool) -> Result<()> {
     let body = source();
     if on && body.trim().is_empty() { return Err(user("ยังไม่มีข้อความ เขียนก่อนแล้วค่อยอัปเดต")); }
-    let mut files: Vec<PathBuf> = accounts::load()?.iter().filter(|a| ids.contains(&a.id)).map(file).collect();
+    let mut files: Vec<PathBuf> = accounts::load()?.iter().filter(|a| ids.contains(&a.id) && !a.agent.only_helps()).map(file).collect();
     files.sort();
     files.dedup(); // two accounts may share one file through a link
     let mut todo = vec![];

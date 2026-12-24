@@ -1,4 +1,5 @@
-//! One turn of one agent. Both CLIs are spoken to in their own machine protocol, never by reading a terminal.
+//! One turn of one agent. Every CLI is spoken to in its own machine protocol, never by reading a terminal.
+mod acp;
 mod claude;
 mod codex;
 
@@ -44,6 +45,7 @@ pub async fn run(t: Turn, host: Arc<Host>, memory: &Memory, permit: &Permit, sto
     let (cmd, mut talk): (Command, Box<dyn Talk>) = match agent {
         Agent::Claude => claude::start(&t, host)?,
         Agent::Codex => codex::start(&t, host),
+        Agent::Agy => acp::start(&t, host),
     };
     drive(cmd, talk.as_mut(), agent, memory, permit, stop).await
 }
@@ -52,6 +54,8 @@ pub async fn run(t: Turn, host: Arc<Host>, memory: &Memory, permit: &Permit, sto
 trait Talk: Send {
     fn begin(&mut self, say: &Say);
     fn line(&mut self, m: Value, say: &Say) -> Result<Option<TurnResult>>;
+    /// What to add when the CLI left without a word, if that says something.
+    fn unheard(&self) -> Option<&'static str> { None }
 }
 /// Writes lines to the CLI. Cheap to clone, so an answer can be sent whenever it is ready.
 #[derive(Clone)]
@@ -112,7 +116,7 @@ async fn drive(mut cmd: Command, talk: &mut dyn Talk, agent: Agent, memory: &Mem
             proc::stop(&mut child).await;
             let code = child.wait().await.ok().and_then(|s| s.code());
             let err = tokio::time::timeout(std::time::Duration::from_secs(1), errors).await.ok().and_then(Result::ok).unwrap_or_default();
-            bail!("{} ปิดตัวก่อนทำเสร็จ (exit {})\n{}", agent.name(), code.map_or("?".into(), |c| c.to_string()), err.trim())
+            bail!("{} ปิดตัวก่อนทำเสร็จ (exit {})\n{}{}", agent.name(), code.map_or("?".into(), |c| c.to_string()), talk.unheard().map(|s| format!("{s}\n")).unwrap_or_default(), err.trim())
         }
         Err(e) => { proc::stop(&mut child).await; Err(e) }
     }

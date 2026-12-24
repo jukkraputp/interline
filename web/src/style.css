@@ -1,9 +1,9 @@
-/* Warm neutrals with clay as the one accent. The Codex line is a quiet green, and yellow only ever means "waits for you". */
+/* Warm neutrals with clay as the one accent. The Codex line is a quiet green, AGY's a quiet blue, and yellow only ever means "waits for you". */
 :root {
   color-scheme: light dark;
   --bg: #faf9f5; --card: #ffffff; --sunk: #f0eee6; --ink: #141413; --soft: #5c5b56; --rule: #e3e0d5; --edge: #8b8980;
   --act: #b04f2e; --act-ink: #ffffff; --act-hover: #9b4426; --link: #b04f2e; --tint: #f6e8e1;
-  --claude: #c2603c; --codex: #3c7b70; --shell: #77756c; --you: #855a00; --you-bg: #faf0d4; --bad: #b0322b; --bad-bg: #fbe9e6; --ok: #3f6f3a;
+  --claude: #c2603c; --codex: #3c7b70; --agy: #3f6d9e; --shell: #77756c; --you: #855a00; --you-bg: #faf0d4; --bad: #b0322b; --bad-bg: #fbe9e6; --ok: #3f6f3a;
   --lift: 0 8px 24px rgb(20 20 19 / .08);
   --mono: 'JetBrains Mono', ui-monospace, monospace; --ease: cubic-bezier(.22, 1, .36, 1);
   font: 400 1rem/1.625 'Anuphan Variable', 'Noto Sans Thai', system-ui, sans-serif;
@@ -12,7 +12,7 @@
   :root {
     --bg: #262624; --card: #30302e; --sunk: #1f1e1d; --ink: #f5f4ef; --soft: #b4b2a7; --rule: #3e3d3a; --edge: #85837a;
     --act: #d97757; --act-ink: #1a1918; --act-hover: #e48b6d; --link: #e08a6c; --tint: #43322b;
-    --claude: #d97757; --codex: #74b3a5; --shell: #9c9a90; --you: #e9bd5f; --you-bg: #3b3322; --bad: #f2938a; --bad-bg: #452b28; --ok: #9cc795;
+    --claude: #d97757; --codex: #74b3a5; --agy: #8fb3da; --shell: #9c9a90; --you: #e9bd5f; --you-bg: #3b3322; --bad: #f2938a; --bad-bg: #452b28; --ok: #9cc795;
     --lift: 0 8px 24px rgb(0 0 0 / .28);
   }
 }
@@ -82,10 +82,10 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .page { max-width: 62rem; padding: 32px 32px 96px; display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
 .you { color: var(--you); font-weight: 600; }
 
-/* Which line something belongs to. The ring is Claude Code, the square is Codex. */
-.c-claude { --c: var(--claude); } .c-codex { --c: var(--codex); } .c-shell, .c-none { --c: var(--shell); } .c-you { --c: var(--you); }
+/* Which line something belongs to. The ring is Claude Code, the square is Codex, the arch is AGY. */
+.c-claude { --c: var(--claude); } .c-codex { --c: var(--codex); } .c-agy { --c: var(--agy); } .c-shell, .c-none { --c: var(--shell); } .c-you { --c: var(--you); }
 .bead { flex: none; display: block; width: 12px; height: 12px; border-radius: 50%; border: 3px solid var(--c); }
-.bead.c-codex { border-radius: 3px; }
+.bead.c-codex { border-radius: 3px; } .bead.c-agy { border-radius: 6px 6px 2px 2px; }
 .status { display: inline-flex; align-items: center; gap: 8px; font-size: .875rem; line-height: 1.5rem; color: var(--soft); white-space: nowrap; }
 .status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .s-merged, .s-ready, .s-done { color: var(--ok); } .s-failed { color: var(--bad); } .s-waiting { color: var(--you); font-weight: 600; } .s-running { color: var(--link); }
@@ -158,7 +158,7 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .talk > .opens:last-child:has(> .does > :only-child:not([open]))::before { display: none; }
 .talk > .mine { padding-inline-start: max(36px, 15%); padding-block-start: 4px; display: grid; justify-items: end; } .talk > .mine:first-child { padding-block-start: 0; }
 .node { position: absolute; inset-inline-start: 1px; top: 6px; width: 15px; height: 15px; border-radius: 50%; background: var(--bg); border: 3px solid var(--c); }
-.c-codex > li > .node, .node.c-codex { border-radius: 4px; }
+.c-codex > li > .node, .node.c-codex { border-radius: 4px; } .node.c-agy { border-radius: 8px 8px 3px 3px; }
 .node.full { background: var(--c); } .node.live { animation: live 1.8s ease-in-out infinite; }
 @keyframes live { 50% { border-color: color-mix(in srgb, var(--c) 50%, var(--bg)); stroke: color-mix(in srgb, var(--c) 50%, var(--bg)); } }
 .said { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 10px 16px; border-end-end-radius: 4px; width: fit-content; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -240,7 +240,7 @@ input[type=number] { appearance: textfield; font-variant-numeric: tabular-nums; 
 .md pre { background: var(--sunk); padding: 12px; border-radius: 8px; } .md code { background: var(--sunk); padding: 1px 4px; border-radius: 4px; } .md .li { display: grid; grid-template-columns: 20px minmax(0, 1fr); }
 .steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
 .stepform { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; border-top: 1px solid var(--rule); padding-top: 20px; } .stepform > button { justify-self: start; } .stepform h2 { display: flex; align-items: center; gap: 8px; } .stepform h2::before { content: ''; width: 12px; height: 12px; border-radius: 50%; border: 3px solid var(--c, var(--shell)); } .stepform.b-codex h2::before { border-radius: 3px; }
-.b-claude { --c: var(--claude); } .b-codex { --c: var(--codex); } .b-approve { --c: var(--you); } .b-race { --c: var(--ink); }
+.b-claude { --c: var(--claude); } .b-codex { --c: var(--codex); } .b-agy { --c: var(--agy); } .b-approve { --c: var(--you); } .b-race { --c: var(--ink); }
 .racer { display: grid; gap: 8px; }
 .toast { position: fixed; inset-block-end: 24px; inset-inline-end: 24px; max-width: 28rem; background: var(--ink); color: var(--bg); padding: 12px 16px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; z-index: 10; animation: enter 200ms var(--ease); } .toast.bad { background: var(--bad); }
 .try { display: grid; gap: 8px; } .try li { background: var(--card); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 12px; user-select: all; }

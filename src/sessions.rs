@@ -164,6 +164,7 @@ pub fn find_record(a: &Account, id: &str, folder: &str) -> Option<PathBuf> {
             Some(projects.join(slug).join(format!("{id}.jsonl"))).filter(|f| f.exists()).or_else(|| find(&projects, 1, &|n| n == format!("{id}.jsonl")))
         }
         Agent::Codex => find(&accounts::home(a).join("sessions"), 3, &|n| n.starts_with("rollout-") && n.ends_with(&format!("{id}.jsonl"))),
+        Agent::Agy => None,
     }
 }
 fn line(s: &str, max: usize) -> Option<String> { Some(headline(s, max)).filter(|l| !l.is_empty()) }

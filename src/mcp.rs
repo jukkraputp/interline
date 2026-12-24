@@ -88,7 +88,7 @@ async fn answer(bridge: Arc<Bridge>, token: &str, s: TcpStream) -> Result<()> {
 
 // ───── In the session ─────
 
-fn tools(peer: &str) -> Value {
+fn tools(peer: &str, agy: bool) -> Value {
     json!([
         {
             "name": "ask", "title": "Ask another agent",
@@ -98,7 +98,7 @@ fn tools(peer: &str) -> Value {
                 "properties": {
                     "task": { "type": "string", "description": "The whole job, standing on its own: goal, constraints, relevant files, what done looks like." },
                     "folder": { "type": "string", "description": "Absolute path of the project folder you are working in." },
-                    "agent": { "type": "string", "enum": ["claude", "codex"], "description": "Who helps. Leave out for the other CLI." },
+                    "agent": { "type": "string", "enum": if agy { json!(["claude", "codex", "agy"]) } else { json!(["claude", "codex"]) }, "description": if agy { "Who helps. Leave out for the other CLI. agy is Google's Antigravity: it can only run the project's test command, so give it reviews, questions and edits." } else { "Who helps. Leave out for the other CLI." } },
                     "access": { "type": "string", "enum": ["read", "write"], "description": "read (default): looks only. write: may change files in `folder`, so do not edit there until it is done." },
                     "role": { "type": "string", "description": "A specialist from `playbook`, such as code-reviewer. Leave out for a general helper." },
                     "diff_from": { "type": "string", "description": "Commit or branch. Attaches everything that changed since then, uncommitted work included. Use it for reviews." },
@@ -144,7 +144,7 @@ pub async fn serve(from: String) -> Result<()> {
             "initialize" => reply(json!({ "protocolVersion": p["protocolVersion"].as_str().unwrap_or("2025-06-18"), "capabilities": { "tools": {} }, "serverInfo": { "name": "interline", "title": "Interline", "version": env!("CARGO_PKG_VERSION") }, "instructions": if helper { "" } else { ABOUT } })),
             "notifications/initialized" if !helper => { tokio::spawn(stay(from.clone(), me.clone())); }
             "ping" => reply(json!({})),
-            "tools/list" => reply(json!({ "tools": if helper { json!([]) } else { tools(peer) } })),
+            "tools/list" => reply(json!({ "tools": if helper { json!([]) } else { tools(peer, accounts::load().is_ok_and(|all| all.iter().any(|a| a.agent == crate::types::Agent::Agy))) } })),
             "notifications/cancelled" => if let Some(t) = calls.lock().unwrap().get(&p["requestId"].to_string()) { t.cancel(); },
             "tools/call" if !helper => {
                 let stop = CancellationToken::new();

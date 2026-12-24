@@ -2,7 +2,7 @@ import { Ellipsis, Plus } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { Account, Connector, KitEntry, Plugin, Shop } from './types.ts';
 import { api, useApp } from './api.ts';
-import { Action, Field, Popover, cliName } from './bits.tsx';
+import { isFull, Action, Field, Popover, cliName } from './bits.tsx';
 import { ErrandBox, startErrand } from './Errand.tsx';
 
 type Files = 'skills' | 'agents';
@@ -13,12 +13,12 @@ const NEXT = 'มีผลกับ session ที่เปิดใหม่';
 let last = '';
 try { last = localStorage.getItem('kit-account') ?? ''; } catch { /* the page works without it */ }
 function useAccount(): [Account | undefined, (id: string) => void] {
-  const { accounts } = useApp().state;
+  const accounts = useApp().state.accounts.filter(isFull);
   const [id, set] = useState(last);
   return [accounts.find((a) => a.id === id) ?? accounts[0], (x) => { last = x; set(x); try { localStorage.setItem('kit-account', x); } catch { /* same */ } }];
 }
 function AccountPicker({ value, onPick }: { value: Account; onPick: (id: string) => void }) {
-  const { accounts } = useApp().state;
+  const accounts = useApp().state.accounts.filter(isFull);
   if (accounts.length > 4) return <Field label="บัญชี"><select value={value.id} onChange={(e) => onPick(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.label} ({cliName(a.agent)})</option>)}</select></Field>;
   return <div className="pair wrap" role="radiogroup" aria-label="บัญชี">{accounts.map((a) => <label key={a.id}><input type="radio" name="kit-account" checked={a.id === value.id} onChange={() => onPick(a.id)} /><i className={`bead c-${a.agent}`} />{a.label}</label>)}</div>;
 }
@@ -60,7 +60,7 @@ function FileList({ kind }: { kind: Files }) {
   const [q, setQ] = useState('');
   if (!account) return <main className="page"><h1>{WORD[kind]}</h1><p className="empty">ยังไม่มีบัญชี <a href="#/accounts">เพิ่มบัญชี</a></p></main>;
   const word = kind === 'skills' ? 'skill' : 'agent', shown = seek(data ?? [], q, (e) => `${e.name} ${e.about} ${e.plugin ?? ''}`);
-  const others = state.accounts.filter((a) => a.id !== account.id && (kind === 'skills' || a.agent === account.agent));
+  const others = state.accounts.filter((a) => isFull(a) && a.id !== account.id && (kind === 'skills' || a.agent === account.agent));
   const groups = [['own', 'ของบัญชีนี้'], ['shared', 'ใช้ร่วมกันทุกบัญชี Codex'], ['plugin', 'จากปลั๊กอิน'], ['cli', `มากับ ${cliName(account.agent)}`]] as const;
   const row = (e: KitEntry) => (
     <li key={e.path} className="place">
@@ -207,7 +207,7 @@ export function Connectors() {
             {from === 'bridge' && <a className="button quiet" href="#/accounts">จัดการที่หน้าบัญชี</a>}
           </div><ErrandBox what={{ what: 'connector', account: account.id, name: c.name }} claude={account.agent === 'claude'} onDone={() => { toast(`ล็อกอิน ${c.name} แล้ว`); return check(); }} terminal={() => api('POST', `${at}/login`, { name: c.name })} /></li>); })}</ul>{from === 'vendor' && <p className="hint">เพิ่มหรือถอนได้ในแอพของ {vendor}</p>}</section>; })}
       </>}
-      {state.accounts.length > 1 && !!data?.connectors.length && <p className="hint">คีย์และ token ที่อยู่ในไฟล์ของ CLI ไม่ถูกอ่านมาแสดงที่นี่ เห็นแค่ชื่อตัวแปร</p>}
+      {state.accounts.filter(isFull).length > 1 && !!data?.connectors.length && <p className="hint">คีย์และ token ที่อยู่ในไฟล์ของ CLI ไม่ถูกอ่านมาแสดงที่นี่ เห็นแค่ชื่อตัวแปร</p>}
     </main>
   );
 }
@@ -235,7 +235,7 @@ function AddConnector({ account, done, close }: { account: Account; done: () => 
         <Field label="URL หรือคำสั่ง"><input className="mono" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://mcp.sentry.dev/mcp" /></Field>
       </div>
       <Field label={url ? 'ตัวแปรที่เก็บ token (ไม่บังคับ)' : 'ตัวแปรที่ต้องส่งให้ (ไม่บังคับ)'} hint={<>ใส่แค่ชื่อตัวแปรใน shell เช่น <code>SENTRY_TOKEN</code> Interline ไม่รับและไม่บันทึกค่า {url && 'ถ้าเว้นไว้จะล็อกอินผ่านเบราว์เซอร์แทน'}</>}><input className="mono" value={vars} onChange={(e) => setVars(e.target.value)} /></Field>
-      <fieldset className="choices"><legend className="label">เพิ่มให้บัญชี</legend><div className="checks">{state.accounts.map((a) => <label key={a.id}><input type="checkbox" checked={to.includes(a.id)} onChange={() => setTo(to.includes(a.id) ? to.filter((x) => x !== a.id) : [...to, a.id])} /><i className={`bead c-${a.agent}`} />{a.label}</label>)}</div></fieldset>
+      <fieldset className="choices"><legend className="label">เพิ่มให้บัญชี</legend><div className="checks">{state.accounts.filter(isFull).map((a) => <label key={a.id}><input type="checkbox" checked={to.includes(a.id)} onChange={() => setTo(to.includes(a.id) ? to.filter((x) => x !== a.id) : [...to, a.id])} /><i className={`bead c-${a.agent}`} />{a.label}</label>)}</div></fieldset>
       {error && <p className="alert" role="alert">{error}</p>}
       <p className="hint">{url ? 'Server นี้จะเห็นสิ่งที่ session ส่งไป เพิ่มเมื่อเชื่อใจเจ้าของเท่านั้น' : 'คำสั่งนี้จะรันบนเครื่องด้วยสิทธิ์ของคุณทุกครั้งที่เปิด session'}</p>
       <div className="row"><Action className="primary" disabled={!name.trim() || !target.trim() || !to.length} run={add}>เพิ่ม</Action><button type="button" onClick={close}>ปิด</button></div>

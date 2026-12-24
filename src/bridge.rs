@@ -240,7 +240,7 @@ impl Bridge {
             None => None,
             Some(s) => Some(self.asks.lock().unwrap().iter().find(|x| x.session.as_ref() == Some(s)).cloned().ok_or_else(|| user(format!("No helper with session \"{s}\" is known. Leave `session` out to start a new one.")))?),
         };
-        let agent = earlier.as_ref().map(|e| e.agent).or(a.agent).unwrap_or(match from.agent { Agent::Claude => Agent::Codex, Agent::Codex => Agent::Claude });
+        let agent = earlier.as_ref().map(|e| e.agent).or(a.agent).unwrap_or(match from.agent { Agent::Claude => Agent::Codex, _ => Agent::Claude });
         let folder = Path::new(&a.folder).canonicalize().ok().filter(|p| Path::new(&a.folder).is_absolute() && p.is_dir()).ok_or_else(|| user("`folder` must be the absolute path of an existing folder."))?;
         if folder.parent().is_none() || user_home().canonicalize().is_ok_and(|h| h.starts_with(&folder)) { return Err(user("`folder` is too wide. Use the project's own folder.")); }
         let repo = git::inspect(&folder.to_string_lossy()).await.ok();
@@ -267,6 +267,7 @@ impl Bridge {
                 }
             }
         };
+        if agent == Agent::Agy && !accounts::load()?.iter().any(|x| x.agent == agent) { return Err(user("The person has not added AGY to Interline. Use another agent, or tell them it can be added on the accounts page.")); }
         let account = accounts::get_for(&account_id, agent)?;
         accounts::ready(&account).await?;
         let project = library::load_projects().into_iter().find(|p| repo.as_ref().is_some_and(|r| r.root == p.path));

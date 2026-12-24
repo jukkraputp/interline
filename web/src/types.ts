@@ -1,4 +1,5 @@
-export type Agent = 'claude' | 'codex';
+/** AGY, Google's Antigravity, only ever helps. Sessions, remotes and add-ons are for the other two. */
+export type Agent = 'claude' | 'codex' | 'agy';
 export type Access = 'read' | 'write';
 export type OutputKind = 'text' | 'verdict';
 

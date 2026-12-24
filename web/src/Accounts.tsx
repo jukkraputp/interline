@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react';
 import type { Account, AccountStatus, Agent, Billing, What } from './types.ts';
 import { api, useApp } from './api.ts';
-import { Action, Field } from './bits.tsx';
+import { Action, Field, isFull } from './bits.tsx';
 import { LimitList } from './Limits.tsx';
 import { ErrandBox, startErrand } from './Errand.tsx';
 import { agentName } from './LineMap.tsx';
 import { REMOTE } from './Connections.tsx';
 
+const AGY = 'เป็นผู้ช่วยอย่างเดียว อ่านและแก้ไฟล์ในโฟลเดอร์ของงานได้ ส่วนคำสั่งรันได้แค่คำสั่งเทสต์ของโปรเจกต์';
+
 export function Accounts({ statuses, check }: { statuses: Record<string, AccountStatus>; check: (id: string) => Promise<unknown> }) {
   const { state, fail } = useApp();
   const [agent, setAgent] = useState<Agent>('claude');
   const [label, setLabel] = useState('');
+  const agy = state.accounts.some((a) => a.agent === 'agy');
   const [billing, setBilling] = useState<Account['billing']>('subscription');
   const s = state.settings;
   const save = (more: Partial<typeof s>) => api('PUT', 'settings', { ...s, ...more }).catch(fail);
@@ -19,13 +22,14 @@ export function Accounts({ statuses, check }: { statuses: Record<string, Account
       <h1>บัญชี</h1>
       <p className="muted">แต่ละบัญชีมีโฟลเดอร์ของตัวเอง ล็อกอินทำผ่าน CLI ตัวจริง Interline ไม่บันทึก key หรือ token และไม่สลับบัญชีเองเมื่อโควตาหมด</p>
       {state.accounts.map((a) => <AccountRow key={a.id} account={a} s={statuses[a.id]} check={() => check(a.id)} />)}
-      <form className="entry" onSubmit={(e) => { e.preventDefault(); api('POST', 'accounts', { agent, label, billing }).then(() => setLabel(''), fail); }}>
+      <form className="entry" onSubmit={(e) => { e.preventDefault(); api('POST', 'accounts', { agent, label, billing }).then(() => { setLabel(''); setAgent('claude'); }, fail); }}>
         <h2>เพิ่มบัญชี</h2>
         <div className="grid">
-          <Field label="CLI"><select value={agent} onChange={(e) => { setAgent(e.target.value as Agent); setBilling('subscription'); }}><option value="claude">Claude Code</option><option value="codex">Codex</option></select></Field>
-          <Field label="ชื่อที่จำง่าย"><input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="งาน" /></Field>
-          <Field label="วิธีล็อกอิน"><select value={billing} onChange={(e) => setBilling(e.target.value as Billing)}><option value="subscription">Subscription</option>{agent === 'claude' && <option value="token">OAuth token</option>}<option value="api">API key</option></select></Field>
+          <Field label="CLI"><select value={agent} onChange={(e) => { setAgent(e.target.value as Agent); setBilling('subscription'); }}><option value="claude">Claude Code</option><option value="codex">Codex</option>{!agy && <option value="agy">Antigravity (AGY)</option>}</select></Field>
+          <Field label="ชื่อที่จำง่าย"><input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={agent === 'agy' ? 'AGY ในเครื่อง' : 'งาน'} /></Field>
+          {agent !== 'agy' && <Field label="วิธีล็อกอิน"><select value={billing} onChange={(e) => setBilling(e.target.value as Billing)}><option value="subscription">Subscription</option>{agent === 'claude' && <option value="token">OAuth token</option>}<option value="api">API key</option></select></Field>}
         </div>
+        {agent === 'agy' && <p className="hint">{AGY} ใช้ล็อกอิน Google ที่ agy จำไว้ในเครื่องนี้ จึงมีได้บัญชีเดียว</p>}
         <button disabled={!label.trim()}>เพิ่มบัญชี</button>
       </form>
       <section className="entry">
@@ -50,23 +54,25 @@ function AccountRow({ account: a, s, check }: { account: Account; s: AccountStat
       <div className="row grow">
         <h2>{a.label}</h2>
         <span className={`status s-${!s ? 'stopped' : s.loggedIn ? 'merged' : 'waiting'}`}>{!s ? 'กำลังเช็ก' : s.loggedIn ? 'ล็อกอินแล้ว' : s.problem ? 'ยังใช้ไม่ได้' : s.installed ? 'ยังไม่ได้ล็อกอิน' : 'ยังไม่ได้ติดตั้ง CLI'}</span>
-        {s && <span className={`status s-${s.bridge ? 'merged' : 'stopped'}`}>{s.bridge ? 'ติดสะพานแล้ว' : 'ยังไม่ติดสะพาน'}</span>}
+        {s && isFull(a) && <span className={`status s-${s.bridge ? 'merged' : 'stopped'}`}>{s.bridge ? 'ติดสะพานแล้ว' : 'ยังไม่ติดสะพาน'}</span>}
         {remote && <span className={`status s-${{ on: 'merged', you: 'waiting', starting: 'running', retrying: 'failed' }[remote.state]}`}>รีโมต{REMOTE[remote.state]}</span>}
       </div>
-      <p className="muted">{agentName(a.agent)}{a.agent === 'codex' && a.billing === 'api' && ' แบบ API key'}{s?.detail && `, ${s.detail}`}</p>
-      {s?.loggedIn && <LimitList r={state.limits[a.id]} />}
+      <p className="muted">{isFull(a) ? agentName(a.agent) : 'Antigravity'}{a.agent === 'codex' && a.billing === 'api' && ' แบบ API key'}{s?.detail && `, ${s.detail}`}</p>
+      {!isFull(a) && <p className="hint">{AGY}</p>}
+      {s && !s.installed && !isFull(a) && <p className="queued">ติดตั้ง agy ก่อน แล้วกดเช็กสถานะ <a className="button" href="https://antigravity.google/docs/cli/install" target="_blank" rel="noreferrer">วิธีติดตั้ง</a></p>}
+      {s?.loggedIn && isFull(a) && <LimitList r={state.limits[a.id]} />}
       {a.agent === 'claude' && <Auth a={a} s={s} check={check} />}
       {s?.problem && <p className="queued pre">{s.problem}</p>}
       {remote && remote.state !== 'starting' && remote.detail && <p className={remote.state === 'on' ? 'hint' : 'queued pre'}>{remote.detail}</p>}
       <div className="row">
         {s?.installed && !state.errands.some((e) => e.what === 'login' && e.account === a.id) && (!s.loggedIn || remote?.need === 'account') && (a.agent === 'codex' || a.billing === 'subscription' && !s.problem || a.billing === 'api' && a.dir) && <Action className="primary" run={() => startErrand(what).catch(fail)}>{a.agent === 'claude' && a.billing === 'api' ? 'ล็อกอินผ่าน Console แทน' : s.loggedIn ? 'ล็อกอินใหม่' : 'ล็อกอิน'}</Action>}
-        {s?.installed && <Action {...(s.loggedIn && !s.bridge ? { className: 'primary' } : {})} run={() => api('PUT', `accounts/${a.id}/bridge`, { on: !s.bridge }).then(() => { toast(s.bridge ? 'ถอดสะพานแล้ว' : 'ติดสะพานแล้ว session ที่เปิดอยู่ต้องเปิดใหม่ถึงจะเห็น'); return check(); }, fail)}>{s.bridge ? 'ถอดสะพาน' : 'ติดสะพาน'}</Action>}
+        {s?.installed && isFull(a) && <Action {...(s.loggedIn && !s.bridge ? { className: 'primary' } : {})} run={() => api('PUT', `accounts/${a.id}/bridge`, { on: !s.bridge }).then(() => { toast(s.bridge ? 'ถอดสะพานแล้ว' : 'ติดสะพานแล้ว session ที่เปิดอยู่ต้องเปิดใหม่ถึงจะเห็น'); return check(); }, fail)}>{s.bridge ? 'ถอดสะพาน' : 'ติดสะพาน'}</Action>}
         {a.agent === 'codex' && s?.loggedIn && !remote && a.billing === 'subscription' && <Action run={() => api('PUT', 'remotes', { agent: 'codex', account: a.id }).catch(fail)}>เปิดรีโมต Codex</Action>}
         {remote?.state === 'on' && <Action run={() => api<{ code: string }>('POST', `accounts/${a.id}/pair`, {}).then((r) => setCode(r.code), fail)}>จับคู่มือถือ</Action>}
         {remote && (remote.state === 'you' || remote.state === 'retrying') && <Action run={() => api('POST', 'remotes/retry', { key: remote.key }).catch(fail)}>ลองใหม่</Action>}
         {remote && <Action run={() => api('DELETE', 'remotes', { key: remote.key }).catch(fail)}>ปิดรีโมต</Action>}
-        <Action run={() => Promise.all([check(), a.billing !== 'api' && s?.loggedIn ? api('POST', `accounts/${a.id}/limits`, {}).catch(fail) : null])}>เช็กสถานะ{a.billing !== 'api' && s?.loggedIn && 'และโควตา'}</Action>
-        {a.dir && <Action run={() => api('DELETE', `accounts/${a.id}`, {}).then(() => toast('เอาออกจากรายการแล้ว โฟลเดอร์ล็อกอินยังอยู่'), fail)}>เอาออกจากรายการ</Action>}
+        <Action run={() => Promise.all([check(), a.billing !== 'api' && s?.loggedIn ? api('POST', `accounts/${a.id}/limits`, {}).catch(fail) : null])}>เช็กสถานะ{a.billing !== 'api' && isFull(a) && s?.loggedIn && 'และโควตา'}</Action>
+        {(a.dir || !isFull(a)) && <Action run={() => api('DELETE', `accounts/${a.id}`, {}).then(() => toast(isFull(a) ? 'เอาออกจากรายการแล้ว โฟลเดอร์ล็อกอินยังอยู่' : 'เอาออกจากรายการแล้ว ล็อกอินใน agy ยังอยู่'), fail)}>เอาออกจากรายการ</Action>}
       </div>
       {code && <p className="code">ในแอพ ChatGPT เปิดหน้า Remote แล้วใส่รหัสนี้ <b>{code}</b> รหัสใช้ได้ไม่นาน และให้สิทธิ์สั่ง Codex บนเครื่องนี้ อย่าส่งต่อ</p>}
       <ErrandBox what={what} claude={a.agent === 'claude'} onDone={() => { toast(`ล็อกอิน ${a.label} แล้ว`); return check(); }} terminal={() => api('POST', `accounts/${a.id}/login`, {})} />

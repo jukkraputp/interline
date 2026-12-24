@@ -20,6 +20,7 @@ import { Action, Diff, Linked, Markdown, Popover, cliName, gist, ram, took } fro
 /** As wide as the words it shows. A bare select is as wide as its longest option in Safari, and in the app. */
 export const ModePick = ({ value, onPick }: { value: Mode; onPick: (m: Mode) => void }) => <span className="fit"><span aria-hidden="true">{MODES.find(([k]) => k === value)?.[1]}</span><ChevronDown aria-hidden="true" className="chev" /><select aria-label="ทำได้แค่ไหนโดยไม่ต้องถาม" value={value} onChange={(e) => onPick(e.target.value as Mode)}>{MODES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></span>;
 export const MODES: [Mode, string][] = [['auto', 'Auto'], ['ask', 'ถามก่อนทุกครั้ง'], ['edit', 'แก้ไฟล์ได้เลย'], ['plan', 'วางแผนก่อน']];
+const isAgent = (s: string): s is Agent => s === 'claude' || s === 'codex' || s === 'agy';
 const other = (a: Agent): Agent => (a === 'claude' ? 'codex' : 'claude');
 
 function Head({ id, agent, account, title, folder, state, jobs, children }: { id: string; agent: Agent; account: string; title: string; folder: string; state: Talk['state']; jobs: number; children?: ReactNode }) {
@@ -180,7 +181,7 @@ function Step({ i, folder, waits }: { i: Item; folder: string; waits: boolean })
 /** A job on the helper's line, drawn from where it left to where it came back. */
 function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent }) {
   const { state, fail } = useApp();
-  const live = item.state === 'running', agent = ask?.agent ?? other(me), hue = useId().replace(/[^\w-]/g, '');
+  const live = item.state === 'running', agent = ask?.agent ?? (isAgent(item.detail) ? item.detail : other(me)), hue = useId().replace(/[^\w-]/g, '');
   const [, tick] = useState(0);
   useEffect(() => { if (!live) return; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [live]);
   const report = ask?.output || item.output, { said, pass } = gist(report), role = ask?.role && (state.roles.find((r) => r.id === ask.role)?.name ?? ask.role);
@@ -313,7 +314,7 @@ function Decide({ p, talk, more, answer }: { p: Pending; talk: Talk; more: numbe
       <div className="row"><Action className="primary" run={() => answer({ yes: true, mode: 'edit' })}>เริ่มทำ แก้ไฟล์ได้เลย</Action><Action run={() => answer({ yes: true, mode: 'auto' })}>เริ่มทำแบบ Auto</Action><Action run={() => answer({ yes: true, mode: 'ask' })}>เริ่มทำ แต่ถามก่อน</Action></div>
     </section>
   );
-  const what = { command: 'ขอรันคำสั่ง', edit: `ขอแก้ ${short(p.title)}`, helper: `ขอส่งงานให้ ${cliName(p.title === 'claude' || p.title === 'codex' ? p.title : other(talk.agent))}`, tool: `ขอใช้ ${p.title}` }[p.kind];
+  const what = { command: 'ขอรันคำสั่ง', edit: `ขอแก้ ${short(p.title)}`, helper: `ขอส่งงานให้ ${cliName(isAgent(p.title) ? p.title : other(talk.agent))}`, tool: `ขอใช้ ${p.title}` }[p.kind];
   return (
     <section className="decide" aria-label="คำขอรอคุณ">
       <div><h2>{who} {what}{rest}</h2>{p.why && !p.title.endsWith(p.why) && <small>{p.why}</small>}</div>

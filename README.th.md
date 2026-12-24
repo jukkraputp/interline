@@ -219,6 +219,14 @@ Interline ไม่บันทึก key หรือ token ลงดิสก�
 
 การติดสะพานเขียนลงการตั้งค่าของ CLI นั้น: Claude ผ่าน `claude mcp add --scope user` ส่วน Codex เพิ่ม `[mcp_servers.interline]` ใน `config.toml` และเก็บไฟล์เดิมไว้ที่ `config.toml.before-interline` ปุ่มถอดสะพานเอาออกให้ทั้งสองแบบ
 
+### AGY (Antigravity ของ Google) เป็นผู้ช่วย
+
+ติดตั้ง [agy](https://antigravity.google/docs/cli/install) รุ่น 1.5.0 ขึ้นไป ล็อกอินด้วย `agy login` แล้วเพิ่ม Antigravity ในหน้าบัญชี จากนั้น session ไหนก็เรียกได้ เช่น "ให้ AGY รีวิวที่แก้ไป" ส่วน playbook ใส่ `agent: agy` ได้ทุก step ยกเว้น step แรก
+
+AGY เป็นผู้ช่วยอย่างเดียว เปิดเป็น session ในนี้ไม่ได้ และไม่เรียกตัวอื่นต่อ Interline รัน `agy acp` ตัวทางการผ่าน [Agent Client Protocol](https://agentclientprotocol.com) โดยเปิด sandbox ไว้ ไม่แตะล็อกอินของมัน และไม่ใช้โหมด auto เพราะโหมดนั้นทำงานนอกโฟลเดอร์ได้ด้วย ผู้ช่วยอ่าน หรือแก้ไฟล์ในโฟลเดอร์ที่ได้รับ คำสั่งเดียวที่รันได้คือคำสั่งเทสต์ของโปรเจกต์ และเฉพาะเมื่อ agy บอกคำสั่งเต็มมา อย่างอื่นที่มันขอจะส่งกลับไปให้ session ของคุณ กฎที่คุณใส่ไว้ใน `permissions.allow` ของ agy เองยังมีผลโดยไม่ถาม และถ้าตั้ง `toolPermission: always-proceed` ไว้ Interline จะไม่เปิดมัน ใช้ได้บัญชีเดียวต่อเครื่อง และยังไม่แสดงโควตา
+
+ส่วนนี้ทดสอบกับตัวแทนที่เขียนตามเอกสารของ Google และกับ Gemini CLI ผ่าน protocol เดียวกัน ยังไม่ได้ลองกับ agy ตัวจริง
+
 ## Skill, agent, plugin และ connector
 
 เมนู "เครื่องมือ" แสดงว่า CLI ของแต่ละบัญชีมีอะไรและมาจากไหน สิ่งที่เปลี่ยนมีผลกับ session ที่เปิดใหม่

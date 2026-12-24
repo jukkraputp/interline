@@ -127,6 +127,72 @@ it('a Codex session gets a review from Claude, who sees uncommitted work and can
   assert.deepEqual(helper.tools.filter((t) => !['StructuredOutput', 'DeferredToolPlaceholder'].includes(t)).sort(), ['Glob', 'Grep', 'Read']);
 });
 
+it('AGY helps once it is added: reviews, edits in the folder, and nothing else', async (t) => {
+  const own = join(base, 'agy'), dir = mkdtempSync(join(base, 'agy-home-')); mkdirSync(own, { recursive: true });
+  const [p, at] = await start({ INTERLINE_HOME: join(dir, 'home'), HOME: dir, INTERLINE_AGY_BIN: join(import.meta.dirname, 'fake-agy.mjs'), FAKE_AGY: own });
+  t.after(() => quit(p));
+  const c = client('claude', { INTERLINE_HOME: join(dir, 'home'), HOME: dir }), names = async () => (await c.send('tools/list', {})).result.tools.find((x) => x.name === 'ask').inputSchema.properties.agent.enum;
+  const ask = (task, more = {}) => c.tool('ask', { task, folder: repo, agent: 'agy', ...more });
+  const log = () => readFileSync(join(own, 'log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)), sent = (method) => log().filter((m) => m.method === method);
+  const last = async () => (await api('GET', 'state', undefined, at)).asks[0];
+
+  // Not there until the person adds it, and then as a helper only.
+  assert.deepEqual(await names(), ['claude', 'codex']);
+  let r = await ask('Hello.'); assert.ok(r.bad); assert.match(r.text, /has not added AGY/);
+  const a = await api('POST', 'accounts', { agent: 'agy', label: 'AGY', billing: 'subscription' }, at);
+  assert.equal((await api('GET', 'state', undefined, at)).accounts.at(-1).id, 'agy', JSON.stringify(a));
+  await assert.rejects(api('POST', 'accounts', { agent: 'agy', label: 'Two', billing: 'subscription' }, at), /บัญชีเดียว/);
+  assert.deepEqual(await names(), ['claude', 'codex', 'agy']);
+  for (const [method, path, body] of [['PUT', 'accounts/agy/bridge', { on: true }], ['GET', 'accounts/agy/models'], ['GET', 'accounts/agy/kit/skills'], ['GET', 'accounts/agy/kit/plugins'], ['GET', 'accounts/agy/kit/connectors'], ['PUT', 'remotes', { agent: 'agy', account: 'agy' }], ['POST', 'talks', { agent: 'agy', account: 'agy', folder: repo, mode: 'ask', text: 'hi' }]]) await assert.rejects(api(method, path, body, at), /เป็นผู้ช่วยเท่านั้น/, path);
+  assert.ok(!(await api('GET', 'instructions', undefined, at)).places?.some((x) => x.account === 'agy'));
+
+  // Its own automatic mode is left before anything is asked of it.
+  writeFileSync(join(repo, 'a.txt'), 'two\n');
+  r = await ask('Review this.', { role: 'code-reviewer', diff_from: 'HEAD' });
+  assert.match(r.text, /Verdict: FAIL[\s\S]*\[high\] a\.txt:1 BUG/);
+  assert.deepEqual([log()[0].args, log()[0].helper, log()[0].cwd], [['acp', '--sandbox'], '1', realpathSync(repo)]);
+  assert.deepEqual(log().slice(1).map((m) => m.method), ['initialize', 'session/new', 'session/set_mode', 'session/prompt']);
+  assert.equal(sent('session/set_mode')[0].params.modeId, 'default');
+  assert.match(sent('session/prompt')[0].params.prompt[0].text, /^<instructions>[\s\S]*did not write it[\s\S]*You are helping another coding agent[\s\S]*<\/instructions>[\s\S]*Review this\.[\s\S]*-one\n\+two/);
+  r = await ask('TALKATIVE review', { role: 'code-reviewer' });
+  assert.match(r.text, /Verdict: FAIL/, 'an answer in prose is asked for once more');
+
+  // The answer is the last message, not what it said on the way.
+  r = await ask('READ-FIRST and say', { model: 'Gemini 3.5 Flash', effort: 'high' });
+  assert.match(r.text, /AGY-REPORT {2}\[gemini-3\.5-flash high default\]/); assert.doesNotMatch(r.text, /Let me look/);
+  const { session, usage } = await last(); assert.deepEqual(usage, { input: 45, cached: 5, output: 15 });
+  r = await ask('again', { session, agent: undefined }); assert.match(r.text, /AGY-REPORT/); assert.equal(sent('session/resume')[0].params.sessionId, session);
+  r = await ask('x', { model: 'gpt-6' }); assert.ok(r.bad); assert.match(r.text, /no model "gpt-6"[\s\S]*gemini-3\.5-pro, gemini-3\.5-flash/);
+  r = await ask('x', { model: 'gemini-3.5-flash', effort: 'max' }); assert.match(r.text, /no effort "max"[\s\S]*low, high/);
+  r = await ask('x', { effort: 'xhigh' }); assert.match(r.text, /gemini-3\.5-pro extra default/);
+
+  // Looking means looking, also when a rule of the person's own lets it write.
+  r = await ask('WRITE:no.txt'); assert.match(r.text, /refused[\s\S]*Write no\.txt/); assert.ok(!existsSync(join(repo, 'no.txt')));
+  r = await ask('SNEAK'); assert.ok(r.bad); assert.match(r.text, /แก้ไฟล์ทั้งที่ให้อ่านอย่างเดียว/);
+
+  // Writing means this folder, and the only command is the project's test.
+  await api('PUT', 'projects', { path: realpathSync(repo), setup: '', test: 'npm test', copy: [] }, at);
+  const out = join(dir, 'outside.txt');
+  r = await ask(`WRITE:made.txt WRITE:${out}\nRUN:npm test -- --all\nRUN:curl example.com\nRUN:npm test; rm -rf x`, { access: 'write' });
+  assert.match(r.text, /AGY-REPORT done, refused, npm test -- --all done, curl example\.com refused, npm test; rm -rf x refused \[gemini-3\.5-pro medium accept-edits\]/);
+  assert.match(r.text, /Files changed:\nA\tmade\.txt/); assert.ok(!existsSync(out));
+  assert.deepEqual((await last()).blocked, [`Write ${out}`, 'curl example.com', 'npm test; rm -rf x']);
+  assert.ok(!log().some((m) => m.result?.outcome?.optionId === 'always'), 'nothing is allowed for good');
+  r = await ask('WRITE:iso.txt', { isolated: true }); assert.match(r.text, /interline\/\w+/); assert.ok(!existsSync(join(repo, 'iso.txt')));
+
+  r = await ask('RUN:curl x\nGIVE-UP'); assert.ok(r.bad); assert.match(r.text, /หยุดหลังถูกปฏิเสธ/);
+  c.note('noop', {}); const hung = ask('HANG'); const id = (await eventually(async () => { const x = await last(); return x.status === 'running' && x.session && x; }, 'it hangs')).id;
+  await api('POST', `asks/${id}/stop`, {}, at); assert.ok((await hung).bad); assert.equal((await last()).status, 'stopped');
+
+  writeFileSync(join(own, 'old'), ''); r = await ask('x'); assert.match(r.text, /1\.5\.0/); rmSync(join(own, 'old'));
+  writeFileSync(join(own, 'out'), ''); r = await ask('x'); assert.ok(r.bad); assert.match(r.text, /ล็อกอิน/);
+  assert.equal((await api('GET', 'accounts/agy/status', undefined, at)).loggedIn, false); rmSync(join(own, 'out'));
+  mkdirSync(join(dir, '.gemini/antigravity-cli'), { recursive: true }); writeFileSync(join(dir, '.gemini/antigravity-cli/settings.json'), '{"toolPermission":"always-proceed"}');
+  const s = await api('GET', 'accounts/agy/status', undefined, at); assert.equal(s.loggedIn, false); assert.match(s.problem, /always-proceed/);
+  r = await ask('x'); assert.ok(r.bad); assert.match(r.text, /always-proceed/);
+  await api('DELETE', 'accounts/agy', {}, at); assert.deepEqual(await names(), ['claude', 'codex']);
+});
+
 it('the same helper can be asked again', async () => {
   models.brain = () => ({ text: 'fine' });
   const c = client('claude');

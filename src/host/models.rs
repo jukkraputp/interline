@@ -27,6 +27,7 @@ async fn ask(a: &Account) -> Result<Vec<Model>> {
     line::with(a, false, Duration::from_secs(20), async |l| Ok(match a.agent {
         Agent::Claude => claude(&l.hello["models"]),
         Agent::Codex => codex(&l.ask("model/list", json!({ "limit": 100 })).await?["data"]),
+        Agent::Agy => return Err(crate::accounts::helps_only()),
     })).await
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }

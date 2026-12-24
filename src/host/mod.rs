@@ -140,6 +140,7 @@ impl Hosts {
         let place = if n.folder.is_empty() { at(NO_FOLDER).join(new_id()) } else { PathBuf::from(&n.folder) };
         if !n.folder.is_empty() && !place.is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", n.folder))); }
         let account = accounts::get_for(n.account.as_deref().unwrap_or(n.agent.id()), n.agent)?;
+        if n.agent.only_helps() { return Err(accounts::helps_only()); }
         accounts::ready(&account).await?;
         if n.folder.is_empty() { std::fs::create_dir_all(&place)?; }
         let folder = place.canonicalize()?;
@@ -150,7 +151,7 @@ impl Hosts {
     /// Goes on from a session that is open somewhere else, as a copy. The other one is not touched.
     pub fn fork(self: &Arc<Self>, native: &str) -> Result<String> {
         let n = self.bridge.sessions().into_iter().find(|n| n.id == native).ok_or_else(|| user("session นี้ปิดไปแล้ว หรือมองไม่เห็นแล้ว"))?;
-        let a = accounts::get(&n.account)?;
+        let a = accounts::full(&n.account)?;
         Ok(self.add(&a, &n.folder, n.name.as_deref().or(n.asked.as_deref()).unwrap_or("แยกมาทำต่อ"), None, (Mode::Auto, None, None), Some(native.into())))
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
@@ -292,6 +293,7 @@ impl Hosts {
                 if !ok { return Err(user(format!("Claude Code ยังย้ายไปแอพไม่ได้\n{}", if said.is_empty() { "ไม่ได้บอกเหตุผล" } else { proc::tail(&said, 600) }))); }
             }
             Agent::Codex => { accounts::open_link(&format!("codex://threads/{n}"))?; }
+            Agent::Agy => return Err(accounts::helps_only()),
         }
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.items = None; }
         self.change(id, |t| { t.away = true; t.needs = None; t.suggestion = None; });
@@ -303,7 +305,7 @@ impl Hosts {
         let (t, n) = self.movable(id)?;
         let record = crate::sessions::find_record(&accounts::get(&t.account)?, &n, &t.folder).ok_or_else(|| user("ไม่พบบันทึกของ session นี้"))?;
         let (folder, words) = (accounts::escaped(&t.folder), accounts::escaped(&format!("Go on from a session that was started elsewhere. Read the end of its transcript first, then say in a few lines where it stands and wait for me: {}", record.display())));
-        accounts::open_link(&match t.agent { Agent::Claude => format!("claude://code/new?folder={folder}&q={words}"), Agent::Codex => format!("codex://threads/new?path={folder}&prompt={words}") })?;
+        accounts::open_link(&match t.agent { Agent::Claude => format!("claude://code/new?folder={folder}&q={words}"), Agent::Codex => format!("codex://threads/new?path={folder}&prompt={words}"), Agent::Agy => return Err(accounts::helps_only()) })?;
         Ok(())
     }
     /// Takes a session back from the app, with whatever was said there.
@@ -414,7 +416,7 @@ impl Hosts {
         accounts::ready(&account).await?;
         if !Path::new(&talk.folder).is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", talk.folder))); }
         let suggest = !self.bridge.settings().skip_suggestions;
-        let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest) };
+        let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest), Agent::Agy => return Err(accounts::helps_only()) };
         cmd.env("INTERLINE_TALK", id);
         let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", talk.agent.id())) } else { e.into() })?;
         self.bridge.memory.host(id, &format!("{} ใน {}", talk.agent.name(), crate::library::base_name(&talk.folder)), child.id());
@@ -470,6 +472,6 @@ fn guess(s: &str) -> Option<String> {
 /// Runs the CLI itself in this terminal, on a session that was started here.
 pub fn resume_command(a: &Account, native: &str, folder: &str) -> std::process::Command {
     let mut c = proc::command(accounts::bin(a.agent), if Path::new(folder).is_dir() { Path::new(folder) } else { &HOME }, &accounts::env_for(a));
-    match a.agent { Agent::Claude => c.args(["--resume", native]), Agent::Codex => c.args(["resume", native]) };
+    match a.agent { Agent::Claude => c.args(["--resume", native]), Agent::Codex => c.args(["resume", native]), Agent::Agy => c.args(["--conversation", native]) };
     c.into_std()
 }

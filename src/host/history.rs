@@ -14,7 +14,7 @@ pub fn read(a: &Account, native: &str, folder: &str) -> Option<Vec<Item>> {
     let file = find_record(a, native, folder)?;
     let rows = tail(&file, file.metadata().ok()?.len(), MOST)?;
     let mut items: Vec<Item> = vec![];
-    for c in rows.iter().flat_map(|r| match a.agent { Agent::Claude => claude_row(r), Agent::Codex => codex_row(r) }) {
+    for c in rows.iter().flat_map(|r| match a.agent { Agent::Claude => claude_row(r), Agent::Codex => codex_row(r), Agent::Agy => vec![] }) {
         match c {
             Change::Item(i) => match items.iter_mut().find(|x| x.id == i.id) { Some(x) => *x = i, None => items.push(i) },
             Change::Ended(id, out, ok) => if let Some(x) = items.iter_mut().find(|x| x.id == id) { x.output = clip(out.trim_end(), 12_000); x.state = if ok { StepState::Done } else { StepState::Failed }; },
@@ -69,7 +69,7 @@ fn claude_step(c: &Value) -> Item {
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => Item { detail: change_of(name, i), ..Item::step(id, "edit", &file()) },
         "Read" => Item::step(id, "read", &file()),
         "Grep" | "Glob" => Item::step(id, "search", &s("pattern")),
-        "mcp__interline__ask" => Item::step(id, "ask", &s("task")),
+        "mcp__interline__ask" => Item { detail: s("agent"), ..Item::step(id, "ask", &s("task")) },
         "ExitPlanMode" => Item { detail: s("plan"), ..Item::step(id, "plan", "แผน") },
         "AskUserQuestion" => Item::step(id, "question", i["questions"][0]["question"].as_str().unwrap_or("คำถาม")),
         "Task" | "Agent" => Item { detail: s("prompt"), ..Item::step(id, "tool", &format!("agent ย่อย {}", s("description"))) },
@@ -103,7 +103,7 @@ fn codex_row(r: &Value) -> Vec<Change> {
         ("function_call", _) => {
             let a: Value = p["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
             match (p["namespace"].as_str(), p["name"].as_str().unwrap_or("tool")) {
-                (Some("mcp__interline"), "ask") => Item::step(call, "ask", a["task"].as_str().unwrap_or("")),
+                (Some("mcp__interline"), "ask") => Item { detail: a["agent"].as_str().unwrap_or("").into(), ..Item::step(call, "ask", a["task"].as_str().unwrap_or("")) },
                 (Some(n), t) => Item { detail: arguments(&a), ..Item::step(call, "tool", &format!("{} {t}", n.trim_start_matches("mcp__"))) },
                 (None, t) => match a["cmd"].as_str().or(a["command"].as_str()) { Some(c) => Item::step(call, "command", &unwrap_shell(c)), None => Item { detail: arguments(&a), ..Item::step(call, "tool", t) } },
             }

@@ -5,11 +5,12 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Agent { Claude, Codex }
+pub enum Agent { Claude, Codex, /** Antigravity. It only ever helps: sessions, remotes and add-ons are for the other two. */ Agy }
 impl Agent {
-    pub fn id(self) -> &'static str { match self { Agent::Claude => "claude", Agent::Codex => "codex" } }
-    pub fn name(self) -> &'static str { match self { Agent::Claude => "Claude", Agent::Codex => "Codex" } }
-    pub fn parse(s: &str) -> Option<Self> { match s { "claude" => Some(Agent::Claude), "codex" => Some(Agent::Codex), _ => None } }
+    pub fn id(self) -> &'static str { match self { Agent::Claude => "claude", Agent::Codex => "codex", Agent::Agy => "agy" } }
+    pub fn name(self) -> &'static str { match self { Agent::Claude => "Claude", Agent::Codex => "Codex", Agent::Agy => "AGY" } }
+    pub fn only_helps(self) -> bool { self == Agent::Agy }
+    pub fn parse(s: &str) -> Option<Self> { match s { "claude" => Some(Agent::Claude), "codex" => Some(Agent::Codex), "agy" => Some(Agent::Agy), _ => None } }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

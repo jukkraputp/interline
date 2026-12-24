@@ -25,6 +25,9 @@ pub fn load() -> Result<Vec<Account>> {
 fn save(list: &[Account]) -> Result<()> { write_atomic(&at("accounts.yaml"), &serde_yaml_ng::to_string(list)?) }
 
 pub fn get(id: &str) -> Result<Account> { load()?.into_iter().find(|a| a.id == id).ok_or_else(|| user(format!("ไม่พบบัญชี \"{id}\""))) }
+/// An account that can hold sessions, remotes and add-ons, and not only help.
+pub fn full(id: &str) -> Result<Account> { let a = get(id)?; if a.agent.only_helps() { Err(helps_only()) } else { Ok(a) } }
+pub fn helps_only() -> anyhow::Error { user("AGY ใช้ใน Interline เป็นผู้ช่วยเท่านั้น ถ้าจะคุยกับมันโดยตรง ใช้ agy ใน terminal") }
 pub fn get_for(id: &str, agent: Agent) -> Result<Account> {
     let a = get(id)?;
     if a.agent == agent { Ok(a) } else { Err(user(format!("บัญชี \"{}\" เป็นของ {} ใช้กับ {} ไม่ได้", a.label, a.agent.name(), agent.name()))) }
@@ -35,6 +38,15 @@ pub fn add(agent: Agent, label: &str, billing: Billing) -> Result<Account> {
     if agent == Agent::Codex && billing == Billing::Token { return Err(user("OAuth token ใช้ได้กับ Claude Code เท่านั้น")); }
     if label.is_empty() { return Err(user("ตั้งชื่อบัญชีก่อน")); }
     let mut list = load()?;
+    if agent == Agent::Agy {
+        // It keeps its login in the system's keyring, one for the whole computer.
+        if billing != Billing::Subscription { return Err(user("AGY ใช้ได้กับการล็อกอินด้วยบัญชี Google เท่านั้น")); }
+        if list.iter().any(|a| a.agent == agent) { return Err(user("เพิ่ม AGY ไว้แล้ว ใช้ได้บัญชีเดียวต่อเครื่อง")); }
+        let account = Account { id: agent.id().into(), agent, label: label.into(), billing, dir: None, var: None };
+        list.push(account.clone());
+        save(&list)?;
+        return Ok(account);
+    }
     let mut slug: String = label.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     slug = slug.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-").chars().take(24).collect();
     let base = if slug.is_empty() { agent.id().to_string() } else { format!("{}-{}", agent.id(), slug.trim_end_matches('-')) };
@@ -130,12 +142,13 @@ pub fn env_for(a: &Account) -> Env {
         Agent::Codex => if let Some(dir) = &a.dir {
             e.extend(["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"].iter().map(|k| (k.to_string(), None)));
             e.push(("CODEX_HOME".into(), Some(dir.to_string_lossy().into_owned())));
-        }
+        },
+        Agent::Agy => {}
     }
     e
 }
 pub fn bin(agent: Agent) -> String {
-    let (var, name) = match agent { Agent::Claude => ("INTERLINE_CLAUDE_BIN", "claude"), Agent::Codex => ("INTERLINE_CODEX_BIN", "codex") };
+    let (var, name) = match agent { Agent::Claude => ("INTERLINE_CLAUDE_BIN", "claude"), Agent::Codex => ("INTERLINE_CODEX_BIN", "codex"), Agent::Agy => ("INTERLINE_AGY_BIN", "agy") };
     env::var(var).unwrap_or_else(|_| name.into())
 }
 
@@ -152,7 +165,7 @@ pub async fn status(a: &Account) -> Status {
     if var.is_some() { read_shell(std::slice::from_ref(a)).await; }
     let mut s = Status { id: a.id.clone(), installed: true, logged_in: false, detail: String::new(), bridge: bridge_installed(a), problem: String::new(), key_found: var.map(|v| secret(v).is_some()) };
     let mut cmd = proc::command(bin(a.agent), &HOME, &env_for(a));
-    cmd.args(match a.agent { Agent::Claude => ["auth", "status"], Agent::Codex => ["login", "status"] });
+    cmd.args(match a.agent { Agent::Claude => ["auth", "status"], Agent::Codex => ["login", "status"], Agent::Agy => ["login", "--status"] });
     match tokio::time::timeout(Duration::from_secs(20), proc::run(cmd, Keep::Head(8000))).await {
         Err(_) => s.detail = "CLI ไม่ตอบภายใน 20 วินาที".into(),
         Ok(Err(e)) => {
@@ -163,6 +176,10 @@ pub async fn status(a: &Account) -> Status {
             s.logged_in = d.code == 0;
             if s.logged_in { s.detail = format!("{}\n{}", d.out, d.err).lines().map(str::trim).find(|l| l.to_lowercase().contains("logged in")).unwrap_or("").into(); }
         }
+        Ok(Ok(d)) if a.agent == Agent::Agy => {
+            s.problem = agy_problem(a).unwrap_or_default();
+            s.logged_in = d.code == 0 && s.problem.is_empty();
+        }
         Ok(Ok(d)) => {
             let v: Value = d.out.find('{').zip(d.out.rfind('}')).and_then(|(i, j)| serde_json::from_str(&d.out[i..=j]).ok()).unwrap_or_default();
             let how = v["authMethod"].as_str().unwrap_or("none");
@@ -172,6 +189,13 @@ pub async fn status(a: &Account) -> Status {
         }
     }
     s
+}
+
+/// A setting that takes away the one thing that keeps a helper in its folder: that AGY asks before it runs a command.
+fn agy_problem(a: &Account) -> Option<String> { agy_asks(&fs::read_to_string(home(a).join("settings.json")).unwrap_or_default()) }
+fn agy_asks(settings: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(settings).ok()?;
+    (v["toolPermission"] == "always-proceed").then(|| "AGY ตั้ง toolPermission เป็น always-proceed ไว้ จึงรันทุกคำสั่งโดยไม่ถาม เปลี่ยนเป็นค่าอื่นด้วย /config ใน agy ก่อน ถึงจะใช้เป็นผู้ช่วยได้".into())
 }
 
 /// Why the way Claude Code signs in is not the way the person chose. It would go on without a word,
@@ -193,9 +217,12 @@ fn mismatch(a: &Account, key_found: Option<bool>, how: &str, source: &str) -> Op
 static CHECKED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 /// Refuses an account that would sign in, and so be billed, in another way than the person chose.
 pub async fn ready(a: &Account) -> Result<()> {
-    if a.agent != Agent::Claude || CHECKED.lock().unwrap().get(&a.id).is_some_and(|t| t.elapsed() < Duration::from_secs(300)) { return Ok(()); }
+    let refuse = |why: &str| Err(user(format!("The {} account \"{}\" is not set up. Tell the person to open the accounts page of Interline: {why}", a.agent.name(), a.label)));
+    // Read every time: what was fine a minute ago would otherwise hide a change.
+    if a.agent == Agent::Agy && let Some(why) = agy_problem(a) { return refuse(&why); }
+    if a.agent == Agent::Codex || CHECKED.lock().unwrap().get(&a.id).is_some_and(|t| t.elapsed() < Duration::from_secs(300)) { return Ok(()); }
     let s = status(a).await;
-    if !s.problem.is_empty() { return Err(user(format!("The Claude account \"{}\" is not set up. Tell the person to open the accounts page of Interline: {}", a.label, s.problem))); }
+    if !s.problem.is_empty() { return refuse(&s.problem); }
     if s.logged_in { CHECKED.lock().unwrap().insert(a.id.clone(), Instant::now()); }
     Ok(())
 }
@@ -207,6 +234,7 @@ pub fn login_args(a: &Account) -> &'static [&'static str] {
         (Agent::Claude, Billing::Token) => &["setup-token"],
         (Agent::Codex, Billing::Subscription | Billing::Token) => &["login"],
         (Agent::Codex, Billing::Api) => &["login", "--with-api-key"],
+        (Agent::Agy, _) => &["login"],
     }
 }
 fn quote(s: &str) -> String { if cfg!(windows) { format!("\"{s}\"") } else { format!("'{}'", s.replace('\'', "'\\''")) } }
@@ -255,7 +283,7 @@ pub fn open_terminal(line: &str) -> Result<bool> {
 
 /// Where the CLI keeps its files for this account.
 pub fn home(a: &Account) -> PathBuf {
-    let (var, name) = match a.agent { Agent::Claude => ("CLAUDE_CONFIG_DIR", ".claude"), Agent::Codex => ("CODEX_HOME", ".codex") };
+    let (var, name) = match a.agent { Agent::Claude => ("CLAUDE_CONFIG_DIR", ".claude"), Agent::Codex => ("CODEX_HOME", ".codex"), Agent::Agy => return user_home().join(".gemini/antigravity-cli") };
     a.dir.clone().or_else(|| env::var_os(var).map(PathBuf::from)).unwrap_or_else(|| user_home().join(name))
 }
 /// Claude keeps its server list inside a folder it was pointed at, and next to its usual one otherwise.
@@ -278,6 +306,7 @@ pub fn worked_in(a: &Account) -> Vec<PathBuf> {
             .and_then(|v| Some(v["projects"].as_object()?.keys().map(PathBuf::from).collect())).unwrap_or_default(),
         Agent::Codex => fs::read_to_string(codex_config(a)).ok().and_then(|t| t.parse::<toml_edit::DocumentMut>().ok())
             .and_then(|d| Some(d.get("projects")?.as_table_like()?.iter().map(|(k, _)| PathBuf::from(k)).collect())).unwrap_or_default(),
+        Agent::Agy => vec![],
     }
 }
 /// True when the account's CLI has this very program as its bridge.
@@ -293,6 +322,7 @@ pub fn bridge_installed(a: &Account) -> bool {
             let args = s.get("args").and_then(|a| a.as_array()).into_iter().flatten().filter_map(|v| v.as_str());
             s.get("command").and_then(|c| c.as_str()).into_iter().chain(args).eq(want.iter().map(String::as_str))
         }),
+        Agent::Agy => false,
     }
 }
 /// Adds the bridge to the CLI's own settings for this account, or takes it out. Nothing else in them changes.
@@ -329,6 +359,7 @@ pub async fn set_bridge(a: &Account, on: bool) -> Result<()> {
             if !before.is_empty() { fs::copy(&real, real.with_extension("toml.before-interline"))?; }
             write_atomic(&real, &after)?;
         }
+        Agent::Agy => return Err(helps_only()),
     }
     if bridge_installed(a) == on { Ok(()) } else { Err(user("CLI บันทึกแล้ว แต่ยังอ่านไม่เจอสะพานในการตั้งค่า")) }
 }
@@ -368,6 +399,11 @@ mod tests {
         let token = claude(Billing::Token, None);
         assert!(mismatch(&token, Some(false), "claude.ai", "").is_some());
         assert_eq!(mismatch(&token, Some(true), "oauth_token", ""), None);
+    }
+    #[test]
+    fn agy_must_ask_before_it_runs_things() {
+        assert!(agy_asks(r#"{"toolPermission":"always-proceed"}"#).is_some());
+        for s in ["", "{}", "not json", r#"{"toolPermission":"request-review"}"#] { assert_eq!(agy_asks(s), None, "{s}"); }
     }
     #[test]
     fn a_pasted_key_is_not_a_name() { assert!(is_name("ANTHROPIC_API_KEY") && is_name("_k2") && !is_name("sk-ant-api03-x") && !is_name("") && !is_name("A;rm")); }

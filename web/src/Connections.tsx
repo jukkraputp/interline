@@ -1,5 +1,6 @@
 import type { AccountStatus, Agent, RemoteStatus } from './types.ts';
 import { useApp } from './api.ts';
+import { isFull } from './bits.tsx';
 import { agentName } from './LineMap.tsx';
 
 export const REMOTE: Record<RemoteStatus['state'], string> = { starting: 'กำลังเปิด', on: 'เปิดอยู่', you: 'รอคุณ', retrying: 'หลุด กำลังลองใหม่' };
@@ -10,7 +11,7 @@ export const REMOTE: Record<RemoteStatus['state'], string> = { starting: 'กำ
  */
 function Network({ statuses }: { statuses: Record<string, AccountStatus> }) {
   const { state } = useApp();
-  const rows = [...state.accounts].sort((a, b) => Number(a.agent === 'codex') - Number(b.agent === 'codex')).map((a) => {
+  const rows = state.accounts.filter(isFull).sort((a, b) => Number(a.agent === 'codex') - Number(b.agent === 'codex')).map((a) => {
     const mine = state.remotes.filter((r) => r.agent === a.agent && r.account === a.id), open = mine.filter((r) => r.state === 'on').length, s = statuses[a.id];
     return {
       a, on: open > 0, you: mine.some((r) => r.state === 'you'), bridge: !!s?.bridge,
@@ -47,7 +48,7 @@ const TRY = ['ให้ Codex รีวิวที่แก้ไปทั้�
 
 export function Connections({ statuses }: { statuses: Record<string, AccountStatus> }) {
   const { state } = useApp();
-  const has = (g: Agent) => state.accounts.some((a) => a.agent === g && statuses[a.id]?.bridge), known = state.accounts.every((a) => statuses[a.id]);
+  const has = (g: Agent) => state.accounts.some((a) => a.agent === g && statuses[a.id]?.bridge), known = state.accounts.filter(isFull).every((a) => statuses[a.id]);
   const you = state.remotes.filter((r) => r.state === 'you');
   return (
     <main className="page">

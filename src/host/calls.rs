@@ -39,6 +39,7 @@ pub async fn list(a: &Account, folder: &str) -> Result<Vec<Call>> {
     let mut all = line::within(a, place, false, Duration::from_secs(25), async |l| Ok(match a.agent {
         Agent::Claude => claude(&l.hello),
         Agent::Codex => codex(&l.ask("skills/list", json!({ "cwds": [place], "forceReload": true })).await?["data"]),
+        Agent::Agy => return Err(crate::accounts::helps_only()),
     })).await?;
     if a.agent == Agent::Codex {
         // Codex knows its agents by what their files say, and is asked for one in plain words.

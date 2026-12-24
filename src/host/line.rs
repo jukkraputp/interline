@@ -24,6 +24,7 @@ impl Line {
         self.send(match self.agent {
             Agent::Claude => { let mut r = with; r["subtype"] = what.into(); json!({ "type": "control_request", "request_id": name, "request": r }) }
             Agent::Codex => json!({ "id": id, "method": what, "params": with }),
+            Agent::Agy => return Err(crate::accounts::helps_only()),
         }).await?;
         while let Some(l) = self.out.next_line().await? {
             let Ok(mut m) = serde_json::from_str::<Value>(&l) else { continue };
@@ -47,6 +48,7 @@ pub async fn within<T>(a: &Account, place: &Path, servers: bool, limit: Duration
     match a.agent {
         Agent::Claude => { c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--settings", r#"{"disableAllHooks":true}"#]); if !servers { c.arg("--strict-mcp-config"); } }
         Agent::Codex => { c.arg("app-server"); }
+        Agent::Agy => return Err(crate::accounts::helps_only()),
     }
     let mut child = c.stderr(Stdio::null()).spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", a.agent.id())) } else { e.into() })?;
     let (input, out) = (child.stdin.take().context("stdin")?, BufReader::new(child.stdout.take().context("stdout")?).lines());
@@ -55,6 +57,7 @@ pub async fn within<T>(a: &Account, place: &Path, servers: bool, limit: Duration
         line.hello = match a.agent {
             Agent::Claude => line.ask("initialize", json!({})).await?,
             Agent::Codex => line.ask("initialize", json!({ "clientInfo": { "name": "interline", "title": "Interline", "version": env!("CARGO_PKG_VERSION") } })).await?,
+            Agent::Agy => Value::Null,
         };
         if a.agent == Agent::Codex { line.send(json!({ "method": "initialized" })).await?; }
         work(&mut line).await

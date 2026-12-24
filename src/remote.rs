@@ -32,7 +32,7 @@ impl Remotes {
     fn save(&self) -> Result<()> { write_atomic(&at("remotes.yaml"), &serde_yaml_ng::to_string(&self.list().into_iter().map(|s| s.remote).collect::<Vec<_>>())?) }
 
     pub fn turn_on(self: &Arc<Self>, r: Remote) -> Result<()> {
-        accounts::get_for(&r.account, r.agent)?;
+        accounts::full(&accounts::get_for(&r.account, r.agent)?.id)?;
         if r.agent == Agent::Claude && !r.path.as_deref().is_some_and(|p| Path::new(p).is_dir()) { return Err(user("Claude ต้องเลือกโฟลเดอร์ที่จะเปิดรีโมต")); }
         // Two servers in one folder would archive each other's sessions.
         for s in self.list() { if s.remote.agent == r.agent && s.remote.path == r.path && (r.agent == Agent::Claude || s.remote.account == r.account) { self.drop_one(&s.key); } }
@@ -80,7 +80,7 @@ impl Remotes {
                 let began = Instant::now();
                 // Asking first keeps a signed-out Codex from copying hundreds of MB just to fail.
                 let signed_in = match accounts::get_for(&remote.account, remote.agent) { Ok(a) if a.agent == Agent::Claude && a.billing != Billing::Subscription => Err(user(format!("{ACCOUNT}รีโมตใช้ได้กับการล็อกอินแบบ Subscription เท่านั้น แต่บัญชี {} ใช้ {}", a.label, if a.billing == Billing::Api { "API key" } else { "OAuth token" }))), Ok(a) => Ok(accounts::status(&a).await), Err(e) => Err(e) };
-                let why = match signed_in { Err(e) => format!("{e:#}"), Ok(s) if !s.installed => s.detail, Ok(s) if !s.problem.is_empty() => format!("{ACCOUNT}{}", s.problem), Ok(s) if !s.logged_in => "not logged in".into(), Ok(_) => match remote.agent { Agent::Claude => me.claude(&key, &remote, &stop).await, Agent::Codex => me.codex(&key, &remote, &stop).await }.unwrap_or_else(|e| format!("{e:#}")) };
+                let why = match signed_in { Err(e) => format!("{e:#}"), Ok(s) if !s.installed => s.detail, Ok(s) if !s.problem.is_empty() => format!("{ACCOUNT}{}", s.problem), Ok(s) if !s.logged_in => "not logged in".into(), Ok(_) => match remote.agent { Agent::Claude => me.claude(&key, &remote, &stop).await, Agent::Agy => return, Agent::Codex => me.codex(&key, &remote, &stop).await }.unwrap_or_else(|e| format!("{e:#}")) };
                 me.bridge.memory.host(&key, "", None);
                 if stop.is_cancelled() { return; }
                 if let Some((need, ask)) = needs_person(&why, remote.agent) {

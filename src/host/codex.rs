@@ -177,7 +177,7 @@ impl Codex {
             "agentMessage" => { let t = text(&i["text"]); return if ended && !t.trim().is_empty() { vec![Change::Item(Item::text(&id, &t))] } else { vec![] }; }
             "commandExecution" => step("command", unwrap_shell(&text(&i["command"])), String::new()),
             "fileChange" => step("edit", paths(i, &self.folder), diffs(i)),
-            "mcpToolCall" if i["server"] == "interline" && i["tool"] == "ask" => step("ask", text(&i["arguments"]["task"]), String::new()),
+            "mcpToolCall" if i["server"] == "interline" && i["tool"] == "ask" => step("ask", text(&i["arguments"]["task"]), text(&i["arguments"]["agent"])),
             "mcpToolCall" => step("tool", format!("{} {}", text(&i["server"]), text(&i["tool"])), super::history::arguments(&i["arguments"])),
             "webSearch" => step("tool", format!("ค้นเว็บ {}", text(&i["query"])), String::new()),
             "contextCompaction" if ended => return vec![Change::Item(Item::note(&id, "ย่อบทสนทนาก่อนหน้าแล้ว เพื่อให้มีที่ทำงานต่อ"))],

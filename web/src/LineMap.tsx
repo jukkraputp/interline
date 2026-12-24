@@ -62,7 +62,7 @@ function Shape({ step, lead }: { step: Step; lead: boolean }) {
     }
   }
 }
-export const agentName = (a: string) => (a === 'claude' ? 'Claude' : 'Codex');
+export const agentName = (a: string) => (a === 'claude' ? 'Claude' : a === 'agy' ? 'AGY' : 'Codex');
 function who(s: Step, lead: boolean): string {
   switch (s.kind) {
     case 'agent': return lead ? `${agentName(s.agent)}${s.model ? ` ${s.model}` : ''} คุมงาน` : `${agentName(s.agent)}${s.model ? ` ${s.model}` : ''}`;

@@ -43,7 +43,7 @@ impl Limits {
         tokio::time::sleep(Duration::from_secs(3)).await;
         loop {
             self.bridge.memory.watched().await;
-            for a in accounts::load().unwrap_or_default() { if self.due(&a.id) { let _ = self.read(&a).await; } }
+            for a in accounts::load().unwrap_or_default() { if !a.agent.only_helps() && self.due(&a.id) { let _ = self.read(&a).await; } }
             tokio::time::sleep(Duration::from_secs(10)).await;
         }
     }
@@ -56,6 +56,7 @@ impl Limits {
     /// After an account signs in another way it may be on another plan.
     pub fn forget(&self, id: &str) { self.all.lock().unwrap().remove(id); }
     pub async fn read(&self, a: &Account) -> Result<()> {
+        if a.agent.only_helps() { return Ok(()); }
         // One at a time: each starts the CLI for a second or two.
         let _one = self.asking.lock().await;
         self.bridge.unspent(&a.id);
@@ -77,6 +78,7 @@ async fn ask(a: &Account) -> Result<Reading> {
     line::with(a, false, Duration::from_secs(30), async |l| Ok(match a.agent {
         Agent::Claude => claude(&l.ask("get_usage", json!({ "skip_behaviors": true })).await?),
         Agent::Codex => codex(&l.ask("account/rateLimits/read", Value::Null).await?),
+        Agent::Agy => return Err(accounts::helps_only()),
     })).await
 }
 fn claude(v: &Value) -> Reading {
