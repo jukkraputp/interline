@@ -364,6 +364,7 @@ impl Hosts {
     fn over(&self, id: &str, why: Option<String>) {
         let open: Vec<Item> = self.all.lock().unwrap().get(id).and_then(|l| Some((l, l.items.as_ref()?))).map(|(l, i)| i.iter().filter(|i| i.state == StepState::Running && !l.talk.jobs.iter().any(|j| j.running() && j.id == i.id)).cloned().collect()).unwrap_or_default();
         for i in open { self.item(id, Item { state: StepState::Failed, ..i }); }
+        if let Ok(t) = self.get(id) { self.bridge.spend(&t.account); }
         let (mut halted, mut asked) = (false, false);
         if let Some(l) = self.all.lock().unwrap().get_mut(id) {
             l.words.clear();

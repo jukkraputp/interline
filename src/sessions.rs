@@ -174,8 +174,9 @@ pub fn typed(s: &str) -> Option<String> { let s = s.trim(); if s.starts_with('<'
 fn subagent_record(rows: &[Value]) -> Seen { claude_rows(rows, true) }
 fn claude_record(rows: &[Value]) -> Seen { claude_rows(rows, false) }
 /// Milliseconds since 1970, out of "2026-12-24T03:00:24.248Z".
-fn when(v: &Value) -> Option<u64> {
-    let n: Vec<i64> = v.as_str()?.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse().ok()).collect();
+pub fn when(v: &Value) -> Option<u64> {
+    // Of a fraction only the thousandths count. Without one, what follows the seconds is the zone, which is always zero here.
+    let n: Vec<i64> = v.as_str()?.split(|c: char| !c.is_ascii_digit()).enumerate().filter_map(|(i, x)| if i == 6 { x.get(..3).unwrap_or("0") } else { x }.parse().ok()).collect();
     let [y, m, d, h, min, s, ms, ..] = n[..] else { return None };
     // The days since 1970, with years counted from March so that a leap day comes last.
     let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };

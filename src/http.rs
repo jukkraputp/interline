@@ -1,4 +1,5 @@
 //! The local web server. It listens on this computer only and answers only its own page.
+use crate::limits::Limits;
 use crate::bridge::Bridge;
 use crate::errand::{Errands, What};
 use crate::error::{UserError, user};
@@ -78,7 +79,7 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct On { on: bool }
 #[derive(Deserialize)] struct Key { key: String }
 
-pub struct All { pub errands: Arc<Errands>, pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes>, pub hosts: Arc<Hosts>, pub updates: Arc<Updates>, pub improve: Arc<Improve> }
+pub struct All { pub errands: Arc<Errands>, pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes>, pub hosts: Arc<Hosts>, pub updates: Arc<Updates>, pub limits: Arc<Limits>, pub improve: Arc<Improve> }
 
 pub fn router(all: Arc<All>, port: u16) -> Router {
     Router::new()
@@ -170,8 +171,10 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
             accounts::read_shell(std::slice::from_ref(&a)).await;
             e.remotes.restart(&id);
             models::forget(&id);
+            e.limits.forget(&id);
             changed(&e)
         }))
+        .route("/api/accounts/{id}/limits", post(|State(e): App, Seg(id): Seg<String>| async move { e.limits.read(&accounts::get(&id)?).await?; done() }))
         .route("/api/accounts/{id}/status", get(|Seg(id): Seg<String>| async move { ok(accounts::status(&accounts::get(&id)?).await) }))
         .route("/api/accounts/{id}/login", post(|Seg(id): Seg<String>| async move { let line = accounts::own_command(&["login", &accounts::get(&id)?.id]); ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
         .route("/api/accounts/{id}/bridge", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { accounts::set_bridge(&accounts::get(&id)?, body::<On>(&b)?.on).await?; changed(&e) }))
@@ -227,7 +230,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
 
 async fn state(State(e): App) -> Reply {
     let mut v = serde_json::to_value(library::load(None))?;
-    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "pins": e.bridge.pins(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
+    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "pins": e.bridge.pins(), "limits": e.limits.all(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
     if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
     Ok(Json(v))
 }

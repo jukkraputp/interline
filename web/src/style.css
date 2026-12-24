@@ -267,6 +267,10 @@ section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.q
 .bar { position: relative; display: flex; height: 16px; background: var(--card); border: 1px solid var(--rule); border-radius: 4px; }
 .agents { background: var(--act); } .others { background: var(--edge); opacity: .5; }
 .bar b { position: absolute; inset-block: -4px; width: 2px; background: var(--you); }
+.gauge { display: block; height: 4px; border-radius: 2px; background: var(--rule); overflow: hidden; } .gauge i { display: block; height: 100%; background: var(--c, var(--edge)); border-radius: 2px; } .gauge.near i { background: var(--bad); }
+.limits { display: grid; gap: 8px; max-width: 34rem; } .limits li { display: grid; grid-template-columns: 7rem minmax(0, 1fr) 14rem; gap: 12px; align-items: center; font-size: .9375rem; font-variant-numeric: tabular-nums; } .limits .gauge { height: 6px; border-radius: 3px; } .b-claude .limits { --c: var(--claude); } .b-codex .limits { --c: var(--codex); }
+.quota { display: grid; grid-template-columns: 12px minmax(0, 1fr); column-gap: 8px; row-gap: 4px; align-items: center; } .quota > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .quota > span { grid-column: 2; display: grid; grid-template-columns: minmax(0, 1fr) 6.5rem; gap: 8px; align-items: center; } .quota > span small { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.near-limit { font-size: .875rem; padding: 0 16px 8px; } .home .near-limit { padding: 0 4px; } .option small { display: block; }
 .meter { display: grid; gap: 8px; padding: 8px; color: inherit; text-decoration: none; border-radius: 8px; } .meter:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); } .meter small { font-size: .8125rem; line-height: 1rem; } .meter .bar { height: 6px; border: 0; } .meter .bar b { inset-block: -3px; }
 .facts { display: flex; flex-wrap: wrap; gap: 8px 40px; } .facts dt { color: var(--soft); font-size: .875rem; } .facts dd { font-size: 1.25rem; font-weight: 500; font-variant-numeric: tabular-nums; }
 .key { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-inline-end: 8px; border: 1px solid var(--rule); }
@@ -302,7 +306,7 @@ section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.q
   .side { position: static; height: auto; padding: 4px 8px; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; }
   .side .brand { padding: 0 8px; min-height: 44px; } .side .menu { display: inline-flex; }
   .side > :not(.brand, .menu) { display: none; } .side.open { position: fixed; inset: 0; z-index: 8; height: 100dvh; flex-wrap: nowrap; display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto minmax(0, 1fr) auto auto; align-items: start; }
-  .side.open > :not(.brand, .menu) { display: block; grid-column: 1 / -1; margin-inline: 0; } .side.open > .start { display: flex; } .side.open > .meter { display: grid; }
+  .side.open > :not(.brand, .menu) { display: block; grid-column: 1 / -1; margin-inline: 0; } .side.open > .start { display: flex; } .side.open > .meter { display: grid; } .limits li { grid-template-columns: 6rem minmax(0, 1fr); } .limits li > :last-child { grid-column: 1 / -1; }
   button, .button, .links a, .tabs a, .composer select, .pair label { min-height: 44px; } .composer .send { width: 44px; } .tabs a { padding-block: 10px; }
   .does summary, .switch, .jobs > summary { min-height: 44px; } .place > .picker > button { width: 44px; }
   /* The panel takes the width of the message box, wherever its button is. */

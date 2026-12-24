@@ -138,6 +138,10 @@ For work that needs a built-in browser or the iOS Simulator, press เปิด�
 
 The app uses the account it is signed in to, so the quota is that account's. Claude Code moves a session only for a Claude subscription, and an account with a folder of its own may not be found by the app. For those there is a new session in the app: it opens the same folder with a message ready that says where the transcript is, and you send it. Both apps have to be installed. This has been tested up to the point where the app would open, not with the apps themselves.
 
+### Plan limits
+
+The sidebar shows how much of the five-hour and weekly limits is used, for the account of the open session or else the usual one of each CLI. The page บัญชี has every limit with the time it resets, the account menu shows them beside each name, and a line over the message box says when 90% is reached. Interline asks the account's own CLI, which asks its maker. No message is sent, so it costs no quota. It asks every ten minutes while a page is open, and sooner after the account has been used. API keys have no such limits, and an OAuth token may not be allowed to read them. Claude Code calls its part experimental, so it may stop working after an upgrade. Nothing switches accounts by itself when a limit is reached.
+
 ### Work in the background
 
 Above the message box is a panel with what the session does beside the conversation: its own subagents, the commands it left running, such as a dev server, and helpers it called through Interline. Each says what it is doing now, for how long, and what it has printed or found. Each can be stopped by itself. While one runs, the session stays open, and closing it or quitting asks first. For sessions open elsewhere, such as in VS Code or a terminal, the panel is read from the CLI's own record, and nothing can be stopped from here. Of Codex sessions open elsewhere it shows subagents only.

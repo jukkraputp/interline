@@ -11,6 +11,7 @@ import { Instructions } from './Instructions.tsx';
 import { Home } from './Home.tsx';
 import { Connectors, KitFiles, Plugins } from './Kit.tsx';
 import { Roles, Rules } from './Library.tsx';
+import { LimitMeter } from './Limits.tsx';
 import { Meter, MemoryPage } from './Memory.tsx';
 import { Pipelines } from './Pipelines.tsx';
 import { Projects } from './Projects.tsx';
@@ -82,6 +83,7 @@ export function Shell({ error }: { error: string }) {
           <li><a href="#/skills" aria-current={kit ? 'page' : undefined}><Blocks aria-hidden="true" />เครื่องมือ</a></li>
           <li><a href="#/projects" aria-current={setup ? 'page' : undefined}><Gear aria-hidden="true" />ตั้งค่า</a></li>
         </ul>
+        <LimitMeter account={page === 's' ? app.state.talks.find((t) => t.id === id)?.account : page === 'n' ? app.state.sessions.find((n) => n.id === id)?.account : undefined} />
         <Meter />
       </nav>
       <div className="content">

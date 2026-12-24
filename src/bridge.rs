@@ -74,6 +74,8 @@ pub struct Bridge {
     here: Mutex<HashSet<String>>,
     natives: Mutex<Vec<Native>>,
     marks: Mutex<Marks>,
+    /// Accounts that did something since their limits were last read.
+    spent: Mutex<HashSet<String>>,
     /// Sessions run from here, which the watcher leaves out.
     hosted: Mutex<Vec<Hosted>>,
     live: Mutex<HashMap<String, CancellationToken>>,
@@ -108,7 +110,7 @@ impl Bridge {
         for r in runs.iter_mut().filter(|r| r.closed_at.is_none()) { r.closed_at = Some(now()); } // one that is still open says so again
         let peaks: Vec<_> = asks.iter().rev().filter_map(|a| Some((a.agent.id(), a.peak_mb?))).collect();
         let settings = std::fs::read_to_string(at("bridge.yaml")).ok().and_then(|t| serde_yaml_ng::from_str(&t).ok()).unwrap_or_default();
-        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), natives: Mutex::default(), marks: Mutex::new(Marks::load()), hosted: Mutex::default(), live: Mutex::default(), settings: Mutex::new(settings) })
+        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), natives: Mutex::default(), marks: Mutex::new(Marks::load()), spent: Mutex::default(), hosted: Mutex::default(), live: Mutex::default(), settings: Mutex::new(settings) })
     }
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> { self.bus.subscribe() }
     pub fn push(&self, m: &Push) {
@@ -170,6 +172,9 @@ impl Bridge {
         self.marks.lock().unwrap().settle(id, n.said);
         self.push(&Push::Sessions { sessions: &all });
     }
+    pub fn spend(&self, account: &str) { self.spent.lock().unwrap().insert(account.into()); }
+    pub fn spent(&self, account: &str) -> bool { self.spent.lock().unwrap().contains(account) }
+    pub fn unspent(&self, account: &str) { self.spent.lock().unwrap().remove(account); }
     pub fn pins(&self) -> Vec<String> { self.marks.lock().unwrap().pins.clone() }
     pub fn pin(&self, id: &str, on: bool) { self.repin(|m| m.pin(id, on)); }
     pub fn repin(&self, f: impl FnOnce(&mut Marks)) {
@@ -297,6 +302,7 @@ impl Bridge {
         self.change(&id, |x| {
             x.activity.clear();
             x.ended_at = Some(now());
+            self.spend(&x.account);
             match &r { Ok(t) => { x.status = AskStatus::Done; x.output.clone_from(t); } Err(e) if e.is::<Stopped>() || stop.is_cancelled() => x.status = AskStatus::Stopped, Err(e) => { x.status = AskStatus::Failed; x.output = format!("{e:#}"); } }
         });
         self.keep();

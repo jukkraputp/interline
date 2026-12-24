@@ -8,6 +8,7 @@ import type { Agent, Ask, Item, Mode, Native, Needs, Pending, Talk } from './typ
 import { AccountPick } from './AccountPick.tsx';
 import { Jobs, running, useHelpers } from './Jobs.tsx';
 import { ModelPick } from './Models.tsx';
+import { LimitWarning } from './Limits.tsx';
 import { Questions } from './Questions.tsx';
 import { api, useApp, useTalk, usePlace } from './api.ts';
 import { NEEDS, standing } from './turn.ts';
@@ -216,6 +217,7 @@ function Dock({ talk }: { talk: Talk }) {
     (p ? api('POST', `talks/${talk.id}/answer`, { id: p.id, yes: false, note: outgoing(t) }) : api('POST', `talks/${talk.id}/send`, { text: outgoing(t) })).catch((e) => { setText(t); fail(e); });
   };
   return <>
+    <LimitWarning id={talk.account} />
     {!busy && talk.needs && talk.needs !== 'look' && <Left why={talk.needs} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />}
     {p && <Decide key={p.id} p={p} talk={talk} more={talk.pending.length - 1} answer={answer} />}
     <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
