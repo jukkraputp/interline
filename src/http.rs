@@ -58,6 +58,8 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Say { text: String }
 #[derive(Deserialize)] struct Fork { native: String }
 #[derive(Deserialize)] struct Set { mode: Mode }
+#[derive(Deserialize)] struct Pin { on: bool }
+#[derive(Deserialize)] struct Look { #[serde(default)] all: bool }
 #[derive(Deserialize)] struct Pick { model: String }
 #[derive(Deserialize)] struct Effort { effort: Option<String> }
 #[derive(Deserialize)] struct Apply { accounts: Vec<String>, on: bool }
@@ -124,6 +126,10 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/helpers", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.helpers(&id, body::<Helpers>(&b)?.helpers)?; done() }))
         .route("/api/accounts/{id}/models", get(|Seg(id): Seg<String>| async move { ok(models::list(&accounts::get(&id)?).await?) }))
         .route("/api/talks/{id}/terminal", post(|State(e): App, Seg(id): Seg<String>| async move { let line = e.hosts.to_terminal(&id)?; ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
+        .route("/api/talks/{id}/seen", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.seen(&id, body::<Look>(&b)?.all)?; done() }))
+        .route("/api/sessions/{id}/seen", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.settle(&id); done() }))
+        // A session run from here by its id in Interline, one open elsewhere by its CLI's.
+        .route("/api/pins/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.pin(&id, body::<Pin>(&b)?.on); done() }))
         .route("/api/sessions/{id}", get(|State(e): App, Seg(id): Seg<String>| async move {
             let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?;
             let a = accounts::get(&n.account)?;
@@ -219,7 +225,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
 
 async fn state(State(e): App) -> Reply {
     let mut v = serde_json::to_value(library::load(None))?;
-    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
+    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "pins": e.bridge.pins(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
     if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
     Ok(Json(v))
 }

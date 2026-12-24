@@ -2,25 +2,29 @@
  * One conversation, with its line beside it. The line belongs to the session's own CLI. When a job goes
  * to a helper it leaves the line in the helper's colour and comes back, where it happened in the talk.
  */
-import { ArrowDown, ArrowUp, CircleHelp, Eye, FilePen, FileText, ListChecks, Search, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
+import { ArrowDown, ArrowUp, CircleHelp, Eye, FilePen, FileText, List, ListChecks, Pin, PinOff, Search, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Agent, Ask, Item, Mode, Native, Pending, Talk } from './types.ts';
+import type { Agent, Ask, Item, Mode, Native, Needs, Pending, Talk } from './types.ts';
 import { AccountPick } from './AccountPick.tsx';
 import { Jobs, running, useHelpers } from './Jobs.tsx';
 import { ModelPick } from './Models.tsx';
 import { api, useApp, useTalk, usePlace } from './api.ts';
-import { Action, Diff, Markdown, cliName, gist, ram, took } from './bits.tsx';
+import { NEEDS, standing } from './turn.ts';
+import { keepDraft, useDraft } from './draft.ts';
+import { back, level, newLine, outgoing, shown as points, space, toggle, type Edit } from './list.ts';
+import { Action, Diff, Linked, Markdown, cliName, gist, ram, took } from './bits.tsx';
 
 export const MODES: [Mode, string][] = [['ask', 'ถามก่อนทุกครั้ง'], ['edit', 'แก้ไฟล์ได้เลย'], ['auto', 'Auto'], ['plan', 'วางแผนก่อน']];
 const other = (a: Agent): Agent => (a === 'claude' ? 'codex' : 'claude');
 
-function Head({ agent, account, title, folder, state, jobs, children }: { agent: Agent; account: string; title: string; folder: string; state: Talk['state']; jobs: number; children?: ReactNode }) {
-  const place = usePlace();
+function Head({ id, agent, account, title, folder, state, jobs, children }: { id: string; agent: Agent; account: string; title: string; folder: string; state: Talk['state']; jobs: number; children?: ReactNode }) {
+  const place = usePlace(), { state: app, fail } = useApp(), pinned = app.pins.includes(id);
   const [tone, say] = state === 'waiting' ? ['waiting', 'รอคุณ'] : state === 'working' ? ['running', 'กำลังทำ'] : jobs ? ['running', `เบื้องหลัง ${jobs} งาน`] : ['stopped', 'ว่าง'];
   return (
     <header className="head">
       <div className="what"><h1>{title}</h1><small title={folder}>{place(agent, account, folder)}</small></div>
       <span className={`status s-${tone}`} role="status">{say}</span>
+      <Action className="quiet" run={() => api('PUT', `pins/${id}`, { on: !pinned }).catch(fail)}>{pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}<span className="button-text">{pinned ? 'เลิกปักหมุด' : 'ปักหมุด'}</span></Action>
       {children}
     </header>
   );
@@ -34,12 +38,19 @@ export function TalkPage({ id }: { id: string }) {
   const [line, setLine] = useState('');
   const busy = !!talk && (talk.state !== 'idle' || running(talk.jobs) > 0), helpers = useHelpers(talk?.native ?? null);
   useEffect(() => setSure(false), [busy]);
+  // Seen once it is on a screen that somebody looks at.
+  const fresh = talk?.needs === 'look';
+  useEffect(() => {
+    if (!fresh) return;
+    const see = () => { if (!document.hidden && document.hasFocus()) void api('POST', `talks/${id}/seen`, {}).catch(() => {}); };
+    see(); addEventListener('focus', see); return () => removeEventListener('focus', see);
+  }, [fresh, id]);
   if (line) return <main className="page"><h1>ย้ายไป terminal แล้ว</h1><p>ถ้าไม่มีหน้าต่างขึ้นมา รันคำสั่งนี้เอง</p><pre className="box">{line}</pre><p><a href="#/home">เริ่ม session ใหม่</a></p></main>;
   if (!talk) return <main className="page"><h1>session นี้ไม่ได้อยู่ใน Interline แล้ว</h1><p>บทสนทนายังอยู่ใน CLI เปิดต่อได้ด้วยคำสั่ง resume ของ CLI นั้น</p><p><a href="#/home">เริ่ม session ใหม่</a></p></main>;
-  const close = () => api('DELETE', `talks/${id}`).then(() => { location.hash = '#/home'; toast(`ปิดแล้ว บทสนทนายังอยู่ใน ${cliName(talk.agent)}`); }, fail);
+  const close = () => api('DELETE', `talks/${id}`).then(() => { keepDraft(id, ''); location.hash = '#/home'; toast(`ปิดแล้ว บทสนทนายังอยู่ใน ${cliName(talk.agent)}`); }, fail);
   return (
     <main className="session">
-      <Head agent={talk.agent} account={talk.account} title={talk.title} folder={talk.folder} state={talk.state} jobs={running(talk.jobs)}>
+      <Head id={id} agent={talk.agent} account={talk.account} title={talk.title} folder={talk.folder} state={standing(talk)} jobs={running(talk.jobs)}>
         <Action className="quiet" disabled={busy || !talk.native || !!talk.forkFrom} run={() => api<{ opened: boolean; command: string }>('POST', `talks/${id}/terminal`, {}).then((r) => setLine(r.command), fail)}><SquareTerminal aria-hidden="true" /><span className="button-text">เปิดใน terminal</span></Action>
         {sure ? <Action className="danger" run={close}><X aria-hidden="true" /><span className="button-text">หยุดงานแล้วปิด</span></Action> : <button className="quiet" onClick={() => (busy ? setSure(true) : void close())}><X aria-hidden="true" /><span className="button-text">ปิด</span></button>}
       </Head>
@@ -64,10 +75,11 @@ export function NativePage({ id }: { id: string }) {
   const fork = () => api<{ id: string }>('POST', 'talks/fork', { native: id }).then((r) => { location.hash = `#/s/${r.id}`; }, fail);
   return (
     <main className="session">
-      <Head agent={s.agent} account={s.account} title={s.name ?? s.asked ?? 'session ใหม่'} folder={s.folder} state={n ? s.state : 'idle'} jobs={n ? running(s.jobs) : 0} />
+      <Head id={id} agent={s.agent} account={s.account} title={s.name ?? s.asked ?? 'session ใหม่'} folder={s.folder} state={n ? standing(s) : 'idle'} jobs={n ? running(s.jobs) : 0} />
       <Conversation agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} trouble={null} mark={undefined} dock={<>
         {n && <Jobs jobs={s.jobs} helpers={helpers} agent={s.agent} />}
-        <div className="outside"><Eye aria-hidden="true" /><p>{n ? <>เปิดอยู่ใน terminal หรือแอพอื่น ที่นี่อ่านได้อย่างเดียว{s.state === 'waiting' && <b className="you"> ไปตอบที่หน้าต่างนั้น</b>}</> : 'session นี้ปิดไปแล้ว'}</p>{n && <Action className="primary" run={fork}>แยกมาทำต่อที่นี่</Action>}</div>
+        {n && s.state === 'idle' && s.needs && <Left why={s.needs} done={() => api('POST', `sessions/${id}/seen`, {}).catch(fail)} />}
+        <div className="outside"><Eye aria-hidden="true" /><p>{n ? <>เปิดอยู่ใน terminal หรือแอพอื่น ที่นี่อ่านได้อย่างเดียว{standing(s) === 'waiting' && <b className="you"> ไปตอบที่หน้าต่างนั้น</b>}</> : 'session นี้ปิดไปแล้ว'}</p>{n && <Action className="primary" run={fork}>แยกมาทำต่อที่นี่</Action>}</div>
       </>} />
     </main>
   );
@@ -102,10 +114,10 @@ function Conversation({ agent, account, folder, items, words, error, busy, waits
       <ol className={`talk c-${agent}`}>
         {blocks.map((b) => b.kind === 'steps' ? <li key={b.items[0]!.id}><Steps items={b.items} folder={folder} waits={waits} /></li>
           : b.kind === 'ask' ? <Branch key={b.item.id} item={b.item} ask={b.ask} me={agent} />
-          : <li key={b.item.id}>{b.item.kind === 'user' ? <><i className="node" /><p className="said"><span className="sr">คุณ: </span>{b.item.text}</p></> : b.item.kind === 'note' ? <p className="note">{b.item.text}</p> : <Markdown text={b.item.text} />}</li>)}
+          : <li key={b.item.id}>{b.item.kind === 'user' ? <><i className="node" /><p className="said"><span className="sr">คุณ: </span><Linked text={points(b.item.text)} /></p></> : b.item.kind === 'note' ? <p className="note"><Linked text={b.item.text} /></p> : <Markdown text={b.item.text} />}</li>)}
         {words && <li><Markdown text={words} /></li>}
         {thinking && <li className="live"><i className="node live" /><p className="note" role="status">กำลังคิด</p></li>}
-        {trouble && <li><p className="alert" role="alert">{trouble}</p></li>}
+        {trouble && <li><p className="alert" role="alert"><Linked text={trouble} /></p></li>}
       </ol>
     </div>
     <div className="dock">{away && <button className="down" onClick={down}><ArrowDown aria-hidden="true" />ลงไปล่าสุด</button>}{dock}</div>
@@ -126,7 +138,7 @@ function Step({ i, folder, waits }: { i: Item; folder: string; waits: boolean })
   const long = i.tool === 'command' && (i.text.includes('\n') || i.text.length > 80);
   const row = <><Icon aria-hidden="true" /><span>{verb}</span>{i.tool === 'question' || i.tool === 'plan' ? <span className="words">{i.text}</span> : <code>{i.text.split(`${folder}/`).join('').split('\n')[0]}</code>}<span className="end">{i.state === 'running' ? (waits ? 'รอคุณ' : 'กำลังทำ') : i.state === 'failed' ? <span className="bad">ไม่สำเร็จ</span> : add + del > 0 ? `+${add} −${del}` : ''}</span></>;
   if (!i.detail && !i.output && !long) return <div className="flat">{row}</div>;
-  return <details><summary>{row}</summary><div className="shown">{long && <pre className="box">{i.text}</pre>}{i.tool === 'edit' ? <Diff text={i.detail} /> : i.tool === 'plan' ? <div className="box"><Markdown text={i.detail} /></div> : i.detail && <pre className="box">{i.detail}</pre>}{i.output && i.tool !== 'plan' && (i.tool !== 'edit' || i.state === 'failed') && <pre className="box">{i.output}</pre>}</div></details>;
+  return <details><summary>{row}</summary><div className="shown">{long && <pre className="box">{i.text}</pre>}{i.tool === 'edit' ? <Diff text={i.detail} /> : i.tool === 'plan' ? <div className="box"><Markdown text={i.detail} /></div> : i.detail && <pre className="box"><Linked text={i.detail} /></pre>}{i.output && i.tool !== 'plan' && (i.tool !== 'edit' || i.state === 'failed') && <pre className="box"><Linked text={i.output} /></pre>}</div></details>;
 }
 
 /** A job on the helper's line, drawn from where it left to where it came back. */
@@ -158,7 +170,7 @@ function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent
 
 function Dock({ talk }: { talk: Talk }) {
   const { fail } = useApp();
-  const [text, setText] = useState('');
+  const [text, setText] = useDraft(talk.id);
   const p = talk.pending[0], busy = talk.state !== 'idle';
   const answer = (more: object) => api('POST', `talks/${talk.id}/answer`, { id: p!.id, ...more }).catch(fail);
   const think = (effort: string | null) => api('PUT', `talks/${talk.id}/effort`, { effort });
@@ -169,9 +181,10 @@ function Dock({ talk }: { talk: Talk }) {
     if (!t) return;
     setText('');
     // Words typed over a request are the answer to it: no, and this instead.
-    (p ? api('POST', `talks/${talk.id}/answer`, { id: p.id, yes: false, note: t }) : api('POST', `talks/${talk.id}/send`, { text: t })).catch((e) => { setText(t); fail(e); });
+    (p ? api('POST', `talks/${talk.id}/answer`, { id: p.id, yes: false, note: outgoing(t) }) : api('POST', `talks/${talk.id}/send`, { text: outgoing(t) })).catch((e) => { setText(t); fail(e); });
   };
   return <>
+    {!busy && talk.needs && talk.needs !== 'look' && <Left why={talk.needs} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />}
     {p && <Decide key={p.id} p={p} talk={talk} more={talk.pending.length - 1} answer={answer} />}
     <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
       <Words value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={p ? (p.kind === 'plan' ? 'บอกว่าอยากให้ปรับแผนตรงไหน' : p.kind === 'question' ? 'หรือไม่ตอบ แล้วบอกอย่างอื่นแทน' : 'ไม่อนุญาต และบอกว่าให้ทำอะไรแทน') : busy ? 'บอกเพิ่มระหว่างที่ทำอยู่' : talk.forkFrom ? 'บอกว่าจะให้ทำอะไรต่อจากบทสนทนานี้' : 'สั่งต่อ'} />
@@ -186,12 +199,38 @@ function Dock({ talk }: { talk: Talk }) {
     </form>
   </>;
 }
-/** Enter sends, Shift+Enter starts a new line. */
+/** Says that the next move is the person's, and lets them say that there is none. */
+function Left({ why, done }: { why: Needs; done: () => Promise<unknown> }) {
+  return <div className="left"><b className="you">{NEEDS[why]}</b><Action className="quiet" run={done}>ไม่ต้องทำต่อแล้ว</Action></div>;
+}
+/** Enter sends, Shift+Enter starts a new line. A line that begins with a dash is a point in a list. */
 export function Words({ value, onChange, onSend, label, placeholder, rows = 1 }: { value: string; onChange: (s: string) => void; onSend: () => void; label: string; placeholder: string; rows?: number }) {
   const box = useRef<HTMLTextAreaElement>(null);
   // Browsers without `field-sizing`, which older Macs have, are told the height.
   useLayoutEffect(() => { const t = box.current; if (!t || CSS.supports('field-sizing', 'content')) return; t.style.height = 'auto'; t.style.height = `${t.scrollHeight}px`; }, [value]);
-  return <textarea ref={box} autoFocus rows={rows} value={value} aria-label={label} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onSend(); } }} />;
+  // A draft is gone on with where it ended.
+  useEffect(() => { const t = box.current; t?.setSelectionRange(t.value.length, t.value.length); }, []);
+  const apply = (e: Edit | null) => {
+    const t = box.current;
+    if (!t || !e) return false;
+    t.focus(); t.setSelectionRange(e.from, e.to);
+    // Typed in the browser's own way, so that undo takes it back.
+    if (e.from !== e.to || e.text) { if (!document.execCommand(e.text ? 'insertText' : 'delete', false, e.text)) { t.setRangeText(e.text); onChange(t.value); } }
+    t.setSelectionRange(...e.at);
+    return true;
+  };
+  const press = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    const t = e.currentTarget, [v, a, b] = [t.value, t.selectionStart, t.selectionEnd], bare = !e.metaKey && !e.ctrlKey && !e.altKey;
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); return; }
+    const done = e.key === 'Enter' ? apply(newLine(v, a, b)) : e.key === ' ' && bare ? apply(space(v, a, b)) : e.key === 'Backspace' && bare ? apply(back(v, a, b)) : e.key === 'Tab' && bare ? apply(level(v, a, b, e.shiftKey))
+      : e.code === 'Digit8' && e.shiftKey && (e.metaKey || e.ctrlKey) && apply(toggle(v, a, b));
+    if (done) e.preventDefault();
+  };
+  return <div className="words-box">
+    <textarea ref={box} autoFocus rows={rows} value={value} aria-label={label} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} onKeyDown={press} />
+    <button type="button" className="quiet" aria-label="ทำเป็นรายการ" title={`ทำเป็นรายการ (${/Mac/.test(navigator.platform) ? '⌘⇧8' : 'Ctrl+Shift+8'})`} onMouseDown={(e) => e.preventDefault()} onClick={() => { const t = box.current; if (t) apply(toggle(t.value, t.selectionStart, t.selectionEnd)); }}><List aria-hidden="true" /></button>
+  </div>;
 }
 
 /** The one thing that needs the person, with everything needed to decide on it. */

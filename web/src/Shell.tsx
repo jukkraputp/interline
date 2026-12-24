@@ -1,4 +1,4 @@
-import { Blocks, BookOpen, Download, ExternalLink, Menu, Plus, Route as RouteIcon, Settings as Gear, X } from 'lucide-react';
+import { Blocks, BookOpen, Download, ExternalLink, Menu, Pin, PinOff, Plus, Route as RouteIcon, Settings as Gear, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { AccountStatus, Agent } from './types.ts';
 import { api, useApp, usePlace } from './api.ts';
@@ -16,6 +16,7 @@ import { Pipelines } from './Pipelines.tsx';
 import { Projects } from './Projects.tsx';
 import { Routes, WAITS } from './Routes.tsx';
 import { NativePage, TalkPage } from './Session.tsx';
+import { NEEDS, standing } from './turn.ts';
 
 function useRoute(): [string, string] {
   const read = (): [string, string] => { const [, a = '', b = ''] = location.hash.split('/'); return [a || 'home', decodeURIComponent(b)]; };
@@ -24,20 +25,33 @@ function useRoute(): [string, string] {
   return r;
 }
 
-export interface Row { id: string; href: string; title: string; agent: Agent; place: string; folder: string; state: 'waiting' | 'working' | 'idle'; here: boolean; /** How many things go on beside the conversation. */ jobs: number; now: string | null }
+export interface Row { id: string; href: string; title: string; agent: Agent; place: string; folder: string; state: 'waiting' | 'working' | 'idle'; here: boolean; pinned: boolean; /** How many things go on beside the conversation. */ jobs: number; now: string | null }
 /** Sessions run from here and those open elsewhere, as one list. */
 export function useSessions(): Row[] {
   const { state } = useApp(), place = usePlace();
+  // Those that cannot go on without an answer come before those that are only done.
+  const rank = (r: Row) => Number(r.now === NEEDS.look);
   return [
-    ...state.talks.map((t): Row => ({ id: t.id, href: `#/s/${t.id}`, title: t.title, agent: t.agent, place: place(t.agent, t.account, t.folder), folder: t.folder, state: t.state, here: true, jobs: running(t.jobs), now: t.state === 'waiting' ? (t.pending[0]?.kind === 'question' ? 'มีคำถามถึงคุณ' : t.pending[0]?.kind === 'plan' ? 'เสนอแผนให้ดู' : 'ขออนุญาตทำบางอย่าง') : t.doing })),
-    ...state.sessions.map((s): Row => ({ id: s.id, href: `#/n/${s.id}`, title: s.name ?? s.asked ?? 'session ใหม่', agent: s.agent, place: place(s.agent, s.account, s.folder), folder: s.folder, state: s.state, here: false, jobs: running(s.jobs), now: s.state === 'waiting' ? WAITS[s.waiting ?? ''] ?? 'รอคำตอบจากคุณ' : s.doing })),
-  ];
+    ...state.talks.map((t): Row => ({ id: t.id, href: `#/s/${t.id}`, title: t.title, agent: t.agent, place: place(t.agent, t.account, t.folder), folder: t.folder, state: standing(t), here: true, pinned: state.pins.includes(t.id), jobs: running(t.jobs), now: t.state === 'idle' && t.needs ? NEEDS[t.needs] : t.state === 'waiting' ? (t.pending[0]?.kind === 'question' ? 'มีคำถามถึงคุณ' : t.pending[0]?.kind === 'plan' ? 'เสนอแผนให้ดู' : 'ขออนุญาตทำบางอย่าง') : t.doing })),
+    ...state.sessions.map((s): Row => ({ id: s.id, href: `#/n/${s.id}`, title: s.name ?? s.asked ?? 'session ใหม่', agent: s.agent, place: place(s.agent, s.account, s.folder), folder: s.folder, state: standing(s), here: false, pinned: state.pins.includes(s.id), jobs: running(s.jobs), now: s.state === 'idle' && s.needs ? NEEDS[s.needs] : s.state === 'waiting' ? WAITS[s.waiting ?? ''] ?? 'รอคำตอบจากคุณ' : s.doing })),
+  ].sort((a, b) => rank(a) - rank(b));
 }
 
 const BOOKS = [['pipelines', 'Playbook'], ['roles', 'บทบาท'], ['rules', 'กฎของผู้ช่วย'], ['instructions', 'คำสั่งกลาง'], ['improve', 'ปรับปรุง']] as const;
 const KIT = [['skills', 'Skill'], ['agents', 'Agent'], ['plugins', 'Plugin'], ['connectors', 'Connector']] as const;
 const SETUP = [['projects', 'โปรเจกต์และรีโมต'], ['accounts', 'บัญชี'], ['memory', 'RAM และดิสก์'], ['connections', 'การเชื่อมต่อ'], ['app', 'แอพและอัปเดต']] as const;
 const GROUPS = [['waiting', 'รอคุณ'], ['working', 'กำลังทำ'], ['idle', 'ว่าง']] as const;
+
+function Line({ r, current }: { r: Row; current: boolean }) {
+  const { fail } = useApp();
+  const say = r.state === 'waiting' ? <span className="you">{r.now}, </span> : r.jobs > 0 ? <span className="busy">เบื้องหลัง {r.jobs} งาน, </span> : r.pinned && r.state === 'working' ? <span className="busy">กำลังทำ, </span> : null;
+  return (
+    <li>
+      <a href={r.href} aria-current={current ? 'page' : undefined} title={r.title}><i className={`bead c-${r.agent}`} /><span><b>{r.title}</b><small>{say}{r.place}</small></span>{!r.here && <ExternalLink role="img" aria-label="เปิดอยู่ที่อื่น" />}</a>
+      <button type="button" className="quiet pin" aria-label={`${r.pinned ? 'เลิกปักหมุด' : 'ปักหมุด'} ${r.title}`} title={r.pinned ? 'เลิกปักหมุด' : 'ปักหมุด'} onClick={() => void api('PUT', `pins/${r.id}`, { on: !r.pinned }).catch(fail)}>{r.pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}</button>
+    </li>
+  );
+}
 
 export function Shell({ error }: { error: string }) {
   const app = useApp(), [page, id] = useRoute();
@@ -56,10 +70,11 @@ export function Shell({ error }: { error: string }) {
         <a className="brand" href="#/home"><Mark />Interline</a>
         <button className="menu quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}{open ? 'ปิด' : waits ? <span className="you">{waits} รอคุณ</span> : 'เมนู'}</button>
         <a className="button start" href="#/home" aria-current={page === 'home' ? 'page' : undefined}><Plus aria-hidden="true" />session ใหม่</a>
-        <div className="lines">{GROUPS.map(([k, name]) => { const list = rows.filter((r) => r.state === k); return !!list.length && (
-          <section key={k} aria-label={name}><h2 className={k === 'waiting' ? 'you' : ''}>{name}</h2>
-            <ul>{list.map((r) => <li key={r.id}><a href={r.href} aria-current={id === r.id ? 'page' : undefined} title={r.title}><i className={`bead c-${r.agent}`} /><span><b>{r.title}</b><small>{r.jobs > 0 && <span className="busy">เบื้องหลัง {r.jobs} งาน, </span>}{r.place}</small></span>{!r.here && <ExternalLink role="img" aria-label="เปิดอยู่ที่อื่น" />}</a></li>)}</ul>
-          </section>); })}</div>
+        <div className="lines">{([['pinned', 'ปักหมุด'], ...GROUPS] as const).map(([k, name]) => {
+          // A pinned one stays in its place whatever it does, and says so itself.
+          const list = k === 'pinned' ? app.state.pins.flatMap((p) => rows.filter((r) => r.id === p)) : rows.filter((r) => !r.pinned && r.state === k);
+          return !!list.length && <section key={k} aria-label={name}><h2 className={k === 'waiting' ? 'you' : ''}>{name}</h2><ul>{list.map((r) => <Line key={r.id} r={r} current={id === r.id} />)}</ul></section>;
+        })}</div>
         <ul className="links">
           {app.state.update.latest && <li><a href="#/app"><Download aria-hidden="true" />{app.state.update.stage === 'ready' ? 'เปิดใหม่เพื่ออัปเดต' : app.state.update.stage === 'building' ? 'กำลังอัปเดต' : `มีเวอร์ชัน ${app.state.update.latest}`}</a></li>}
           <li><a href="#/routes" aria-current={page === 'routes' ? 'page' : undefined}><RouteIcon aria-hidden="true" />เส้นทางงาน</a></li>

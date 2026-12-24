@@ -93,6 +93,7 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .composer { background: var(--card); border: 1px solid var(--rule); border-radius: 16px; padding: 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; box-shadow: var(--lift); transition: border-color 140ms var(--ease); }
 .composer:focus-within { border-color: var(--edge); }
 .composer textarea { border: 0; background: none; resize: none; padding: 8px; field-sizing: content; min-height: 40px; max-height: 40dvh; outline: none; }
+.words-box { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); } .composer .words-box textarea { padding-inline-end: 44px; } .words-box > button { position: absolute; inset-block-start: 2px; inset-inline-end: 0; width: 36px; padding: 0; }
 .home .composer textarea { min-height: 112px; font-size: 1.0625rem; }
 .composer .row { gap: 4px; } .composer .push { margin-inline-start: auto; }
 .composer select { width: auto; min-height: 36px; padding-block: 4px; border-color: transparent; background-color: transparent; color: var(--soft); font-size: .875rem; max-width: 14rem; }
@@ -218,7 +219,12 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .jobs > ul { max-height: 40dvh; overflow-y: auto; padding: 0 12px; } .jobs > .hint { padding: 0 12px 12px; }
 .job-row { display: flex; align-items: start; gap: 12px; padding: 12px 0; border-top: 1px solid var(--rule); } .job-row > svg { color: var(--soft); margin-top: 2px; } .job-row > .bead { margin: 5px 3px 0; } .job-row .what { flex: 1; } .job-row b { font-weight: 500; overflow-wrap: anywhere; } .job-row small { font-variant-numeric: tabular-nums; } .job-row > button { margin-top: -6px; }
 .now-doing { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .now-doing code { white-space: inherit; } .job-row .paper { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; } .steps-done { list-style: decimal; padding-inline-start: 24px; } .printed { max-height: 16rem; overflow: auto; }
-.lines small .busy { color: var(--link); }
+.lines small .busy { color: var(--link); } .lines small .you { color: var(--you); font-weight: 400; }
+/* The pin shows with the row under the pointer, or when the keyboard gets to it. A session's own page has one for touch. */
+.lines li { position: relative; } .lines .pin { position: absolute; inset-inline-end: 8px; top: 8px; width: 32px; min-height: 32px; height: 32px; padding: 0; opacity: 0; } .lines .pin svg { width: 16px; height: 16px; }
+.lines li:hover .pin, .lines .pin:focus-visible { opacity: 1; } .lines li:hover a, .lines li:has(.pin:focus-visible) a { padding-inline-end: 44px; } .lines li:hover a > svg, .lines li:has(.pin:focus-visible) a > svg { display: none; }
+@media (hover: none) { .lines .pin { display: none; } .lines li:hover a { padding-inline-end: 8px; } .lines li:hover a > svg { display: block; } }
+.left { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 4px 4px 16px; font-size: .875rem; } .left b { font-weight: 500; }
 
 /* Diagrams. The drawing fits the column, and its own size is a press away. */
 .diagram { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; } .diagram .art { overflow-x: auto; background: var(--sunk); border-radius: 8px; padding: 16px; } .diagram .art svg { display: block; margin-inline: auto; height: auto; max-height: 70dvh; }

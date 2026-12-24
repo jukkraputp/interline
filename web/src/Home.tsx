@@ -7,6 +7,8 @@ import { AccountPick } from './AccountPick.tsx';
 import { ModelPick, kept, useModels } from './Models.tsx';
 import { MODES, Words } from './Session.tsx';
 import { useSessions } from './Shell.tsx';
+import { useDraft } from './draft.ts';
+import { outgoing } from './list.ts';
 
 interface Last { agent: Agent; folder: string; mode: Mode; models: Partial<Record<Agent, string | null>>; efforts: Partial<Record<Agent, string | null>>; accounts: Partial<Record<Agent, string>> }
 const KEY = 'interline.last';
@@ -15,7 +17,7 @@ const last = (): Partial<Last> => { try { return JSON.parse(localStorage.getItem
 export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) {
   const { state, fail } = useApp();
   const was = useRef(last()).current;
-  const [text, setText] = useState('');
+  const [text, setText] = useDraft('new');
   const [agent, setAgent] = useState<Agent>(was.agent ?? 'claude');
   const [folder, setFolder] = useState(was.folder ?? state.projects[0]?.path ?? state.sessions[0]?.folder ?? '');
   const [mode, setMode] = useState<Mode>(was.mode ?? 'ask');
@@ -34,7 +36,7 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
     if (!folder) { fail(new Error('เลือกโปรเจกต์ก่อน')); return; }
     setBusy(true);
     try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, mode, models, efforts, accounts: { ...was.accounts, ...(used ? { [agent]: used.id } : {}) } })); } catch { /* the choice is only a convenience */ }
-    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder, text, mode, model, effort, helpers }); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
+    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder, text: outgoing(text), mode, model, effort, helpers }); setText(''); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
   };
   const open = useSessions().filter((x) => x.state !== 'idle').sort((a, b) => Number(b.state === 'waiting') - Number(a.state === 'waiting'));
   const bare = (['claude', 'codex'] as Agent[]).filter((g) => { const all = state.accounts.filter((a) => a.agent === g && statuses[a.id]); return all.length > 0 && !all.some((a) => statuses[a.id]!.bridge); });

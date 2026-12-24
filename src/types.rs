@@ -1,4 +1,5 @@
 //! Shapes shared with the web page (`web/src/types.ts`). Keep the two in step.
+use crate::marks::Needs;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -244,6 +245,9 @@ pub struct Native {
     pub pid: Option<u32>,
     pub started_at: u64,
     pub background: bool,
+    /// Why it is the person's turn, and a trace of the words that say so.
+    pub needs: Option<Needs>,
+    #[serde(skip)] pub said: u64,
     /// Its subagents and the commands it left running, as far as its record tells.
     pub jobs: Vec<Job>,
 }
@@ -283,6 +287,8 @@ pub struct Talk {
     #[serde(skip_deserializing)] pub doing: Option<String>,
     #[serde(skip_deserializing)] pub pid: Option<u32>,
     #[serde(skip_deserializing)] pub jobs: Vec<Job>,
+    /// Why it is the person's turn, once it has stopped working.
+    #[serde(default)] pub needs: Option<Needs>,
     /// Why the last turn ended early.
     #[serde(default)] pub error: Option<String>,
     pub created_at: u64,
@@ -379,6 +385,7 @@ pub enum Push<'a> {
     Ask { ask: &'a Ask },
     Run { run: &'a Run },
     Sessions { sessions: &'a [Native] },
+    Pins { pins: &'a [String] },
     Talk { talk: &'a Talk },
     TalkGone { id: &'a str },
     Item { talk: &'a str, item: &'a Item },

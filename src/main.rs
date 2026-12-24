@@ -13,6 +13,7 @@ mod instructions;
 mod kit;
 mod http;
 mod library;
+mod marks;
 mod mcp;
 mod memory;
 mod paths;

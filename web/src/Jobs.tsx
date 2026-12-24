@@ -2,7 +2,7 @@ import { Bot, Layers, SquareTerminal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Agent, Ask, Job } from './types.ts';
 import { api, useApp } from './api.ts';
-import { Action, Markdown, cliName, took, tokens } from './bits.tsx';
+import { Action, Linked, Markdown, cliName, took, tokens } from './bits.tsx';
 
 const ENDED: Record<Exclude<Job['state'], 'running'>, [string, string]> = { done: ['done', 'เสร็จแล้ว'], failed: ['failed', 'ไม่สำเร็จ'], stopped: ['stopped', 'ถูกหยุด'] };
 export const running = (all: Job[]) => all.filter((j) => j.state === 'running').length;
@@ -57,7 +57,7 @@ function Row({ j, talk }: { j: Job; talk: string | undefined }) {
         <details onToggle={(e) => setOpen(e.currentTarget.open)} className="more"><summary>รายละเอียด</summary><div className="paper">
           {j.about && j.about !== j.name && <pre>{j.about}</pre>}
           {!!j.steps.length && <ol className="steps-done">{j.steps.map((s, i) => <li key={i}><code>{s}</code></li>)}</ol>}
-          {prints && <pre className="printed">{text === null ? 'กำลังอ่าน' : text.trimEnd() || 'ยังไม่ได้พิมพ์อะไรออกมา'}</pre>}
+          {prints && <pre className="printed">{text === null ? 'กำลังอ่าน' : text.trimEnd() ? <Linked text={text.trimEnd()} /> : 'ยังไม่ได้พิมพ์อะไรออกมา'}</pre>}
           {j.result && <Markdown text={j.result} />}
           {!prints && !j.steps.length && !j.result && !(j.about && j.about !== j.name) && <p className="muted">ยังไม่มีรายละเอียด</p>}
         </div></details>

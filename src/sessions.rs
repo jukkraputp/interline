@@ -7,6 +7,7 @@
 //! anything that cannot be read is left out rather than guessed.
 use crate::accounts;
 use crate::bridge::Bridge;
+use crate::marks::{Needs, asks, trace};
 use crate::paths::HOME;
 use crate::proc::{self, Keep, headline};
 use crate::types::*;
@@ -64,6 +65,7 @@ async fn claude(a: &Account, read: &mut Reader) -> Vec<Native> {
             id: id.into(), agent: Agent::Claude, account: a.id.clone(), folder: folder.into(), name: name.map(|n| headline(n, 120)), asked: seen.asked, state,
             doing: if state == NativeState::Working { seen.doing } else { None }, waiting: v["waitingFor"].as_str().map(String::from),
             pid: v["pid"].as_u64().map(|p| p as u32), started_at: v["startedAt"].as_u64().unwrap_or(0), background: v["kind"] == "background", jobs: seen.jobs,
+            needs: seen.last.and_then(|l| l.1).filter(|_| state == NativeState::Idle), said: seen.last.map_or(0, |l| l.0),
         })
     }).collect()
 }
@@ -95,6 +97,7 @@ async fn codex(all: &[Account], read: &mut Reader) -> Vec<Native> {
             id: m["id"].as_str()?.into(), agent: Agent::Codex, account: a.id.clone(), folder: seen.folder.or_else(|| m["cwd"].as_str().map(String::from))?, name: None, asked: seen.asked,
             state: if seen.working { NativeState::Working } else { NativeState::Idle }, doing: if seen.working { seen.doing } else { None }, waiting: None,
             pid: Some(pid), started_at, background: false, jobs: vec![],
+            needs: seen.last.and_then(|l| l.1).filter(|_| !seen.working), said: seen.last.map_or(0, |l| l.0),
         })
     }).collect();
     for (parent, j) in parts { if let Some(n) = found.iter_mut().find(|n| n.id == parent) { n.jobs.push(j); } }
@@ -112,7 +115,7 @@ fn open_records(out: &str) -> Vec<(u32, PathBuf)> {
 
 /// What the end of a record says.
 #[derive(Debug, Default, Clone, PartialEq)]
-struct Seen { asked: Option<String>, doing: Option<String>, working: bool, folder: Option<String>, jobs: Vec<Job> }
+struct Seen { asked: Option<String>, doing: Option<String>, working: bool, folder: Option<String>, jobs: Vec<Job>, /** Its last words of this turn, and whether they are an error. */ last: Option<(u64, Option<Needs>)> }
 struct Read1 { size: u64, seen: Seen, used: bool }
 /// Reads a record again only when it has grown.
 #[derive(Default)]
@@ -202,18 +205,24 @@ fn claude_rows(rows: &[Value], side: bool) -> Seen {
         }
     } }
     s.jobs = jobs.into_iter().map(|(_, j)| j).collect();
+    let words = |t: &str, bad: bool| Some((trace(t), if bad { Some(Needs::Error) } else { asks(t).then_some(Needs::Answer) }));
     let mut open: Vec<(String, String)> = vec![];
     for r in rows.iter().filter(|r| (side || r["isSidechain"] != true) && r["isMeta"] != true) {
         let content = &r["message"]["content"];
         match r["type"].as_str() {
             Some("user") => {
+                // Anything that comes after its words has dealt with them, a stop by the person too.
+                s.last = None;
                 if let Some(t) = content.as_str().and_then(typed) { s.asked = Some(t); open.clear(); }
                 for c in content.as_array().into_iter().flatten() {
                     if c["type"] == "tool_result" { open.retain(|(id, _)| c["tool_use_id"].as_str() != Some(id)); }
                     if c["type"] == "text" && let Some(t) = c["text"].as_str().and_then(typed) { s.asked = Some(t); open.clear(); }
                 }
             }
-            Some("assistant") => for c in content.as_array().into_iter().flatten().filter(|c| c["type"] == "tool_use") {
+            Some("assistant") => for c in content.as_array().into_iter().flatten() {
+                if let Some(t) = c["text"].as_str().filter(|_| c["type"] == "text") { s.last = words(t, r["isApiErrorMessage"] == true); }
+                if c["type"] != "tool_use" { continue; }
+                s.last = None;
                 open.push((c["id"].as_str().unwrap_or_default().into(), act(c["name"].as_str().unwrap_or_default(), &c["input"])));
             },
             _ => {}
@@ -228,8 +237,8 @@ fn codex_record(rows: &[Value]) -> Seen {
     for r in rows {
         let p = &r["payload"];
         match (r["type"].as_str().unwrap_or_default(), p["type"].as_str().unwrap_or_default()) {
-            ("event_msg", "task_started") => { s.working = true; open.clear(); }
-            ("event_msg", "task_complete" | "turn_aborted") => { s.working = false; open.clear(); }
+            ("event_msg", "task_started") => { s.working = true; s.last = None; open.clear(); }
+            ("event_msg", "task_complete" | "turn_aborted") => { s.working = false; open.clear(); s.last = p["last_agent_message"].as_str().map(|t| (trace(t), asks(t).then_some(Needs::Answer))); }
             ("event_msg", "item_completed") if p["item"]["type"] == "UserMessage" => if let Some(t) = p["item"]["content"].as_array().into_iter().flatten().find_map(|c| typed(c["text"].as_str()?)) { s.asked = Some(t); },
             ("event_msg", "user_message") => if let Some(t) = p["message"].as_str().and_then(typed) { s.asked = Some(t); },
             ("turn_context", _) => if let Some(c) = p["cwd"].as_str() { s.folder = Some(c.into()); },
@@ -304,6 +313,18 @@ mod tests {
         assert_eq!((s.working, s.asked.as_deref(), s.doing.as_deref()), (true, Some("review it"), Some("cargo test")));
         rows.push(e("task_complete", json!({})));
         assert_eq!((codex_record(&rows).working, codex_record(&rows).doing), (false, None));
+    }
+    #[test]
+    fn knows_when_a_session_elsewhere_waits_for_the_person() {
+        let (say, ask) = (|t: &str| json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": t }] } }), json!({ "type": "user", "message": { "content": "go" } }));
+        let needs = |r: &[Value]| claude_record(r).last.and_then(|l| l.1);
+        assert_eq!(needs(&[ask.clone(), say("Push it?")]), Some(Needs::Answer));
+        assert_eq!(needs(&[ask.clone(), say("Done.")]), None);
+        assert_eq!(needs(&[say("Push it?"), ask.clone()]), None);
+        assert_eq!(needs(&[say("Push it?"), json!({ "type": "user", "message": { "content": "[Request interrupted by user]" } })]), None);
+        assert_eq!(needs(&[ask, json!({ "type": "assistant", "isApiErrorMessage": true, "message": { "content": [{ "type": "text", "text": "API Error: 500" }] } })]), Some(Needs::Error));
+        let codex = |t: &str| codex_record(&[json!({ "type": "event_msg", "payload": { "type": "task_complete", "last_agent_message": t } })]).last.and_then(|l| l.1);
+        assert_eq!((codex("Which one?"), codex("Done.")), (Some(Needs::Answer), None));
     }
     #[test]
     fn finds_open_records() {

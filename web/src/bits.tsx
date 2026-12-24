@@ -1,3 +1,4 @@
+import { pieces, safe } from './links.ts';
 import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Agent } from './types.ts';
 
@@ -73,9 +74,21 @@ export function Action({ run, children, className = '', disabled }: { run: () =>
 
 const Diagram = lazy(() => import('./Diagram.tsx'));
 
+const Out = ({ url, children }: { url: string; children: ReactNode }) => <a href={url} title={url} target="_blank" rel="noreferrer">{children}</a>;
+/** Text as it is, with the addresses in it to press. */
+export const Linked = ({ text }: { text: string }) => <>{pieces(text).map((p, i) => (typeof p === 'string' ? p : <Out key={i} url={p.url}>{p.url}</Out>))}</>;
+
+// Code, then a link with words of its own, bold, and an address in angle brackets.
+const MARKS = /(`[^`]+`|\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)|\*\*.+?\*\*|<https?:\/\/[^\s<>]+>)/gi;
 function inline(s: string): ReactNode[] {
-  return s.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((p, i) => p.startsWith('`') && p.length > 2 ? <code key={i}>{p.slice(1, -1)}</code>
-    : p.startsWith('**') && p.length > 4 ? <strong key={i}>{p.slice(2, -2)}</strong> : <Fragment key={i}>{p}</Fragment>);
+  return s.split(MARKS).map((p, i) => {
+    if (p.length > 2 && p.startsWith('`') && p.endsWith('`')) { const c = p.slice(1, -1), [only, more] = pieces(c); return <code key={i}>{only && !more && typeof only !== 'string' ? <Linked text={c} /> : c}</code>; }
+    if (p.length > 4 && p.startsWith('**') && p.endsWith('**')) return <strong key={i}>{inline(p.slice(2, -2))}</strong>;
+    const m = /^\[([^\]]+)\]\((\S+?)(?:\s+"[^"]*")?\)$/.exec(p);
+    // One that leads to a file, or anywhere a browser should not go, says where in words.
+    if (m) { const url = safe(m[2]!); return url ? <Out key={i} url={url}>{/* One address dressed up as another shows the real one. */ /^(https?:|www\.)/i.test(m[1]!) ? url : inline(m[1]!)}</Out> : <Fragment key={i}>{!m[2]!.includes(m[1]!.replace(/`/g, '')) && <>{m[1]} </>}<code>{m[2]}</code></Fragment>; }
+    return <Linked key={i} text={/^<https?:/i.test(p) ? p.slice(1, -1) : p} />;
+  });
 }
 /** The cells of one row of a table. A bar after a backslash belongs to the words. */
 const cells = (l: string) => l.replace(/\\\|/g, '\0').trim().replace(/^\||\|$/g, '').split('|').map((c) => c.replace(/\0/g, '|').trim());
@@ -89,7 +102,7 @@ export function Markdown({ text }: { text: string }) {
     if (/^\s*```/.test(l)) {
       const code: string[] = [], kind = /^\s*```\s*(\w*)/.exec(l)![1]!.toLowerCase();
       while (++i < src.length && !/^\s*```/.test(src[i]!)) code.push(src[i]!);
-      const plain = <pre key={i}>{code.join('\n')}</pre>;
+      const plain = <pre key={i}><Linked text={code.join('\n')} /></pre>;
       // One that is still being written stays text until its last line is in.
       out.push(kind === 'mermaid' && i < src.length && code.some((c) => c.trim()) ? <Suspense key={i} fallback={plain}><Diagram code={code.join('\n')} /></Suspense> : plain);
     } else if (l.includes('|') && src[i + 1]?.includes('-') && RULE.test(src[i + 1]!) && cells(l).length === cells(src[i + 1]!).length) {

@@ -118,13 +118,25 @@ The session you opened is the orchestrator, with all of its own skills, MCP serv
 
 Helpers have no network and cannot commit. They report anything beyond that back to your session, which asks for your approval in its app as usual. A helper can also work in its own worktree and leave the result on a branch.
 
+### Whose turn it is, and pins
+
+The sidebar puts sessions that wait for you in a group of their own, รอคุณ, apart from the quiet ones, ว่าง. Each says why: it asks permission, it ended with a question, it has a plan to show, it stopped on an error or because Interline closed, or it is done and you have not looked yet. Looking is enough for the last one. The others leave when you answer or press ไม่ต้องทำต่อแล้ว. Whether an answer ends with a question is told from its last lines, so it can be wrong. For sessions open elsewhere only questions and errors are told apart.
+
+Pin a session from its row or its page to keep it at the top, whatever it is doing. Pins stay after a restart.
+
+### Writing a message
+
+What you type and have not sent is kept for each session, and for the new session page, also after you go elsewhere or close the app. It stays in this browser's or the app's own storage on your computer, and is forgotten once sent or when the session is closed.
+
+A dash and a space at the start of a line make a bullet point. Shift+Enter goes on with the next one, or ends the list on an empty one. Tab and Shift+Tab move it a level. The button in the corner of the box, or ⌘⇧8, turns lines into points and back. Numbers such as `1.` go on too. The agent gets ordinary `- ` lines.
+
 ### Work in the background
 
 Above the message box is a panel with what the session does beside the conversation: its own subagents, the commands it left running, such as a dev server, and helpers it called through Interline. Each says what it is doing now, for how long, and what it has printed or found. Each can be stopped by itself. While one runs, the session stays open, and closing it or quitting asks first. For sessions open elsewhere, such as in VS Code or a terminal, the panel is read from the CLI's own record, and nothing can be stopped from here. Of Codex sessions open elsewhere it shows subagents only.
 
 ### Tables and diagrams
 
-Markdown tables are drawn as tables. A ` ```mermaid ` block in an answer is drawn, in the page's colours. Links, clicks and HTML inside one are ignored. One that cannot be read is shown as text, with the reason.
+Markdown tables are drawn as tables. Web addresses can be pressed, in answers, your own messages and what commands print, and open in your browser. A ` ```mermaid ` block in an answer is drawn, in the page's colours. Links, clicks and HTML inside one are ignored. One that cannot be read is shown as text, with the reason.
 
 ## Watch the work
 

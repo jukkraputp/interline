@@ -109,9 +109,11 @@ export interface Ask {
 /** Something a session started and did not wait for. */
 export interface Job { id: string; kind: 'command' | 'agent' | 'other'; name: string; about: string; who: string | null; state: 'running' | 'done' | 'failed' | 'stopped'; doing: string | null; steps: string[]; result: string; tokens: number; startedAt: number; endedAt: number | null; canStop: boolean }
 /** A session as its own CLI knows it, with the bridge or without. */
+/** Why a session that has stopped working is the person's to go on with. */
+export type Needs = 'answer' | 'plan' | 'error' | 'cut' | 'look';
 export interface Native {
   id: string; agent: Agent; account: string; folder: string; name: string | null; asked: string | null; state: 'working' | 'waiting' | 'idle';
-  doing: string | null; waiting: string | null; pid: number | null; startedAt: number; background: boolean; jobs: Job[];
+  doing: string | null; waiting: string | null; pid: number | null; startedAt: number; background: boolean; needs: Needs | null; jobs: Job[];
 }
 /** A session that has the bridge. What it does by itself is not known here. */
 export interface Run {
@@ -144,7 +146,7 @@ export interface Level { id: string; about: string }
 /** A session run from this page. */
 export interface Talk {
   id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; effort: string | null; usingEffort: string | null; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
-  pending: Pending[]; doing: string | null; pid: number | null; jobs: Job[]; error: string | null; createdAt: number; lastAt: number;
+  pending: Pending[]; doing: string | null; pid: number | null; jobs: Job[]; needs: Needs | null; error: string | null; createdAt: number; lastAt: number;
 }
 export interface Item { id: string; at: number; kind: 'user' | 'text' | 'step' | 'note'; text: string; tool: string; detail: string; output: string; state: 'running' | 'done' | 'failed' }
 export interface Remote { agent: Agent; account: string; path?: string | null; spawn: 'same-dir' | 'worktree' }
@@ -166,7 +168,7 @@ export interface DiskEstimate { worktreeMb: number; filesMb: number; ignoredMb: 
 export type What = { what: 'login'; account: string } | { what: 'connector'; account: string; name: string } | { what: 'remote'; key: string };
 /** A CLI that is asking the person something. */
 export interface Errand { id: string; what: What['what']; account?: string; name?: string; key_of?: string; state: 'running' | 'done' | 'failed'; screen: string; url: string | null; key: boolean }
-export type Push = { t: 'errands'; errands: Errand[] } | { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'improve'; improve: Improve } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
+export type Push = { t: 'errands'; errands: Errand[] } | { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'pins'; pins: string[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'improve'; improve: Improve } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
 
 /** A skill or an agent, as an account's CLI finds it. */
 export interface KitEntry { name: string; about: string; from: 'own' | 'shared' | 'plugin' | 'cli'; plugin: string | null; path: string; on: boolean; canSwitch: boolean; problem: string }

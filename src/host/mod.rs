@@ -7,6 +7,7 @@ pub mod history;
 pub mod line;
 pub mod models;
 
+use crate::marks::{Needs, asks};
 use crate::accounts;
 use crate::agents::{Say, writer};
 use crate::bridge::{Bridge, Hosted, new_id, now};
@@ -84,7 +85,7 @@ trait Driver: Send {
 }
 
 enum Do { Send(String), Stop, Answer(Answer), Mode(Mode), Model(String), Effort(Option<String>), StopJob(String), Close }
-struct Live { talk: Talk, items: Option<VecDeque<Item>>, words: String, printed: HashMap<String, String>, tx: Option<mpsc::UnboundedSender<Do>> }
+struct Live { talk: Talk, items: Option<VecDeque<Item>>, words: String, printed: HashMap<String, String>, /** The person has told it to stop. */ halted: bool, tx: Option<mpsc::UnboundedSender<Do>> }
 pub struct Hosts { bridge: Arc<Bridge>, all: Mutex<HashMap<String, Live>> }
 
 #[derive(Deserialize)]
@@ -93,7 +94,7 @@ pub struct NewTalk { pub agent: Agent, #[serde(default)] pub account: Option<Str
 impl Hosts {
     pub fn new(bridge: Arc<Bridge>) -> Arc<Hosts> {
         let old: Vec<Talk> = std::fs::read_to_string(at("talks.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let all = old.into_iter().map(|t| (t.id.clone(), Live { talk: Talk { state: TalkState::Idle, pending: vec![], ..t }, items: None, words: String::new(), printed: HashMap::new(), tx: None })).collect();
+        let all = old.into_iter().map(|t| (t.id.clone(), Live { talk: Talk { state: TalkState::Idle, pending: vec![], ..t }, items: None, words: String::new(), printed: HashMap::new(), halted: false, tx: None })).collect();
         let h = Arc::new(Hosts { bridge, all: Mutex::new(all) });
         h.tell_natives();
         h
@@ -143,10 +144,10 @@ impl Hosts {
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], error: None, created_at: now(), last_at: now() };
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], needs: None, error: None, created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
-        self.all.lock().unwrap().insert(id.clone(), Live { talk, items, words: String::new(), printed: HashMap::new(), tx: None });
+        self.all.lock().unwrap().insert(id.clone(), Live { talk, items, words: String::new(), printed: HashMap::new(), halted: false, tx: None });
         self.save();
         id
     }
@@ -172,10 +173,19 @@ impl Hosts {
         if text.is_empty() { return Err(user("ยังไม่ได้พิมพ์อะไร")); }
         self.read(id)?; // brings the earlier conversation in before the first new line
         self.item(id, Item::user(&text));
-        self.change(id, |t| { t.state = TalkState::Working; t.error = None; });
+        self.change(id, |t| { t.state = TalkState::Working; t.error = None; t.needs = None; });
+        if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.halted = false; }
         self.hand(id, Do::Send(text))
     }
-    pub fn stop(self: &Arc<Self>, id: &str) -> Result<()> { self.hand(id, Do::Stop) }
+    pub fn stop(self: &Arc<Self>, id: &str) -> Result<()> {
+        if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.halted = true; }
+        self.hand(id, Do::Stop)
+    }
+    /// The person has looked at what it did, or, with `all`, says that nothing is left to do about it.
+    pub fn seen(&self, id: &str, all: bool) -> Result<()> {
+        if self.get(id)?.needs.is_some_and(|n| all || n == Needs::Look) { self.change(id, |t| t.needs = None); self.save(); }
+        Ok(())
+    }
     pub fn answer(self: &Arc<Self>, id: &str, a: Answer) -> Result<()> {
         if !self.get(id)?.pending.iter().any(|p| p.id == a.id) { return Err(user("คำขอนี้ตอบไปแล้ว หรือไม่ต้องตอบแล้ว")); }
         if !a.note.trim().is_empty() { self.item(id, Item::user(a.note.trim())); }
@@ -235,6 +245,7 @@ impl Hosts {
     pub fn close(&self, id: &str) {
         if let Some(l) = self.all.lock().unwrap().remove(id) && let Some(tx) = l.tx { let _ = tx.send(Do::Close); }
         self.save();
+        self.bridge.repin(|m| if m.pins.iter().any(|p| p == id) { m.pin(id, false); });
         self.bridge.push(&Push::TalkGone { id });
     }
     /// The line that opens the session in a terminal, after letting go of it here.
@@ -244,6 +255,7 @@ impl Hosts {
         if t.state != TalkState::Idle { return Err(user("รอให้ทำเสร็จหรือกดหยุดก่อน แล้วค่อยย้ายไป terminal")); }
         if t.jobs.iter().any(Job::running) { return Err(user("ยังมีงานเบื้องหลังอยู่ รอให้จบหรือหยุดก่อน เพราะมันจะหยุดเมื่อย้าย")); }
         let line = accounts::own_command(&["resume", &t.account, &n, &t.folder]);
+        self.bridge.repin(|m| m.rename(id, &n));
         self.close(id);
         Ok(line)
     }
@@ -275,7 +287,7 @@ impl Hosts {
     fn apply(&self, id: &str, c: Change) {
         match c {
             // Also heard as a turn begins, which it does by itself for a message that came late in the last one.
-            Change::Native(n) => { if self.get(id).is_ok_and(|t| t.state == TalkState::Idle) { self.change(id, |t| t.state = TalkState::Working); }
+            Change::Native(n) => { if self.get(id).is_ok_and(|t| t.state == TalkState::Idle) { self.change(id, |t| { t.state = TalkState::Working; t.needs = None; }); }
                 let new = self.get(id).is_ok_and(|t| t.native.as_ref() != Some(&n) || t.fork_from.is_some()); if new { self.change(id, |t| { t.native = Some(n); t.fork_from = None; }); self.save(); } }
             Change::Item(i) => self.item(id, i),
             Change::Ended(tool, out, ok) => self.ended(id, &tool, &out, ok),
@@ -300,8 +312,19 @@ impl Hosts {
     fn over(&self, id: &str, why: Option<String>) {
         let open: Vec<Item> = self.all.lock().unwrap().get(id).and_then(|l| Some((l, l.items.as_ref()?))).map(|(l, i)| i.iter().filter(|i| i.state == StepState::Running && !l.talk.jobs.iter().any(|j| j.running() && j.id == i.id)).cloned().collect()).unwrap_or_default();
         for i in open { self.item(id, Item { state: StepState::Failed, ..i }); }
-        if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.words.clear(); }
-        self.change(id, |t| { t.state = TalkState::Idle; t.doing = None; t.pending.clear(); t.error = why; t.last_at = now(); });
+        let (mut halted, mut asked) = (false, false);
+        if let Some(l) = self.all.lock().unwrap().get_mut(id) {
+            l.words.clear();
+            halted = std::mem::take(&mut l.halted);
+            asked = l.items.iter().flatten().rev().take_while(|i| i.kind != ItemKind::User).find(|i| i.kind == ItemKind::Text).is_some_and(|i| asks(&i.text));
+        }
+        self.change(id, |t| {
+            t.needs = if why.is_some() { Some(Needs::Error) } else if halted { None } else if asked { Some(Needs::Answer) }
+                else if t.mode == Mode::Plan && t.agent == Agent::Codex { Some(Needs::Plan) }
+                // With something still running beside it, it comes back by itself.
+                else if t.jobs.iter().any(Job::running) { None } else { Some(Needs::Look) };
+            t.state = TalkState::Idle; t.doing = None; t.pending.clear(); t.error = why; t.last_at = now();
+        });
     }
 
     async fn run(self: Arc<Self>, id: String, talk: Talk, mut rx: mpsc::UnboundedReceiver<Do>) {
@@ -310,7 +333,7 @@ impl Hosts {
         // They were children of the program that has just gone.
         self.change(&id, |t| { t.pid = None; for j in t.jobs.iter_mut().filter(|j| j.running()) { j.end(JobState::Stopped); } });
         let busy = self.get(&id).is_ok_and(|t| t.state != TalkState::Idle);
-        if let Err(e) = r { self.over(&id, Some(format!("{e:#}"))); } else if busy { self.over(&id, None); }
+        if let Err(e) = r { self.over(&id, Some(format!("{e:#}"))); } else if busy { self.over(&id, None); self.change(&id, |t| t.needs = Some(Needs::Cut)); self.save(); }
         // A message that came in as the program was leaving starts it again.
         rx.close();
         let mut late = vec![];

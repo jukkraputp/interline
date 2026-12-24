@@ -3,6 +3,7 @@
 //! The session belongs to the vendor's own app: that is where the person talks, approves and sees
 //! the work. A helper has nobody to ask, so it runs shut in: it reads, or it writes inside one
 //! folder without network. Whatever needs more than that is handed back to the session.
+use crate::marks::Marks;
 use crate::accounts;
 use crate::agents::{self, Turn, allowed_by_prefix};
 use crate::disk::{self, gb};
@@ -72,6 +73,7 @@ pub struct Bridge {
     /// Sessions whose line to here is open right now.
     here: Mutex<HashSet<String>>,
     natives: Mutex<Vec<Native>>,
+    marks: Mutex<Marks>,
     /// Sessions run from here, which the watcher leaves out.
     hosted: Mutex<Vec<Hosted>>,
     live: Mutex<HashMap<String, CancellationToken>>,
@@ -106,7 +108,7 @@ impl Bridge {
         for r in runs.iter_mut().filter(|r| r.closed_at.is_none()) { r.closed_at = Some(now()); } // one that is still open says so again
         let peaks: Vec<_> = asks.iter().rev().filter_map(|a| Some((a.agent.id(), a.peak_mb?))).collect();
         let settings = std::fs::read_to_string(at("bridge.yaml")).ok().and_then(|t| serde_yaml_ng::from_str(&t).ok()).unwrap_or_default();
-        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), natives: Mutex::default(), hosted: Mutex::default(), live: Mutex::default(), settings: Mutex::new(settings) })
+        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), natives: Mutex::default(), marks: Mutex::new(Marks::load()), hosted: Mutex::default(), live: Mutex::default(), settings: Mutex::new(settings) })
     }
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> { self.bus.subscribe() }
     pub fn push(&self, m: &Push) {
@@ -156,8 +158,25 @@ impl Bridge {
     /// Takes in what runs on this computer now, without the helpers started from here.
     pub fn see(&self, mut found: Vec<Native>) {
         { let (asks, hosted) = (self.asks.lock().unwrap(), self.hosted.lock().unwrap()); found.retain(|n| !hosted.iter().any(|h| h.native.as_ref() == Some(&n.id)) && !asks.iter().any(|a| a.session.as_ref() == Some(&n.id))); }
+        { let marks = self.marks.lock().unwrap(); for n in found.iter_mut().filter(|n| marks.settled(&n.id, n.said)) { n.needs = None; } }
         let mut known = self.natives.lock().unwrap();
         if *known != found { self.push(&Push::Sessions { sessions: &found }); *known = found; }
+    }
+    /// The person has dealt with what a session open elsewhere last said.
+    pub fn settle(&self, id: &str) {
+        let mut all = self.natives.lock().unwrap();
+        let Some(n) = all.iter_mut().find(|n| n.id == id && n.needs.is_some()) else { return };
+        n.needs = None;
+        self.marks.lock().unwrap().settle(id, n.said);
+        self.push(&Push::Sessions { sessions: &all });
+    }
+    pub fn pins(&self) -> Vec<String> { self.marks.lock().unwrap().pins.clone() }
+    pub fn pin(&self, id: &str, on: bool) { self.repin(|m| m.pin(id, on)); }
+    pub fn repin(&self, f: impl FnOnce(&mut Marks)) {
+        let mut m = self.marks.lock().unwrap();
+        let was = m.pins.clone();
+        f(&mut m);
+        if m.pins != was { self.push(&Push::Pins { pins: &m.pins }); }
     }
     pub fn settings(&self) -> Settings { self.settings.lock().unwrap().clone() }
     pub fn set_settings(&self, s: Settings) -> Result<()> {

@@ -14,6 +14,8 @@ import { createInterface } from 'node:readline';
 import { fakeModels } from './fake-models.mjs';
 import { fakeOauth } from './fake-oauth.mjs';
 import { quoteMarks } from '../web/src/marks.ts';
+import { pieces } from '../web/src/links.ts';
+import { back, level, newLine, outgoing, shown, space, toggle } from '../web/src/list.ts';
 
 const CLAUDE = process.env.INTERLINE_CLAUDE_BIN ?? 'claude', CODEX = process.env.INTERLINE_CODEX_BIN ?? 'codex';
 const BIN = process.env.INTERLINE_BIN ?? join(import.meta.dirname, '../target/debug/interline');
@@ -960,6 +962,54 @@ test('diagrams: names in Thai are written the way Mermaid can read', () => {
     'flowchart LR\n  subgraph th1["ฝั่งเรา"]\n    th2["ดี"] -- ไม่ --> th3["มี"]\n  end\n  th2 -->|ที่| x[เริ่ม]\n  style th2 fill:#fff');
   assert.equal(quoteMarks('classDiagram\n  class ร้านค้า {\n    +ชื่อ: string\n  }\n  ร้านค้า --> A : ให้'), 'classDiagram\n  class `ร้านค้า` {\n    +ชื่อ: string\n  }\n  `ร้านค้า` --> A : ให้');
   assert.equal(quoteMarks('flowchart LR\n  a --> b'), null); assert.equal(quoteMarks('pie\n  "ที่" : 1'), null);
+});
+
+it('links: finds addresses in what agents write, and nothing that is not one', () => {
+  const urls = (t) => { const p = pieces(t); assert.equal(p.map((x) => x.url ?? x).join(''), t, 'nothing is lost'); return p.filter((x) => x.url).map((x) => x.url); };
+  assert.deepEqual(urls('See https://a.b/c?d=1&e=2#f. Or (http://localhost:5173/)!'), ['https://a.b/c?d=1&e=2#f', 'http://localhost:5173/']);
+  assert.deepEqual(urls('https://en.wikipedia.org/wiki/Rust_(language), https://a.bเปิดดูได้'), ['https://en.wikipedia.org/wiki/Rust_(language)', 'https://a.b']);
+  assert.deepEqual(urls('javascript:alert(1) file:///etc/passwd https:// a.b/c data:text/html,x'), []);
+});
+
+it('lists: a dash becomes a point, goes on, moves in and out, and ends', () => {
+  // "|" is the caret, or both ends of a selection.
+  const on = (f, t, ...more) => { const a = t.indexOf('|'), b = t.lastIndexOf('|'), v = t.replaceAll('|', ''), e = f(v, a, a === b ? a : b - 1, ...more); if (!e) return null; const n = v.slice(0, e.from) + e.text + v.slice(e.to), [x, y] = e.at; return n.slice(0, x) + (x === y ? '|' : `|${n.slice(x, y)}|`) + n.slice(y); };
+  assert.equal(on(space, 'a\n  -|'), 'a\n  • |'); assert.equal(on(space, 'a -|'), null);
+  assert.equal(on(newLine, '• one|'), '• one\n• |'); assert.equal(on(newLine, '• one| two'), '• one\n• | two'); assert.equal(on(newLine, '9. nine|'), '9. nine\n10. |'); assert.equal(on(newLine, 'plain|'), null); assert.equal(on(newLine, '|• one'), null);
+  assert.equal(on(newLine, '• a\n  • |'), '• a\n• |'); assert.equal(on(newLine, '• a\n• |\nb'), '• a\n|\nb');
+  assert.equal(on(back, '• |one'), '|one'); assert.equal(on(back, '• o|ne'), null);
+  assert.equal(on(level, '• a\n• b|', false), '• a\n  • b|'); assert.equal(on(level, '  • b|', true), '• b|'); assert.equal(on(level, 'b|', false), null);
+  assert.equal(on(toggle, '|a\n\nb|'), '|• a\n\n• b|'); assert.equal(on(toggle, '|• a\n• b|'), '|a\nb|'); assert.equal(on(toggle, '|'), '• |'); assert.equal(on(toggle, 'ab|c'), '• ab|c');
+  assert.equal(outgoing('• a\n  • b\nx • y'), '- a\n  - b\nx • y'); assert.equal(shown('- a\n--- \na - b'), '• a\n--- \na - b');
+});
+
+it('says which sessions wait for the person, and why, until they are dealt with', async () => {
+  const run = async (agent, reply, more = {}) => { models.brain = () => reply; const { id } = await api('POST', 'talks', { agent, folder: repo, text: 'go', ...more }); await settled(id); return id; };
+  const needs = async (id) => (await talk(id)).needs;
+  const asked = await run('claude', { text: 'Two ways to do it.\n\nWhich one do you want?\n\n1. A\n2. B' }), done = await run('codex', { text: 'All done.' }), plan = await run('codex', { text: 'First this, then that.' }, { mode: 'plan' });
+  assert.deepEqual([await needs(asked), await needs(done), await needs(plan)], ['answer', 'look', 'plan']);
+  // Looking is enough for one that is only done. A question stays until it is answered or put aside.
+  for (const id of [asked, done]) await api('POST', `talks/${id}/seen`, {});
+  assert.deepEqual([await needs(asked), await needs(done)], ['answer', null]);
+  await quit(app); [app, port] = await start();
+  assert.equal(await needs(asked), 'answer', 'kept over a restart');
+  models.brain = () => ({ text: 'Fine, A it is.' }); await api('POST', `talks/${asked}/send`, { text: 'A' }); assert.equal((await settled(asked)).needs, 'look');
+  await api('POST', `talks/${plan}/seen`, { all: true }); assert.equal(await needs(plan), null);
+  // One that the person stopped waits for nothing.
+  models.brain = () => new Promise((ok) => setTimeout(() => ok({ text: 'late?' }), 15_000));
+  await api('POST', `talks/${done}/send`, { text: 'more' }); await wait(1500); await api('POST', `talks/${done}/stop`, {}); assert.equal((await settled(done)).needs, null);
+  for (const id of [asked, done, plan]) await api('DELETE', `talks/${id}`, {});
+});
+
+it('keeps pinned sessions, in order, for as long as they are here', async () => {
+  const pins = async () => (await api('GET', 'state')).pins, ids = [];
+  for (const text of ['one', 'two']) { const { id } = await api('POST', 'talks', { agent: 'claude', folder: repo, text }); await settled(id); ids.push(id); }
+  for (const id of [...ids].reverse()) await api('PUT', `pins/${id}`, { on: true });
+  await quit(app); [app, port] = await start();
+  assert.deepEqual(await pins(), [ids[1], ids[0]]);
+  // Moved to a terminal it goes on under the CLI's own name for it.
+  const { native } = await talk(ids[1]); await api('POST', `talks/${ids[1]}/terminal`, {}); assert.deepEqual(await pins(), [native, ids[0]]);
+  await api('DELETE', `talks/${ids[0]}`, {}); await api('PUT', `pins/${native}`, { on: false }); assert.deepEqual(await pins(), []);
 });
 
 it('shows what goes on beside the conversation, stops one thing at a time, and stays open for it', async () => {
