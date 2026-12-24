@@ -200,13 +200,13 @@ function Out({ a, me, steps }: { a: Ask; me: Agent; steps: Step[] }) {
   const long = rest.join('').trim() || first.length > 140;
   return (
     <Stop at={a.startedAt}>
-      <p>{full(me)} ส่งงานให้<b>ผู้ช่วย {full(a.agent)}</b>{role && <> ในบทบาท <b>{role}</b></>}{step && <> สำหรับ step <b>{step.title}</b></>}</p>
+      <p>{full(me)} {a.to ? <>ส่งข้อความถึง <a href={`#/s/${a.to}`}>{state.talks.find((t) => t.id === a.to)?.title ?? 'session ที่ปิดไปแล้ว'}</a></> : <>ส่งงานให้<b>ผู้ช่วย {full(a.agent)}</b></>}{role && <> ในบทบาท <b>{role}</b></>}{step && <> สำหรับ step <b>{step.title}</b></>}</p>
       <p className="job">{first.length > 140 ? `${first.slice(0, 139)}…` : first}</p>
-      <small>{[a.access === 'write' ? 'แก้ไฟล์ได้' : 'อ่านอย่างเดียว', state.accounts.filter((x) => x.agent === a.agent).length > 1 && state.accounts.find((x) => x.id === a.account)?.label, a.model].filter(Boolean).join(', ')}</small>
+      <small>{[a.to ? 'ข้อความถึง session ที่เปิดอยู่' : a.access === 'write' ? 'แก้ไฟล์ได้' : 'อ่านอย่างเดียว', state.accounts.filter((x) => x.agent === a.agent).length > 1 && state.accounts.find((x) => x.id === a.account)?.label, a.model].filter(Boolean).join(', ')}</small>
       {isBusy(a) && <div className="doing" role="status">
         <span><b>{a.status === 'queued' ? 'รอคิว' : 'ตอนนี้'}</b> {a.activity || 'กำลังเริ่ม'}</span>
         <small>{[took(a.startedAt, Date.now()), now && ram(now.currentMb)].filter(Boolean).join(', ')}</small>
-        <span className="row">{a.status === 'queued' && <Action run={() => api('POST', `asks/${a.id}/start`, {}).catch(fail)}>เริ่มเลย ไม่ต้องรอ</Action>}<Action run={() => api('POST', `asks/${a.id}/stop`, {}).catch(fail)}>หยุด</Action></span>
+        <span className="row">{a.status === 'queued' && !a.to && <Action run={() => api('POST', `asks/${a.id}/start`, {}).catch(fail)}>เริ่มเลย ไม่ต้องรอ</Action>}<Action run={() => api('POST', `asks/${a.id}/stop`, {}).catch(fail)}>หยุด</Action></span>
       </div>}
       {long && <details className="more"><summary>อ่านโจทย์เต็ม</summary><div className="paper"><Markdown text={a.task} /></div></details>}
     </Stop>

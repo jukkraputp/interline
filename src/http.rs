@@ -127,6 +127,8 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/model", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.model(&id, body::<Pick>(&b)?.model)?; done() }))
         .route("/api/talks/{id}/effort", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.effort(&id, body::<Effort>(&b)?.effort)?; done() }))
         .route("/api/talks/{id}/go-on", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.go_on(&id, body::<On>(&b)?.on)?; done() }))
+        .route("/api/talks/{id}/title", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.rename(&id, &body::<Say>(&b)?.text)?; done() }))
+        .route("/api/talks/{id}/letters", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.letters(&id, body::<On>(&b)?.on)?; done() }))
         .route("/api/talks/{id}/helpers", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.helpers(&id, body::<Helpers>(&b)?.helpers)?; done() }))
         .route("/api/accounts/{id}/calls", get(|Seg(id): Seg<String>, Query(q): Q| async move { ok(calls::list(&accounts::get(&id)?, q.get("folder").map_or("", String::as_str)).await?) }))
         .route("/api/accounts/{id}/models", get(|Seg(id): Seg<String>| async move { ok(models::list(&accounts::get(&id)?).await?) }))

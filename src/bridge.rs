@@ -9,6 +9,7 @@ use crate::agents::{self, Turn, allowed_by_prefix};
 use crate::disk::{self, gb};
 use crate::error::{Stopped, user};
 use crate::git;
+use crate::host::{Hosts, letters};
 use crate::library;
 use crate::memory::{Memory, Request};
 use crate::paths::{at, user_home, write_atomic};
@@ -21,7 +22,7 @@ use serde_json::{Value, json};
 use std::collections::{HashSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -54,6 +55,8 @@ pub struct AskArgs {
     pub diff_from: Option<String>,
     pub step: Option<String>,
     #[serde(default)] pub isolated: bool,
+    /// Only for a message to an open session.
+    pub wait: Option<bool>,
 }
 /// The session a call came from.
 #[derive(Debug, Clone, Default)]
@@ -80,6 +83,10 @@ pub struct Bridge {
     hosted: Mutex<Vec<Hosted>>,
     live: Mutex<HashMap<String, CancellationToken>>,
     settings: Mutex<Settings>,
+    /// The sessions run from here, once they are loaded.
+    pub hosts: OnceLock<Weak<Hosts>>,
+    /// Which sessions wait for an answer of which.
+    waits: Mutex<Vec<(String, String)>>,
 }
 
 /// What a helper's turn can do to the outside: say what it is doing, and hit a wall.
@@ -110,7 +117,7 @@ impl Bridge {
         for r in runs.iter_mut().filter(|r| r.closed_at.is_none()) { r.closed_at = Some(now()); } // one that is still open says so again
         let peaks: Vec<_> = asks.iter().rev().filter_map(|a| Some((a.agent.id(), a.peak_mb?))).collect();
         let settings = std::fs::read_to_string(at("bridge.yaml")).ok().and_then(|t| serde_yaml_ng::from_str(&t).ok()).unwrap_or_default();
-        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), natives: Mutex::default(), marks: Mutex::new(Marks::load()), spent: Mutex::default(), hosted: Mutex::default(), live: Mutex::default(), settings: Mutex::new(settings) })
+        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), natives: Mutex::default(), marks: Mutex::new(Marks::load()), spent: Mutex::default(), hosted: Mutex::default(), live: Mutex::default(), hosts: OnceLock::new(), waits: Mutex::default(), settings: Mutex::new(settings) })
     }
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> { self.bus.subscribe() }
     pub fn push(&self, m: &Push) {
@@ -153,9 +160,11 @@ impl Bridge {
     }
     pub fn host(&self, all: Vec<Hosted>) { *self.hosted.lock().unwrap() = all; }
     /// Claude Code hands its environment on, so the call says which session it is. Codex names its own thread.
-    fn allowed(&self, c: &Caller) -> Option<Vec<String>> {
-        self.hosted.lock().unwrap().iter().find(|h| c.talk.as_ref() == Some(&h.talk) || (c.native.is_some() && c.native == h.native) || (c.pid != 0 && h.pid == Some(c.pid))).and_then(|h| h.helpers.clone())
+    fn caller(&self, c: &Caller) -> Option<Hosted> {
+        self.hosted.lock().unwrap().iter().find(|h| c.talk.as_ref() == Some(&h.talk) || (c.native.is_some() && c.native == h.native) || (c.pid != 0 && h.pid == Some(c.pid))).cloned()
     }
+    fn allowed(&self, c: &Caller) -> Option<Vec<String>> { self.caller(c)?.helpers }
+    fn hosts(&self) -> Option<Arc<Hosts>> { self.hosts.get()?.upgrade() }
     pub fn sessions(&self) -> Vec<Native> { self.natives.lock().unwrap().clone() }
     /// Takes in what runs on this computer now, without the helpers started from here.
     pub fn see(&self, mut found: Vec<Native>) {
@@ -210,7 +219,9 @@ impl Bridge {
         let lib = library::load(root.as_deref().map(Path::new));
         let Some(name) = a.name.filter(|n| !n.trim().is_empty()) else {
             let mine = self.allowed(c).map(|ids| match accounts::load() { Ok(all) => all.iter().filter(|a| ids.contains(&a.id)).map(|a| format!("{} ({}, {})", a.id, a.agent.name(), a.label)).collect::<Vec<_>>().join(", "), Err(_) => ids.join(", ") });
-            return Ok(playbook::list(&lib.pipelines, &lib.roles) + &mine.map(|m| format!("\n\nThe person lets this session call helpers only on: {}", if m.is_empty() { "none" } else { &m })).unwrap_or_default());
+            let open = self.hosts().map(|h| h.open_to_letters()).unwrap_or_default().iter().map(|t| format!("\n- {}: {} ({}, {}, {})", t.id, t.title, t.agent.name(), t.folder, if t.state == TalkState::Idle { "free" } else { "busy" })).collect::<String>();
+            let open = if open.is_empty() { open } else { format!("\n\nOpen sessions of the person's that take messages, for `session` of `ask`:{open}") };
+            return Ok(playbook::list(&lib.pipelines, &lib.roles) + &open + &mine.map(|m| format!("\n\nThe person lets this session call helpers only on: {}", if m.is_empty() { "none" } else { &m })).unwrap_or_default());
         };
         let want = name.trim().to_lowercase();
         let p = lib.pipelines.iter().find(|p| p.id == want || p.name.to_lowercase() == want).ok_or_else(|| user(format!("There is no playbook \"{name}\".\n{}", playbook::list(&lib.pipelines, &lib.roles))))?;
@@ -235,10 +246,13 @@ impl Bridge {
     /// Runs one job to its end. `tell` gets a line whenever the helper does something new.
     pub async fn ask(self: &Arc<Self>, from: &Account, c: &Caller, a: AskArgs, tell: mpsc::Sender<String>, stop: CancellationToken) -> Result<String> {
         if a.task.trim().is_empty() { return Err(user("`task` is empty.")); }
+        // A session that the person opened on Interline's page is not a helper: it is theirs, with its own folder, rights and conversation.
+        if let Some(s) = &a.session && !self.asks.lock().unwrap().iter().any(|x| x.session.as_ref() == Some(s)) && let Some(h) = self.hosts() && let Some(t) = h.find(s) { return self.send_on(&h, t, from, c, a, tell, stop).await; }
+        if a.wait.is_some() { return Err(user("`wait` is only for a message to an open session. A helper's report always comes back.")); }
         // Going on with an earlier helper means its account, and unless told otherwise its rights.
         let earlier = match &a.session {
             None => None,
-            Some(s) => Some(self.asks.lock().unwrap().iter().find(|x| x.session.as_ref() == Some(s)).cloned().ok_or_else(|| user(format!("No helper with session \"{s}\" is known. Leave `session` out to start a new one.")))?),
+            Some(s) => Some(self.asks.lock().unwrap().iter().find(|x| x.session.as_ref() == Some(s)).cloned().ok_or_else(|| user(format!("No helper with session \"{s}\" is known, and no session on Interline's page has that id. Leave `session` out to start a new helper. `playbook` without a name lists the open sessions that take messages.")))?),
         };
         let agent = earlier.as_ref().map(|e| e.agent).or(a.agent).unwrap_or(match from.agent { Agent::Claude => Agent::Codex, _ => Agent::Claude });
         let folder = Path::new(&a.folder).canonicalize().ok().filter(|p| Path::new(&a.folder).is_absolute() && p.is_dir()).ok_or_else(|| user("`folder` must be the absolute path of an existing folder."))?;
@@ -286,7 +300,7 @@ impl Bridge {
             let mut all = self.asks.lock().unwrap();
             all.push_front(Ask {
                 id: id.clone(), from: from.id.clone(), run: Some(c.run.clone()).filter(|r| !r.is_empty()), step: a.step.clone().map(|s| clip(s.trim(), 60)).filter(|s| !s.is_empty()), agent, account: account.id.clone(), role: role_id.clone(), model: a.model.clone(), access, folder: folder.to_string_lossy().into_owned(),
-                task: clip(a.task.trim(), 4000), status: AskStatus::Queued, activity: String::new(), output: String::new(), session: a.session.clone(), branch: None, changed: String::new(),
+                task: clip(a.task.trim(), 4000), status: AskStatus::Queued, activity: String::new(), output: String::new(), session: a.session.clone(), to: None, branch: None, changed: String::new(),
                 blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None,
             });
             all.truncate(KEPT);
@@ -309,6 +323,69 @@ impl Bridge {
         self.keep();
         r?;
         Ok(self.asks.lock().unwrap().iter().find(|x| x.id == id).map(report).unwrap_or_default())
+    }
+
+    /// Passes a message on to an open session, as what it is: from another agent.
+    #[allow(clippy::too_many_arguments)]
+    async fn send_on(self: &Arc<Self>, h: &Arc<Hosts>, t: Talk, from: &Account, c: &Caller, a: AskArgs, tell: mpsc::Sender<String>, stop: CancellationToken) -> Result<String> {
+        if a.access.is_some() || a.role.is_some() || a.model.is_some() || a.effort.is_some() || a.account.is_some() || a.diff_from.is_some() || a.isolated || a.agent.is_some_and(|x| x != t.agent) {
+            return Err(user("That is an open session of the person's, which keeps its own folder, rights and model. Give only `task`, `folder`, `session` and, if you like, `wait`."));
+        }
+        let me = self.caller(c);
+        if let Some(m) = &me {
+            if m.talk == t.id { return Err(user("That is this session itself.")); }
+            if m.helpers.as_ref().is_some_and(|ids| !ids.contains(&t.account)) { return Err(user(format!("The person does not let this session use the account \"{}\", which that session runs on.", t.account))); }
+            if h.is_guest(&m.talk) { return Err(user("What you are doing now was asked by another session, so you cannot send it on to a third. Answer here instead: your answer goes back to whoever asked.")); }
+        }
+        let wait = a.wait.unwrap_or(true);
+        let _waiting = {
+            let mut all = self.waits.lock().unwrap();
+            if all.iter().filter(|(_, to)| *to == t.id).count() >= 10 { return Err(user("Too many messages already wait for that session. Try again later.")); }
+            let who = me.as_ref().map_or_else(|| c.run.clone(), |m| m.talk.clone());
+            // Two that wait for each other would wait for ever.
+            let (mut next, mut seen) = (vec![t.id.clone()], HashSet::new());
+            while let Some(x) = next.pop() {
+                if x == who { return Err(user("That session is waiting for an answer of yours already, directly or through another one. Answer that first.")); }
+                if seen.insert(x.clone()) { next.extend(all.iter().filter(|(w, _)| *w == x).map(|(_, to)| to.clone())); }
+            }
+            all.push((who.clone(), t.id.clone()));
+            Waiting { bridge: self.clone(), pair: (who, t.id.clone()) }
+        };
+        let id = new_id();
+        self.asks.lock().unwrap().push_front(Ask { id: id.clone(), from: from.id.clone(), run: Some(c.run.clone()).filter(|r| !r.is_empty()), step: a.step.map(|s| clip(s.trim(), 60)).filter(|s| !s.is_empty()), agent: t.agent, account: t.account.clone(), role: None, model: None, access: Access::Read, folder: t.folder.clone(),
+            task: clip(a.task.trim(), 4000), status: AskStatus::Queued, activity: String::new(), output: String::new(), session: None, to: Some(t.id.clone()), branch: None, changed: String::new(), blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None });
+        self.asks.lock().unwrap().truncate(KEPT);
+        self.change_run(from, c, |r| r.used = true);
+        self.change(&id, |_| {});
+        // One that is not waited for outlives the call, and only the person takes it back.
+        let stop = if wait { stop } else { CancellationToken::new() };
+        self.live.lock().unwrap().insert(id.clone(), stop.clone());
+        let text = letters::wrap(&id, &format!("{} in {}", from.agent.name(), library::base_name(if c.cwd.is_empty() { &a.folder } else { &c.cwd })), &a.task);
+        let (there, arrived) = tokio::sync::oneshot::channel();
+        let work = {
+            let (me, h, to, id) = (self.clone(), h.clone(), t.id.clone(), id.clone());
+            async move {
+                let (_waiting, _closing) = (_waiting, Closing { bridge: me.clone(), id: id.clone() });
+                let last = Mutex::new(String::new());
+                let doing = |s: &str| { let mut l = last.lock().unwrap(); if *l != s { s.clone_into(&mut l); me.change(&id, |a| s.clone_into(&mut a.activity)); let _ = tell.try_send(s.into()); } };
+                let r = h.letter(&to, &text, wait, doing, || { me.change(&id, |a| { a.status = AskStatus::Running; a.started_at = now(); a.activity = "ส่งถึงแล้ว".into(); }); let _ = there.send(()); }, &stop).await;
+                me.change(&id, |x| {
+                    x.activity.clear();
+                    x.ended_at = Some(now());
+                    match &r { Ok(t) => { x.status = AskStatus::Done; x.output.clone_from(t); } Err(e) if e.is::<Stopped>() || stop.is_cancelled() => x.status = AskStatus::Stopped, Err(e) => { x.status = AskStatus::Failed; x.output = format!("{e:#}"); } }
+                });
+                me.keep();
+                r
+            }
+        };
+        let about = format!("the open session \"{}\" ({}, {})", t.title, t.agent.name(), t.id);
+        if wait { return Ok(format!("Answer from {about}:\n\n{}", work.await?)); }
+        let mut work = tokio::spawn(work);
+        tokio::select! {
+            r = &mut work => r?.map(|_| format!("Delivered to {about}.")),
+            _ = arrived => Ok(format!("Delivered to {about}. It works on it now, and its answer stays there. The person sees it on Interline's page.")),
+            () = tokio::time::sleep(Duration::from_secs(2)) => Ok(format!("In line for {about}, which is busy. It gets the message when it is free. If Interline is closed before that, the message is lost.")),
+        }
     }
 
     async fn carry_out(self: &Arc<Self>, j: Job<'_>, tell: mpsc::Sender<String>, stop: &CancellationToken) -> Result<String> {
@@ -386,6 +463,8 @@ struct Job<'a> {
     id: &'a str, folder: PathBuf, repo: Option<PathBuf>, project: Option<Project>, account: Account, access: Access, judge: bool, isolated: bool,
     model: Option<String>, effort: Option<String>, resume: Option<String>, system: String, prompt: String,
 }
+struct Waiting { bridge: Arc<Bridge>, pair: (String, String) }
+impl Drop for Waiting { fn drop(&mut self) { let mut all = self.bridge.waits.lock().unwrap(); if let Some(i) = all.iter().position(|p| *p == self.pair) { all.swap_remove(i); } } }
 struct Closing { bridge: Arc<Bridge>, id: String }
 impl Drop for Closing {
     fn drop(&mut self) {

@@ -94,9 +94,13 @@ impl Call {
     /// A call for a helper, which came through our own tool: which agent, and the job.
     fn helper(&self) -> Option<(String, String)> {
         let ours = self.input["ServerName"].as_str().is_some_and(|s| s == "interline") && self.input["ToolName"] == "ask" || [&self.name, &self.title].iter().any(|s| s.contains("mcp_interline_ask") || s.contains("mcp__interline__ask"));
-        let given = ["Arguments", "arguments", "args"].iter().map(|k| &self.input[*k]).find(|v| !v.is_null()).unwrap_or(&self.input);
-        let given = given.as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_else(|| given.clone());
+        let given = self.given();
         ours.then(|| (text(&given["agent"]), text(&given["task"])))
+    }
+    /// The arguments of a tool of an MCP server, which may be wrapped, or be text.
+    fn given(&self) -> Value {
+        let given = ["Arguments", "arguments", "args"].iter().map(|k| &self.input[*k]).find(|v| !v.is_null()).unwrap_or(&self.input);
+        given.as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_else(|| given.clone())
     }
     fn place(&self) -> String { if self.paths.is_empty() { self.title.clone() } else { self.paths.join(", ") } }
     fn step(&self, id: &str) -> Item {
@@ -112,7 +116,7 @@ impl Call {
     fn pending(&self, id: &str, options: &Value) -> Pending {
         let mut p = Pending { id: id.into(), kind: PendingKind::Tool, title: self.title.clone(), detail: arguments(&self.input), ..Pending::default() };
         let ways: Vec<&Value> = options.as_array().into_iter().flatten().filter(|o| o["kind"] == "allow_once").collect();
-        if let Some((agent, task)) = self.helper() { p.kind = PendingKind::Helper; (p.title, p.detail) = (agent, task); }
+        if let Some((agent, task)) = self.helper() { p.kind = PendingKind::Helper; (p.title, p.detail, p.why) = (agent, task, text(&self.given()["session"])); }
         else if self.kind == "switch_mode" { p.kind = PendingKind::Plan; p.title = "แผน".into(); p.detail = self.out.clone(); }
         // More than one way to say yes is a question.
         else if ways.len() > 1 {

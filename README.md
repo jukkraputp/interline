@@ -227,6 +227,14 @@ Interline never writes a key or token to disk or shows one. It reads the variabl
 
 Installing the bridge changes that CLI's settings: through `claude mcp add --scope user` for Claude, and by adding `[mcp_servers.interline]` to `config.toml` for Codex, whose earlier file is kept as `config.toml.before-interline`. The remove button undoes both.
 
+### Messages between open sessions
+
+A session that is open anywhere can write to one on Interline's page: `ask` with that session's id in `session`. The CLI's own id and the page's address work too. This is for a session that is more than a helper, such as one that keeps a queue of work.
+
+It is off until you switch it on for the session that receives: the menu with the people icon, รับข้อความจาก session อื่น, which then shows the id. The message says which agent it is from and that it is never your approval, permission or answer, and the page shows it apart from your own. What the session does with it goes by its own mode, so in Auto it acts on it without asking you.
+
+A message waits until the session is free. The sender gets the answer, or with `wait: false` hands the message over and goes on. Stopping the session also turns away what waits for it, and the line is lost if Interline is closed. A session that is doing something for another one cannot pass it on to a third, so messages do not go round in circles.
+
 ### AGY (Google's Antigravity)
 
 Install [agy](https://antigravity.google/docs/cli/install) 1.5.0 or later, sign in with `agy login`, then add Antigravity on the accounts page. After that you can open sessions of it here, and any session can call it in: "ask AGY to review this". Playbooks can name it with `agent: agy`.

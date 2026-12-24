@@ -2,7 +2,7 @@
  * One conversation, with its line beside it. The line belongs to the session's own CLI. When a job goes
  * to a helper it leaves the line in the helper's colour and comes back, where it happened in the talk.
  */
-import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, ExternalLink, Eye, FilePen, FileText, List, ListChecks, Pin, PinOff, Plus, Search, Slash, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
+import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, ExternalLink, Eye, FilePen, FileText, List, ListChecks, Pencil, Pin, PinOff, Plus, Search, Slash, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { matches, token, useCalls } from './calls.ts';
 import type { Agent, Ask, Call, Item, Mode, Native, Needs, Pending, Talk } from './types.ts';
@@ -23,12 +23,20 @@ export const MODES: [Mode, string][] = [['auto', 'Auto'], ['ask', 'ถามก�
 const isAgent = (s: string): s is Agent => s === 'claude' || s === 'codex' || s === 'agy';
 const other = (a: Agent): Agent => (a === 'claude' ? 'codex' : 'claude');
 
-function Head({ id, agent, account, title, folder, state, jobs, children }: { id: string; agent: Agent; account: string; title: string; folder: string; state: Talk['state']; jobs: number; children?: ReactNode }) {
+/** The name of a session, which can be changed where it stands. */
+function Name({ title, rename }: { title: string; rename: ((title: string) => Promise<unknown>) | undefined }) {
+  const { fail } = useApp(), [text, setText] = useState<string | null>(null), over = useRef(false);
+  if (!rename) return <h1>{title}</h1>;
+  if (text === null) return <h1><button type="button" className="name" title="เปลี่ยนชื่อ" onClick={() => { over.current = false; setText(title); }}><span>{title}</span><Pencil aria-hidden="true" /><span className="sr">, เปลี่ยนชื่อ</span></button></h1>;
+  const keep = () => { if (over.current) return; over.current = true; const t = text.trim(); setText(null); if (t && t !== title) void rename(t).catch(fail); };
+  return <form onSubmit={(e) => { e.preventDefault(); keep(); }}><input className="name-field" autoFocus aria-label="ชื่อ session" maxLength={100} value={text} onFocus={(e) => e.target.select()} onChange={(e) => setText(e.target.value)} onBlur={keep} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); over.current = true; setText(null); } }} /></form>;
+}
+function Head({ id, agent, account, title, folder, state, jobs, children, rename }: { rename?: (title: string) => Promise<unknown>; id: string; agent: Agent; account: string; title: string; folder: string; state: Talk['state']; jobs: number; children?: ReactNode }) {
   const place = usePlace(), { state: app, fail } = useApp(), pinned = app.pins.includes(id);
   const [tone, say] = state === 'waiting' ? ['waiting', 'รอคุณ'] : state === 'working' ? ['running', 'กำลังทำ'] : jobs ? ['running', `เบื้องหลัง ${jobs} งาน`] : ['stopped', 'ว่าง'];
   return (
     <header className="head">
-      <div className="what"><h1>{title}</h1><small title={folder}>{place(agent, account, folder)}</small></div>
+      <div className="what"><Name key={id} title={title} rename={rename} /><small title={folder}>{place(agent, account, folder)}</small></div>
       <span className={`status s-${tone}`} role="status">{say}</span>
       <Action className="quiet" run={() => api('PUT', `pins/${id}`, { on: !pinned }).catch(fail)}>{pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}<span className="button-text">{pinned ? 'เลิกปักหมุด' : 'ปักหมุด'}</span></Action>
       {children}
@@ -58,11 +66,11 @@ export function TalkPage({ id }: { id: string }) {
   const close = () => api('DELETE', `talks/${id}`).then(() => { keepDraft(id, ''); location.hash = '#/home'; toast(`ปิดแล้ว บทสนทนายังอยู่ใน ${cliName(talk.agent)}`); }, fail);
   return (
     <main className="session">
-      <Head id={id} agent={talk.agent} account={talk.account} title={talk.title} folder={talk.folder} state={standing(talk)} jobs={running(talk.jobs)}>
+      <Head rename={(text) => api('PUT', `talks/${id}/title`, { text })} id={id} agent={talk.agent} account={talk.account} title={talk.title} folder={talk.folder} state={standing(talk)} jobs={running(talk.jobs)}>
         <Elsewhere talk={talk} busy={busy} onTerminal={setLine} />
         {sure ? <Action className="danger" run={close}><X aria-hidden="true" /><span className="button-text">หยุดงานแล้วปิด</span></Action> : <button className="quiet" onClick={() => (busy ? setSure(true) : void close())}><X aria-hidden="true" /><span className="button-text">ปิด</span></button>}
       </Head>
-      <Conversation live agent={talk.agent} account={talk.account} folder={talk.folder} items={items} words={words} error={error} busy={talk.state === 'working'} waits={talk.state === 'waiting'} trouble={talk.full ? null : talk.error} mark={talk.pending[0]?.id} dock={<><Jobs jobs={talk.jobs} helpers={helpers} talk={id} agent={talk.agent} />{away ? <Away talk={talk} /> : <Dock key={id} talk={talk} />}</>} />
+      <Conversation live native={talk.native} agent={talk.agent} account={talk.account} folder={talk.folder} items={items} words={words} error={error} busy={talk.state === 'working'} waits={talk.state === 'waiting'} trouble={talk.full ? null : talk.error} mark={talk.pending[0]?.id} dock={<><Jobs jobs={talk.jobs} helpers={helpers} talk={id} agent={talk.agent} />{away ? <Away talk={talk} /> : <Dock key={id} talk={talk} />}</>} />
     </main>
   );
 }
@@ -111,7 +119,7 @@ export function NativePage({ id }: { id: string }) {
   return (
     <main className="session">
       <Head id={id} agent={s.agent} account={s.account} title={s.name ?? s.asked ?? 'session ใหม่'} folder={s.folder} state={n ? standing(s) : 'idle'} jobs={n ? running(s.jobs) : 0} />
-      <Conversation agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} trouble={null} mark={undefined} dock={<>
+      <Conversation native={id} agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} trouble={null} mark={undefined} dock={<>
         {n && <Jobs jobs={s.jobs} helpers={helpers} agent={s.agent} />}
         {n && s.state === 'idle' && s.needs && <Left why={s.needs} done={() => api('POST', `sessions/${id}/seen`, {}).catch(fail)} />}
         <div className="outside"><Eye aria-hidden="true" /><p>{n ? <>เปิดอยู่ใน terminal หรือแอพอื่น ที่นี่อ่านได้อย่างเดียว{standing(s) === 'waiting' && <b className="you"> ไปตอบที่หน้าต่างนั้น</b>}</> : 'session นี้ปิดไปแล้ว'}</p>{n && <Action className="primary" run={fork}>แยกมาทำต่อที่นี่</Action>}</div>
@@ -123,7 +131,7 @@ export function NativePage({ id }: { id: string }) {
 type Block = { kind: 'one'; item: Item } | { kind: 'steps'; items: Item[] } | { kind: 'ask'; item: Item; ask: Ask | undefined };
 /** Whether the person spoke last, so that what follows begins the agent's side. */
 const said = (b: Block | undefined) => !b || (b.kind === 'one' && b.item.kind === 'user');
-function Conversation({ agent, account, folder, items, words, error, busy, waits, trouble, mark, dock, live }: { live?: boolean; agent: Agent; account: string; folder: string; items: Item[] | null; words: string; error: string; busy: boolean; waits: boolean; trouble: string | null; mark: string | undefined; dock: ReactNode }) {
+function Conversation({ agent, account, folder, items, words, error, busy, waits, trouble, mark, dock, live, native }: { live?: boolean; /** The id its CLI knows it by. */ native?: string | null; agent: Agent; account: string; folder: string; items: Item[] | null; words: string; error: string; busy: boolean; waits: boolean; trouble: string | null; mark: string | undefined; dock: ReactNode }) {
   const { state } = useApp();
   const view = useRef<HTMLDivElement>(null), stuck = useRef(true);
   const [away, setAway] = useState(false);
@@ -132,11 +140,13 @@ function Conversation({ agent, account, folder, items, words, error, busy, waits
   // The space changes too, when a request appears over the message box or the window is resized.
   useEffect(() => { const v = view.current; if (!v) return; const o = new ResizeObserver(() => { if (stuck.current) down(); }); o.observe(v); return () => o.disconnect(); }, []);
 
+  // The same words may go out more than once, and from another session too. One that has only just been asked for has no job before it.
+  const mine = (a: Ask, item: Item) => { const from = state.runs.find((r) => r.id === a.run)?.native; return !(from && native && from !== native) && (item.state !== 'running' || a.startedAt > item.at - 5000); };
   const blocks: Block[] = [], taken = new Set<string>();
   for (const item of items ?? []) {
     const last = blocks.at(-1);
     if (item.kind === 'step' && item.tool === 'ask') {
-      const ask = state.asks.filter((a) => !taken.has(a.id) && a.from === account && a.task.trim() === item.text.trim()).sort((a, b) => Math.abs(a.startedAt - item.at) - Math.abs(b.startedAt - item.at))[0];
+      const ask = state.asks.filter((a) => !taken.has(a.id) && a.from === account && mine(a, item) && a.task.trim() === item.text.trim()).sort((a, b) => Math.abs(a.startedAt - item.at) - Math.abs(b.startedAt - item.at))[0];
       if (ask) taken.add(ask.id);
       blocks.push({ kind: 'ask', item, ask });
     } else if (item.kind === 'step') { if (last?.kind === 'steps') last.items.push(item); else blocks.push({ kind: 'steps', items: [item] }); }
@@ -153,7 +163,7 @@ function Conversation({ agent, account, folder, items, words, error, busy, waits
       <ol className={`talk c-${agent}${busy ? ' on' : ''}`}>
         {blocks.map((b, n) => { const mine = b.kind === 'one' && b.item.kind === 'user', opens = !mine && b.kind !== 'ask' && said(blocks[n - 1]); return b.kind === 'steps' ? <li key={b.items[0]!.id} className={opens ? 'opens' : ''}>{opens && <i className="node" />}<Steps items={b.items} folder={folder} waits={waits} /></li>
           : b.kind === 'ask' ? <Branch key={b.item.id} item={b.item} ask={b.ask} me={agent} />
-          : <li key={b.item.id} className={mine ? 'mine' : opens ? 'opens' : ''}>{opens && <i className="node" />}{b.item.kind === 'user' ? <><p className="said"><span className="sr">คุณ: </span><Linked text={points(b.item.text)} /></p></> : b.item.kind === 'note' ? <p className="note"><Linked text={b.item.text} /></p> : <Markdown text={b.item.text} />}</li>; })}
+          : <li key={b.item.id} className={mine ? 'mine' : opens ? 'opens' : ''}>{opens && <i className="node" />}{b.item.kind === 'user' ? <>{b.item.detail && <p className="sent-by">จาก {b.item.detail.replace(' in ', ' ใน ')} ไม่ใช่คุณ</p>}<p className={b.item.detail ? 'said theirs' : 'said'}>{!b.item.detail && <span className="sr">คุณ: </span>}<Linked text={points(b.item.text)} /></p></> : b.item.kind === 'note' ? <p className="note"><Linked text={b.item.text} /></p> : <Markdown text={b.item.text} />}</li>; })}
         {words && <li className={said(blocks.at(-1)) ? 'opens' : ''}>{said(blocks.at(-1)) && <i className="node" />}<Markdown text={words} /></li>}
         {now && <Now say={now} first={!words && said(blocks.at(-1))} since={live ? items?.findLast((i) => i.kind === 'user')?.at : undefined} mark={`${items?.length}${words.length}`} />}
         {trouble && <li><p className="alert" role="alert"><Linked text={trouble} /></p></li>}
@@ -213,9 +223,9 @@ function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent
       <span className={`way c-${agent}${live ? ' live' : ''}`} aria-hidden="true"><svg><defs><linearGradient id={`${hue}a`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="home-end" /><stop offset="1" className="away-end" /></linearGradient></defs><path d="M1.5 0C1.5 20 25.5 16 25.5 36" stroke={`url(#${hue}a)`} />{live && <path className="flow" pathLength={100} d="M1.5 0C1.5 20 25.5 16 25.5 36" />}</svg><i />{!live && <svg><defs><linearGradient id={`${hue}b`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="away-end" /><stop offset="1" className="home-end" /></linearGradient></defs><path d="M25.5 0C25.5 20 1.5 16 1.5 36" stroke={`url(#${hue}b)`} /></svg>}</span>
       <i className={`node c-${agent}${live ? ' live' : ' full'}`} />
       <div>
-        <p><b>{cliName(agent)}</b> มาช่วย{role && <> ในบทบาท {role}</>}{pass !== null && !live && <> <span className={`status s-${pass ? 'done' : 'failed'}`}>{pass ? 'ผ่าน' : 'ไม่ผ่าน'}</span></>}</p>
+        <p>{ask?.to ? <>ส่งข้อความถึง <a href={`#/s/${ask.to}`}>{state.talks.find((t) => t.id === ask.to)?.title ?? 'session ที่ปิดไปแล้ว'}</a></> : <><b>{cliName(agent)}</b> มาช่วย</>}{role && <> ในบทบาท {role}</>}{pass !== null && !live && <> <span className={`status s-${pass ? 'done' : 'failed'}`}>{pass ? 'ผ่าน' : 'ไม่ผ่าน'}</span></>}</p>
         <p className="clamp">{item.text}</p>
-        {live ? <><small role="status">{ask ? `${ask.activity || 'กำลังเริ่ม'}` : 'รอให้เริ่ม'}</small>{ask && <div className="row"><small>{[took(ask.startedAt, Date.now()), now && ram(now.currentMb)].filter(Boolean).join(', ')}</small><Action className="quiet" run={() => api('POST', `asks/${ask.id}/stop`, {}).catch(fail)}>หยุดผู้ช่วย</Action></div>}</>
+        {live ? <><small role="status">{ask ? `${ask.activity || 'กำลังเริ่ม'}` : 'รอให้เริ่ม'}</small>{ask && <div className="row"><small>{[took(ask.startedAt, Date.now()), now && ram(now.currentMb)].filter(Boolean).join(', ')}</small><Action className="quiet" run={() => api('POST', `asks/${ask.id}/stop`, {}).catch(fail)}>{ask.to ? 'เลิกรอ' : 'หยุดผู้ช่วย'}</Action></div>}</>
           : <>
             {over && <p className="bad">{ask?.status === 'stopped' ? 'ถูกหยุดกลางทาง' : 'ทำไม่สำเร็จ'}</p>}
             {report && <details className="more"><summary>{said || 'อ่านรายงาน'}</summary><div className="paper"><Markdown text={report} />{files > 0 && <pre>{ask!.changed.trim()}</pre>}</div></details>}
@@ -253,7 +263,7 @@ function Dock({ talk }: { talk: Talk }) {
         <div className="row tools">
         <ModePick value={talk.mode} onPick={(mode) => { void api('PUT', `talks/${talk.id}/mode`, { mode }).catch(fail); }} />
         <ModelPick up account={talk.account} value={talk.model} using={talk.using} effort={talk.effort} usingEffort={talk.usingEffort} onPick={(m, e) => { if (m) void api('PUT', `talks/${talk.id}/model`, { model: m }).then(() => (e === talk.effort ? undefined : think(e))).catch(fail); }} onEffort={(e) => void think(e).catch(fail)} />
-        <AccountPick up agent={talk.agent} own={talk.account} helpers={talk.helpers} onHelpers={(helpers) => { void api('PUT', `talks/${talk.id}/helpers`, { helpers }).catch(fail); }} />
+        <AccountPick up letters={{ id: talk.id, on: talk.letters, set: (on) => { void api('PUT', `talks/${talk.id}/letters`, { on }).catch(fail); } }} agent={talk.agent} own={talk.account} helpers={talk.helpers} onHelpers={(helpers) => { void api('PUT', `talks/${talk.id}/helpers`, { helpers }).catch(fail); }} />
         </div>
         {busy && <Action run={stop}><Square aria-hidden="true" />หยุด <kbd>Esc</kbd></Action>}
         <button className="primary send" disabled={!text.trim()} aria-label="ส่ง"><ArrowUp aria-hidden="true" /></button>
@@ -335,6 +345,8 @@ export function Words({ value, onChange, onSend, label, placeholder, rows = 1, g
 
 /** The one thing that needs the person, with everything needed to decide on it. */
 function Decide({ p, talk, more, answer }: { p: Pending; talk: Talk; more: number; answer: (a: object) => Promise<unknown> }) {
+  // A call with a session of this page is a message to it, not a job for a helper.
+  const { state } = useApp(), room = p.kind === 'helper' ? state.talks.find((t) => p.why && [t.id, t.native].includes(p.why.split('/').at(-1)!)) : undefined;
   const who = cliName(talk.agent), rest = more > 0 && <em> และอีก {more} อย่างรออยู่</em>;
   const short = (s: string) => s.split(`${talk.folder}/`).join('');
   if (p.kind === 'question') return <Questions p={p} who={who} answer={answer} />;
@@ -345,10 +357,10 @@ function Decide({ p, talk, more, answer }: { p: Pending; talk: Talk; more: numbe
       <div className="row"><Action className="primary" run={() => answer({ yes: true, mode: 'edit' })}>เริ่มทำ แก้ไฟล์ได้เลย</Action><Action run={() => answer({ yes: true, mode: 'auto' })}>เริ่มทำแบบ Auto</Action><Action run={() => answer({ yes: true, mode: 'ask' })}>เริ่มทำ แต่ถามก่อน</Action></div>
     </section>
   );
-  const what = { command: 'ขอรันคำสั่ง', edit: `ขอแก้ ${short(p.title)}`, helper: `ขอส่งงานให้ ${cliName(isAgent(p.title) ? p.title : other(talk.agent))}`, tool: `ขอใช้ ${p.title}` }[p.kind];
+  const what = { command: 'ขอรันคำสั่ง', edit: `ขอแก้ ${short(p.title)}`, helper: room ? `ขอส่งข้อความถึง session "${room.title}"` : `ขอส่งงานให้ ${cliName(isAgent(p.title) ? p.title : other(talk.agent))}`, tool: `ขอใช้ ${p.title}` }[p.kind];
   return (
     <section className="decide" aria-label="คำขอรอคุณ">
-      <div><h2>{who} {what}{rest}</h2>{p.why && !p.title.endsWith(p.why) && <small>{p.why}</small>}</div>
+      <div><h2>{who} {what}{rest}</h2>{p.why && !room && !p.title.endsWith(p.why) && <small>{p.why}</small>}</div>
       {p.kind === 'command' ? <pre className="box">{short(p.title)}</pre> : p.kind === 'edit' ? p.detail && <Diff text={p.detail} /> : p.detail && <pre className="box">{p.detail}</pre>}
       <div className="row">
         <Action className="primary" run={() => answer({ yes: true })}>อนุญาต</Action>

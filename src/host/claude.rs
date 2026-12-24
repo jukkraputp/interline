@@ -208,7 +208,7 @@ fn pending(id: &str, r: &Value) -> Pending {
         }
         "ExitPlanMode" => { p.kind = PendingKind::Plan; p.title = "แผน".into(); p.detail = s("plan"); p.always = None; }
         "AskUserQuestion" => { p.kind = PendingKind::Question; p.always = None; p.questions = i["questions"].as_array().into_iter().flatten().map(question).collect(); }
-        n if n.starts_with("mcp__interline__ask") => { p.kind = PendingKind::Helper; p.title = s("agent"); p.detail = s("task"); }
+        n if n.starts_with("mcp__interline__ask") => { p.kind = PendingKind::Helper; p.title = s("agent"); p.detail = s("task"); p.why = s("session"); }
         n => { p.title = n.strip_prefix("mcp__").map_or_else(|| n.to_string(), |x| x.replace("__", " ")); p.detail = super::history::arguments(i); }
     }
     p

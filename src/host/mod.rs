@@ -6,6 +6,7 @@ pub mod calls;
 mod claude;
 mod codex;
 pub mod history;
+pub mod letters;
 pub mod line;
 pub mod models;
 
@@ -99,7 +100,10 @@ trait Driver: Send {
 }
 
 enum Do { Send(String), Stop, Answer(Answer), Mode(Mode), Model(String), Effort(Option<String>), StopJob(String), Close }
-struct Live { talk: Talk, items: Option<VecDeque<Item>>, words: String, printed: HashMap<String, String>, /** The person has told it to stop. */ halted: bool, tx: Option<mpsc::UnboundedSender<Do>> }
+struct Live { talk: Talk, items: Option<VecDeque<Item>>, words: String, printed: HashMap<String, String>, /** The person has told it to stop. */ halted: bool, tx: Option<mpsc::UnboundedSender<Do>>,
+    /// Another session asked for what it does now. How many turns have ended, how often the person stopped it, and the line of messages for it.
+    guest: bool, turns: u64, stops: u64, line: Arc<tokio::sync::Mutex<()>> }
+impl Live { fn new(talk: Talk, items: Option<VecDeque<Item>>) -> Live { Live { talk, items, words: String::new(), printed: HashMap::new(), halted: false, tx: None, guest: false, turns: 0, stops: 0, line: Arc::default() } } }
 pub struct Hosts { bridge: Arc<Bridge>, all: Mutex<HashMap<String, Live>> }
 
 #[derive(Deserialize)]
@@ -111,9 +115,10 @@ const NO_FOLDER: &str = "no-folder";
 impl Hosts {
     pub fn new(bridge: Arc<Bridge>) -> Arc<Hosts> {
         let old: Vec<Talk> = std::fs::read_to_string(at("talks.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let all = old.into_iter().map(|t| (t.id.clone(), Live { talk: Talk { state: TalkState::Idle, pending: vec![], ..t }, items: None, words: String::new(), printed: HashMap::new(), halted: false, tx: None })).collect();
+        let all = old.into_iter().map(|t| (t.id.clone(), Live::new(Talk { state: TalkState::Idle, pending: vec![], ..t }, None))).collect();
         let h = Arc::new(Hosts { bridge, all: Mutex::new(all) });
         h.tell_natives();
+        let _ = h.bridge.hosts.set(Arc::downgrade(&h));
         h
     }
     pub fn list(&self) -> Vec<Talk> {
@@ -180,10 +185,10 @@ impl Hosts {
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, created_at: now(), last_at: now() };
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, letters: false, created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
-        self.all.lock().unwrap().insert(id.clone(), Live { talk, items, words: String::new(), printed: HashMap::new(), halted: false, tx: None });
+        self.all.lock().unwrap().insert(id.clone(), Live::new(talk, items));
         self.save();
         id
     }
@@ -211,7 +216,7 @@ impl Hosts {
         self.read(id)?; // brings the earlier conversation in before the first new line
         self.item(id, Item::user(&text));
         self.change(id, |t| { t.state = TalkState::Working; t.error = None; t.needs = None; t.suggestion = None; t.full = None; });
-        if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.halted = false; }
+        if let Some(l) = self.all.lock().unwrap().get_mut(id) { (l.halted, l.guest) = (false, false); }
         self.hand(id, Do::Send(text))
     }
     /// Whether a session goes on by itself when its quota is back. It stays on the same account.
@@ -236,7 +241,7 @@ impl Hosts {
         }
     }
     pub fn stop(self: &Arc<Self>, id: &str) -> Result<()> {
-        if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.halted = true; }
+        if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.halted = true; l.stops += 1; }
         self.hand(id, Do::Stop)
     }
     /// The person has looked at what it did, or, with `all`, says that nothing is left to do about it.
@@ -250,6 +255,15 @@ impl Hosts {
         self.change(id, |t| { t.pending.retain(|p| p.id != a.id); if t.pending.is_empty() { t.state = TalkState::Working; }
             if let Some(m) = a.mode.filter(|_| a.yes) { t.mode = m; } });
         self.hand(id, Do::Answer(a))
+    }
+    /// Its name on this page. The CLI's own record keeps the one it has.
+    pub fn rename(&self, id: &str, title: &str) -> Result<()> {
+        let title = headline(title, 100);
+        if title.is_empty() { return Err(user("ชื่อว่างไม่ได้")); }
+        self.get(id)?;
+        self.change(id, |t| t.title = title);
+        self.save();
+        Ok(())
     }
     pub fn mode(self: &Arc<Self>, id: &str, m: Mode) -> Result<()> {
         self.get(id)?;
@@ -430,6 +444,7 @@ impl Hosts {
         let (mut halted, mut asked, always) = (false, false, self.bridge.settings().go_on);
         if let Some(l) = self.all.lock().unwrap().get_mut(id) {
             l.words.clear();
+            l.guest = false;
             halted = std::mem::take(&mut l.halted);
             asked = l.items.iter().flatten().rev().take_while(|i| i.kind != ItemKind::User).find(|i| i.kind == ItemKind::Text).is_some_and(|i| asks(&i.text));
         }
@@ -441,6 +456,8 @@ impl Hosts {
                 else if t.jobs.iter().any(Job::running) { None } else { Some(Needs::Look) };
             t.state = TalkState::Idle; t.doing = None; t.pending.clear(); t.error = why; t.last_at = now();
         });
+        // Last, so that whoever waits for the end finds all of it.
+        if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.turns += 1; }
     }
 
     async fn run(self: Arc<Self>, id: String, talk: Talk, mut rx: mpsc::UnboundedReceiver<Do>) {

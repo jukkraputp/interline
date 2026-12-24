@@ -104,7 +104,7 @@ export type AskStatus = 'queued' | 'running' | 'done' | 'failed' | 'stopped';
 /** One job that a session handed to a helper through the bridge. */
 export interface Ask {
   id: string; from: string; run?: string | null; step?: string | null; agent: Agent; account: string; role: string | null; model: string | null; access: Access; folder: string; task: string;
-  status: AskStatus; activity: string; output: string; session: string | null; branch: string | null; changed: string; blocked: string[];
+  status: AskStatus; activity: string; output: string; session: string | null; /** The session on this page that it was a message to. */ to?: string | null; branch: string | null; changed: string; blocked: string[];
   usage: { input: number; cached: number; output: number } | null; peakMb: number | null; startedAt: number; endedAt: number | null;
 }
 /** Something a session started and did not wait for. */
@@ -146,10 +146,10 @@ export interface Model { id: string; full: string; name: string; about: string; 
 export interface Level { id: string; about: string }
 /** A session run from this page. */
 export interface Talk {
-  id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; effort: string | null; usingEffort: string | null; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
+  id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; effort: string | null; usingEffort: string | null; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; /** Whether other sessions may send it messages. */ letters: boolean; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
   pending: Pending[]; doing: string | null; pid: number | null; jobs: Job[]; /** Handed to the maker's own app, and going on there. */ away: boolean; suggestion: string | null; needs: Needs | null; error: string | null; /** The quota ran out, and comes back then. */ full: number | null; /** Whether it goes on by itself then. null leaves that to the settings. */ goOn: boolean | null; createdAt: number; lastAt: number;
 }
-export interface Item { id: string; at: number; kind: 'user' | 'text' | 'step' | 'note'; text: string; tool: string; detail: string; output: string; state: 'running' | 'done' | 'failed' }
+export interface Item { id: string; at: number; kind: 'user' | 'text' | 'step' | 'note'; text: string; tool: string; /** For a message: who sent it, when that was not the person. */ detail: string; output: string; state: 'running' | 'done' | 'failed' }
 export interface Remote { agent: Agent; account: string; path?: string | null; spawn: 'same-dir' | 'worktree' }
 export interface RemoteStatus extends Remote { key: string; state: 'starting' | 'on' | 'you' | 'retrying'; detail: string; url: string | null; need: 'terminal' | 'account' | 'update' | null }
 export interface Habit { accounts: Partial<Record<Agent, string>>; helpers: string[] | null }

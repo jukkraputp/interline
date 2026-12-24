@@ -155,6 +155,8 @@ pub struct Ask {
     pub activity: String,
     pub output: String,
     pub session: Option<String>,
+    /// The session run from here that this was sent to, when it is a message and not a job for a helper.
+    #[serde(default)] pub to: Option<String>,
     /// Where an isolated job left its work.
     pub branch: Option<String>,
     pub changed: String,
@@ -300,6 +302,8 @@ pub struct Talk {
     #[serde(default)] pub full: Option<u64>,
     /// Whether it goes on by itself then. None leaves that to the settings.
     #[serde(default)] pub go_on: Option<bool>,
+    /// Whether other sessions may send it messages. Only the person switches this on.
+    #[serde(default)] pub letters: bool,
     pub created_at: u64,
     pub last_at: u64,
 }
@@ -341,7 +345,11 @@ pub struct Item {
 }
 impl Item {
     fn new(id: &str, kind: ItemKind, text: &str) -> Item { Item { id: id.into(), at: crate::bridge::now(), kind, text: text.into(), tool: String::new(), detail: String::new(), output: String::new(), state: StepState::Done } }
-    pub fn user(t: &str) -> Item { Item::new(&crate::bridge::new_id(), ItemKind::User, t) }
+    /// What was said to the session. `detail` is who said it when that was not the person.
+    pub fn user(t: &str) -> Item {
+        let (from, text) = crate::host::letters::unwrap(t).unwrap_or_else(|| (String::new(), t.into()));
+        Item { detail: from, ..Item::new(&crate::bridge::new_id(), ItemKind::User, &text) }
+    }
     pub fn text(id: &str, t: &str) -> Item { Item::new(id, ItemKind::Text, t) }
     pub fn note(id: &str, t: &str) -> Item { Item::new(id, ItemKind::Note, t) }
     pub fn step(id: &str, tool: &str, t: &str) -> Item { Item { tool: tool.into(), state: StepState::Running, ..Item::new(id, ItemKind::Step, t) } }
