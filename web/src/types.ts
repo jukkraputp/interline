@@ -118,7 +118,7 @@ export interface Run {
   playbook: { id: string; name: string; steps: Step[]; at: number } | null;
   marks: { step: string; at: number }[];
 }
-export type Mode = 'ask' | 'edit' | 'plan';
+export type Mode = 'ask' | 'edit' | 'auto' | 'plan';
 export interface Question { id: string; text: string; many: boolean; secret: boolean; options: { label: string; about: string }[] }
 /** Something a session waits for the person to decide. `always` is what "do not ask again" would cover. */
 export interface Pending { id: string; kind: 'command' | 'edit' | 'helper' | 'plan' | 'question' | 'tool'; title: string; detail: string; why: string; always: string | null; questions: Question[] }

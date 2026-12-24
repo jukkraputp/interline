@@ -889,3 +889,42 @@ it('signs in from the page, without a terminal window', async () => {
     assert.equal((await api('GET', `accounts/${paid.id}/status`, null, at)).loggedIn, true);
   } finally { oauth.close(); await quit(p); }
 });
+
+it('auto: goes on without asking, and leaves the risky part to each CLI\'s own check', async () => {
+  const bash = (command) => ({ call: ['Bash', { command, description: 'x' }] }), run = (cmd) => ({ call: ['exec_command', { cmd, sandbox_permissions: 'require_escalated', justification: 'needs to write' }] });
+  models.brain = (c) => (c.after ? { text: 'made it' } : bash('touch auto.txt'));
+  const { id } = await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'make a file', mode: 'auto' });
+  await settled(id);
+  assert.ok(existsSync(join(repo, 'auto.txt'))); assert.equal((await talk(id)).mode, 'auto');
+  // Where its check cannot run, Claude Code refuses, and says so on the page.
+  models.brain = (c) => (c.after ? { text: 'stopped' } : bash('git push --force origin main'));
+  await api('POST', `talks/${id}/send`, { text: 'push it' }); await settled(id);
+  assert.ok((await items(id)).some((i) => i.kind === 'note' && /safety check/.test(i.text)));
+  await api('DELETE', `talks/${id}`, {});
+
+  // Where it is switched off, the session asks instead, and the page does not go on saying auto.
+  const settings = join(claudeHome, 'settings.json');
+  writeFileSync(settings, '{"permissions":{"disableAutoMode":"disable"}}');
+  try {
+    models.brain = (c) => (c.after ? { text: 'made it' } : bash('touch asked.txt'));
+    const { id } = await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'make a file', mode: 'auto' });
+    const p = await asks(id, 'command');
+    assert.equal((await talk(id)).mode, 'ask'); assert.ok((await items(id)).some((i) => i.kind === 'note' && /auto/.test(i.text)));
+    await api('PUT', `talks/${id}/mode`, { mode: 'auto' });
+    await eventually(async () => (await talk(id)).mode === 'ask' && (await items(id)).filter((i) => i.kind === 'note').length === 2, 'a change is refused too');
+    await api('POST', `talks/${id}/answer`, { id: p.id, yes: false }); await settled(id); await api('DELETE', `talks/${id}`, {});
+  } finally { rmSync(settings); }
+
+  // Codex sends what goes past its sandbox to a reviewer of its own, which here is the same fake model.
+  let seen = 0;
+  const review = (c) => /risk/i.test(c.system) && !c.tools.includes('exec_command') || /outcome|risk_level/.test(c.body) && c.body.includes('"json_schema"');
+  for (const outcome of ['allow', 'deny']) {
+    models.brain = (c) => { if (review(c)) { seen++; return { json: { risk_level: outcome === 'allow' ? 'low' : 'high', user_authorization: 'high', outcome, rationale: 'because it is a test' } }; } return c.after ? { text: 'made it' } : run(`touch ${outcome}.txt`); };
+    const { id } = await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'make a file', mode: 'auto' });
+    await settled(id);
+    assert.equal(existsSync(join(repo, `${outcome}.txt`)), outcome === 'allow', JSON.stringify(await items(id)));
+    if (outcome === 'deny') assert.ok((await items(id)).some((i) => i.kind === 'note' && /because it is a test/.test(i.text)), JSON.stringify(await items(id)));
+    await api('DELETE', `talks/${id}`, {});
+  }
+  assert.equal(seen, 2);
+});

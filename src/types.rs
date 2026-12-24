@@ -210,7 +210,7 @@ pub struct Native {
 /// How freely a session run from here may act before it asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Mode { #[default] Ask, Edit, Plan }
+pub enum Mode { #[default] Ask, Edit, Auto, Plan }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TalkState { Working, Waiting, #[default] Idle }

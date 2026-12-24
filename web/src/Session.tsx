@@ -10,7 +10,7 @@ import { ModelPick } from './Models.tsx';
 import { api, useApp, useTalk, usePlace } from './api.ts';
 import { Action, Diff, Markdown, cliName, gist, ram, took } from './bits.tsx';
 
-export const MODES: [Mode, string][] = [['ask', 'ถามก่อนทุกครั้ง'], ['edit', 'แก้ไฟล์ได้เลย'], ['plan', 'วางแผนก่อน']];
+export const MODES: [Mode, string][] = [['ask', 'ถามก่อนทุกครั้ง'], ['edit', 'แก้ไฟล์ได้เลย'], ['auto', 'Auto'], ['plan', 'วางแผนก่อน']];
 const other = (a: Agent): Agent => (a === 'claude' ? 'codex' : 'claude');
 
 function Head({ agent, account, title, folder, state, children }: { agent: Agent; account: string; title: string; folder: string; state: Talk['state']; children?: ReactNode }) {
@@ -199,7 +199,7 @@ function Decide({ p, talk, more, answer }: { p: Pending; talk: Talk; more: numbe
     <section className="decide" aria-label="แผนรอคุณ">
       <h2>{who} เสนอแผน{rest}</h2>
       <div className="box"><Markdown text={p.detail} /></div>
-      <div className="row"><Action className="primary" run={() => answer({ yes: true, mode: 'edit' })}>เริ่มทำ แก้ไฟล์ได้เลย</Action><Action run={() => answer({ yes: true, mode: 'ask' })}>เริ่มทำ แต่ถามก่อน</Action></div>
+      <div className="row"><Action className="primary" run={() => answer({ yes: true, mode: 'edit' })}>เริ่มทำ แก้ไฟล์ได้เลย</Action><Action run={() => answer({ yes: true, mode: 'auto' })}>เริ่มทำแบบ Auto</Action><Action run={() => answer({ yes: true, mode: 'ask' })}>เริ่มทำ แต่ถามก่อน</Action></div>
     </section>
   );
   const what = { command: 'ขอรันคำสั่ง', edit: `ขอแก้ ${short(p.title)}`, helper: `ขอส่งงานให้ ${cliName(p.title === 'claude' || p.title === 'codex' ? p.title : other(talk.agent))}`, tool: `ขอใช้ ${p.title}` }[p.kind];
@@ -209,7 +209,7 @@ function Decide({ p, talk, more, answer }: { p: Pending; talk: Talk; more: numbe
       {p.kind === 'command' ? <pre className="box">{short(p.title)}</pre> : p.kind === 'edit' ? p.detail && <Diff text={p.detail} /> : p.detail && <pre className="box">{p.detail}</pre>}
       <div className="row">
         <Action className="primary" run={() => answer({ yes: true })}>อนุญาต</Action>
-        {p.kind === 'edit' && talk.mode !== 'edit' ? <Action run={() => answer({ yes: true, always: true, mode: 'edit' })}>อนุญาต และไม่ต้องถามเรื่องแก้ไฟล์อีก</Action> : p.always && <Action run={() => answer({ yes: true, always: true })}>อนุญาตตลอด session นี้</Action>}
+        {p.kind === 'edit' && talk.mode === 'ask' ? <Action run={() => answer({ yes: true, always: true, mode: 'edit' })}>อนุญาต และไม่ต้องถามเรื่องแก้ไฟล์อีก</Action> : p.always && <Action run={() => answer({ yes: true, always: true })}>อนุญาตตลอด session นี้</Action>}
         <Action run={() => answer({ yes: false })}>ไม่อนุญาต</Action>
         {p.always && p.kind !== 'edit' && <small>ตลอด session นี้ครอบคลุม {p.always}</small>}
       </div>

@@ -85,7 +85,10 @@ Press session ใหม่, pick Claude Code or Codex, a project and how freely 
 |---|---|---|
 | ถามก่อนทุกครั้ง (default) | Its usual permission rules | Read-only sandbox, asks to go beyond it |
 | แก้ไฟล์ได้เลย | Edits without asking, still asks for commands | May write in the project folder, asks to go beyond it |
+| Auto | Its auto mode: goes on by itself, with a check that stops risky steps | May write in the project folder. Codex's own reviewer (`auto_review`) decides on anything beyond it, in your place |
 | วางแผนก่อน | Plan mode | Read-only, answers with a plan |
+
+Auto does not ask you, and its check can be wrong, so use it where git can take you back. Claude Code offers auto on some plans and models. Where it does not, the session goes back to asking and says so. The checks use some extra quota.
 
 The people icon next to it sets the accounts for this session: the one it runs on, which stays the same once it has started, and those it may call helpers on. With none picked it does everything itself. A playbook cannot go past this.
 

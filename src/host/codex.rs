@@ -2,6 +2,7 @@
 use super::{Answer, Change, Driver};
 use crate::accounts::{bin, env_for};
 use crate::agents::{Say, unwrap_shell};
+use crate::bridge::new_id;
 use crate::proc;
 use crate::types::*;
 use serde_json::{Value, json};
@@ -24,7 +25,7 @@ pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
     let mut c = proc::command(bin(Agent::Codex), Path::new(&t.folder), &env_for(a));
     c.arg("app-server");
     // What it may touch goes with each turn. Asked for here, it would mark the folder as trusted in the person's settings.
-    let mut p = json!({ "cwd": t.folder, "sandbox": "read-only", "approvalPolicy": "on-request" });
+    let mut p = json!({ "cwd": t.folder, "sandbox": "read-only", "approvalPolicy": "on-request", "approvalsReviewer": "user" });
     if let Some(m) = &t.model { p["model"] = json!(m); }
     let method = match (&t.fork_from, &t.native) {
         (Some(n), _) => { p["threadId"] = json!(n); "thread/fork" }
@@ -48,11 +49,13 @@ impl Codex {
         let t = self.queue.drain(..).collect::<Vec<_>>().join("\n\n");
         self.said.insert(t.clone());
         self.turn = Some(String::new()); // its id comes with the answer
-        let policy = match self.mode { Mode::Edit => json!({ "type": "workspaceWrite", "writableRoots": [], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false }), _ => json!({ "type": "readOnly", "networkAccess": false }) };
+        let policy = match self.mode { Mode::Edit | Mode::Auto => json!({ "type": "workspaceWrite", "writableRoots": [], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false }), _ => json!({ "type": "readOnly", "networkAccess": false }) };
         let approval = if self.mode == Mode::Plan { "never" } else { "on-request" };
+        // Said every time: left out, Codex may choose the reviewer itself, and "ask first" has to mean the person.
+        let reviewer = if self.mode == Mode::Auto { "auto_review" } else { "user" };
         let t = if self.mode == Mode::Plan { format!("{t}\n\n(Plan only: look around and answer with a plan. Do not change anything yet.)") } else { t };
         self.said.insert(t.clone());
-        let mut p = json!({ "threadId": thread, "input": input(&t), "sandboxPolicy": policy, "approvalPolicy": approval });
+        let mut p = json!({ "threadId": thread, "input": input(&t), "sandboxPolicy": policy, "approvalPolicy": approval, "approvalsReviewer": reviewer });
         if let Some(m) = &self.model { p["model"] = json!(m); }
         self.ask(say, Sent::Turn, "turn/start", &p);
     }
@@ -164,6 +167,8 @@ impl Driver for Codex {
             (Some("item/completed"), _) => { self.asked.remove(p["item"]["id"].as_str().unwrap_or("")); self.item(&p["item"], true) }
             (Some("item/agentMessage/delta"), _) => vec![Change::Words(text(&p["delta"]))],
             (Some("serverRequest/resolved"), _) => { let id = p["requestId"].to_string(); self.asked.remove(&id); vec![Change::Unask(id)] }
+            (Some("item/autoApprovalReview/completed"), _) if p["review"]["status"] != "approved" => vec![Change::Item(Item::note(&new_id(), &if p["review"]["status"] == "denied" { format!("ตัวตรวจของ Codex ไม่ให้ทำ {}", text(&p["review"]["rationale"])) } else { "ตัวตรวจของ Codex ไม่ตอบ จึงไม่ได้ทำ".into() }))],
+            (Some("guardianWarning"), _) => vec![Change::Item(Item::note(&new_id(), &text(&p["message"])))],
             (Some("error"), _) => { self.last_error = text(&p["error"]["message"]); vec![] }
             (Some("turn/completed"), _) => {
                 self.turn = None;

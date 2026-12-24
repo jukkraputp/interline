@@ -43,6 +43,8 @@ pub enum Change {
     Mode(Mode),
     /// The model it runs on, by its full name.
     Using(String),
+    /// It will not work this way: the mode it goes on in, and why.
+    Refused(Mode, String),
     /// It would not change to another model: the one it stays with, and why.
     Kept(Option<String>, String),
     Done(Option<String>),
@@ -244,7 +246,8 @@ impl Hosts {
             Change::Words(w) => { if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.words.push_str(&w); } self.bridge.push(&Push::Words { talk: id, text: &w }); }
             Change::Ask(p) => self.change(id, |t| { t.pending.retain(|x| x.id != p.id); t.pending.push(p); t.state = TalkState::Waiting; }),
             Change::Unask(p) => self.change(id, |t| { t.pending.retain(|x| x.id != p); if t.pending.is_empty() && t.state == TalkState::Waiting { t.state = TalkState::Working; } }),
-            Change::Mode(m) => self.change(id, |t| t.mode = m),
+            Change::Mode(m) => { self.change(id, |t| t.mode = m); self.save(); }
+            Change::Refused(m, why) => { self.change(id, |t| t.mode = m); self.item(id, Item::note(&new_id(), &format!("ใช้โหมดนี้ไม่ได้ กลับไปเป็นแบบเดิมแล้ว: {why}"))); self.save(); }
             Change::Using(m) => if self.get(id).is_ok_and(|t| t.using.as_ref() != Some(&m)) { self.change(id, |t| t.using = Some(m)); },
             Change::Kept(m, why) => { self.change(id, |t| t.model = m); self.item(id, Item::note(&new_id(), &format!("เปลี่ยนโมเดลไม่ได้: {why}"))); self.save(); }
             Change::Done(why) => { self.over(id, why); self.save(); }

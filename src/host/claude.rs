@@ -15,9 +15,13 @@ struct Claude {
     asked: HashMap<String, Value>, stopped: bool,
     /// The model it was last known to take, and those asked for since, by request.
     model: Option<String>, wanted: HashMap<String, String>,
+    /// How it works now, as far as it has said, and what it was asked to change to, by request.
+    mode: Mode, asked_mode: Option<(String, Mode)>,
 }
 
-fn word(m: Mode) -> &'static str { match m { Mode::Ask => "default", Mode::Edit => "acceptEdits", Mode::Plan => "plan" } }
+fn word(m: Mode) -> &'static str { match m { Mode::Ask => "default", Mode::Edit => "acceptEdits", Mode::Auto => "auto", Mode::Plan => "plan" } }
+
+fn mode_of(w: &Value) -> Option<Mode> { [Mode::Ask, Mode::Edit, Mode::Auto, Mode::Plan].into_iter().find(|m| w == word(*m)) }
 
 pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
     let mut c = proc::command(bin(Agent::Claude), Path::new(&t.folder), &env_for(a));
@@ -28,7 +32,18 @@ pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
         _ => {}
     }
     if let Some(m) = &t.model { c.args(["--model", m]); }
-    (c, Box::new(Claude { asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new() }))
+    (c, Box::new(Claude { asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), mode: t.mode, asked_mode: None }))
+}
+impl Claude {
+    /// Takes note of the mode it says it is in. Auto is not for every account, model and setting, and then
+    /// Claude Code asks instead without a word about it.
+    fn works_in(&mut self, w: &Value) -> Vec<Change> {
+        let Some(m) = mode_of(w) else { return vec![] };
+        // An answer to a change that is still on its way says more than this does.
+        if m == self.mode || self.asked_mode.is_some() { return if self.asked_mode.is_some() { vec![] } else { vec![Change::Mode(m)] }; }
+        let from = std::mem::replace(&mut self.mode, m);
+        if from == Mode::Auto && m == Mode::Ask { vec![Change::Refused(m, "Claude Code ไม่เปิด auto ให้บัญชี โมเดล หรือการตั้งค่านี้".into())] } else { vec![Change::Mode(m)] }
+    }
 }
 fn control(say: &Say, request: &Value) -> String {
     let id = new_id();
@@ -40,7 +55,7 @@ impl Driver for Claude {
     fn begin(&mut self, _: &Say) {}
     fn send(&mut self, text: &str, say: &Say) { say.send(&json!({ "type": "user", "message": { "role": "user", "content": text }, "parent_tool_use_id": null, "session_id": "" })); }
     fn stop(&mut self, say: &Say) { self.stopped = true; control(say, &json!({ "subtype": "interrupt" })); }
-    fn mode(&mut self, m: Mode, say: &Say) { control(say, &json!({ "subtype": "set_permission_mode", "mode": word(m) })); }
+    fn mode(&mut self, m: Mode, say: &Say) { self.asked_mode = Some((control(say, &json!({ "subtype": "set_permission_mode", "mode": word(m) })), m)); }
     fn model(&mut self, m: &str, say: &Say) { let id = control(say, &json!({ "subtype": "set_model", "model": m })); self.wanted.insert(id, m.into()); }
     fn answer(&mut self, a: &Answer, say: &Say) {
         let Some(r) = self.asked.remove(&a.id) else { return };
@@ -52,7 +67,7 @@ impl Driver for Claude {
             let mut more: Vec<Value> = vec![];
             // Only for as long as this session lasts. Claude Code would also offer to write it to the project's settings.
             if a.always { more.extend(r["permission_suggestions"].as_array().into_iter().flatten().filter(|s| s["type"] == "addRules").cloned().map(|mut s| { s["destination"] = json!("session"); s })); }
-            if let Some(m) = a.mode { more.push(json!({ "type": "setMode", "mode": word(m), "destination": "session" })); }
+            if let Some(m) = a.mode { self.mode = m; more.push(json!({ "type": "setMode", "mode": word(m), "destination": "session" })); }
             let mut ok = json!({ "behavior": "allow", "updatedInput": input });
             if !more.is_empty() { ok["updatedPermissions"] = json!(more); }
             ok
@@ -65,9 +80,11 @@ impl Driver for Claude {
         let inner = !m["parent_tool_use_id"].is_null();
         match m["type"].as_str().unwrap_or_default() {
             "system" => match m["subtype"].as_str().unwrap_or_default() {
-                "init" => vec![Change::Native(text(&m["session_id"])), Change::Using(text(&m["model"]))],
+                "init" => { let mut c = vec![Change::Native(text(&m["session_id"])), Change::Using(text(&m["model"]))]; c.extend(self.works_in(&m["permissionMode"])); c }
                 "compact_boundary" => vec![Change::Item(Item::note(&new_id(), "ย่อบทสนทนาก่อนหน้าแล้ว เพื่อให้มีที่ทำงานต่อ"))],
-                "status" => match m["permissionMode"].as_str() { Some("default") => vec![Change::Mode(Mode::Ask)], Some("acceptEdits") => vec![Change::Mode(Mode::Edit)], Some("plan") => vec![Change::Mode(Mode::Plan)], _ => vec![] },
+                "status" => self.works_in(&m["permissionMode"]),
+                // Such as that nothing can check what it does here, so it will be told no instead.
+                "informational" if self.mode == Mode::Auto => vec![Change::Item(Item::note(&new_id(), &text(&m["content"])))],
                 _ => vec![],
             },
             "stream_event" if !inner && m["event"]["delta"]["type"] == "text_delta" => vec![Change::Words(text(&m["event"]["delta"]["text"]))],
@@ -80,6 +97,11 @@ impl Driver for Claude {
             }
             "control_response" => {
                 let r = &m["response"];
+                if let Some((_, to)) = self.asked_mode.take_if(|(id, _)| r["request_id"] == id.as_str()) {
+                    if r["subtype"] == "error" { return vec![Change::Refused(self.mode, text(&r["error"]))]; }
+                    self.mode = to;
+                    return vec![];
+                }
                 let Some(wanted) = r["request_id"].as_str().and_then(|i| self.wanted.remove(i)) else { return vec![] };
                 if r["subtype"] == "error" { return vec![Change::Kept(self.model.clone(), text(&r["error"]))]; }
                 self.model = Some(wanted);

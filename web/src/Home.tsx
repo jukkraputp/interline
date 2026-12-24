@@ -51,6 +51,7 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
           <button className="primary send push" disabled={!text.trim() || busy} aria-label="เริ่ม session"><ArrowUp aria-hidden="true" /></button>
         </div>
       </form>
+      {mode === 'auto' && <p className="hint">Auto ทำต่อเองโดยไม่ถาม และให้ตัวตรวจของ {cliName(agent)} กันสิ่งที่เสี่ยง ตัวตรวจพลาดได้ ใช้กับโปรเจกต์ที่ย้อนกลับด้วย git ได้</p>}
       {out && <p className="queued"><span>{used.label} {s.installed ? 'ยังใช้ไม่ได้ เพราะยังไม่ได้ล็อกอิน' : `ยังใช้ไม่ได้ เพราะไม่พบ ${cliName(agent)} ในเครื่อง`}</span><a className="button" href="#/accounts">ไปที่บัญชี</a></p>}
       {bare.length > 0 && !out && <p className="queued"><span>{bare.map(cliName).join(' กับ ')} ยังไม่ติดสะพาน จึงเรียกอีกฝั่งมาช่วยไม่ได้</span><a className="button" href="#/accounts">ไปติดสะพาน</a></p>}
       {open.length > 0 && <section><ul className="now">{open.map((x) => (
