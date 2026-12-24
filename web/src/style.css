@@ -109,6 +109,8 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .pop .option { display: flex; align-items: center; gap: 12px; min-height: 32px; cursor: pointer; font-size: .9375rem; }
 .pop.up { inset-block: auto calc(100% + 8px); } .pop > p { padding: 8px; }
 .pop > ul:first-child { margin-top: 0; } .pop li button > svg { margin-inline-start: auto; color: var(--link); } .picker .chev { width: 16px; height: 16px; }
+.pop .models > ul { margin-inline: -8px; margin-top: 0; max-height: none; overflow: visible; } .pop .pair label { padding-inline: 8px; }
+.picker > button .level { flex: none; color: var(--soft); font-weight: 400; }
 .pop ul { flex: 0 1 auto; min-height: 96px; max-height: 24rem; overflow-y: auto; margin-top: 8px; }
 .pop li button { width: 100%; justify-content: start; border: 0; background: none; border-radius: 4px; padding: 4px 8px; min-height: 48px; text-align: start; } .pop li button:hover, .pop li button:focus-visible { background: var(--sunk); }
 .pop li span { min-width: 0; } .pop li small { display: block; overflow: hidden; text-overflow: ellipsis; } .pop li button { white-space: normal; }
@@ -198,6 +200,7 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .checks { display: flex; flex-wrap: wrap; gap: 4px 20px; } .checks label, .check { display: flex; gap: 8px; align-items: center; font-size: .9375rem; }
 .alert { background: var(--bad-bg); color: var(--bad); padding: 12px 16px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; } .offline { margin: 16px 32px 0; }
 .md { display: grid; gap: 8px; overflow-wrap: anywhere; grid-template-columns: minmax(0, 1fr); }
+.md table { width: auto; min-width: min(100%, 24rem); } .md :is(th, td) { padding: 6px 16px 6px 0; vertical-align: top; min-width: 5rem; overflow-wrap: break-word; }
 .md pre { background: var(--sunk); padding: 12px; border-radius: 8px; } .md code { background: var(--sunk); padding: 1px 4px; border-radius: 4px; } .md .li { display: grid; grid-template-columns: 20px minmax(0, 1fr); }
 .steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
 .stepform { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; border-top: 1px solid var(--rule); padding-top: 20px; } .stepform > button { justify-self: start; } .stepform h2 { display: flex; align-items: center; gap: 8px; } .stepform h2::before { content: ''; width: 12px; height: 12px; border-radius: 50%; border: 3px solid var(--c, var(--shell)); } .stepform.b-codex h2::before { border-radius: 3px; }
@@ -220,8 +223,8 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 /* Diagrams. The drawing fits the column, and its own size is a press away. */
 .diagram { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; } .diagram .art { overflow-x: auto; background: var(--sunk); border-radius: 8px; padding: 16px; } .diagram .art svg { display: block; margin-inline: auto; height: auto; max-height: 70dvh; }
 .diagram figcaption { gap: 4px; } .diagram figcaption button { font-size: .875rem; }
-.full { width: calc(100vw - 32px); max-width: none; height: calc(100dvh - 32px); max-height: none; margin: auto; padding: 16px; border: 1px solid var(--rule); border-radius: 16px; background: var(--bg); color: var(--ink); } .full[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; } .full::backdrop { background: rgb(0 0 0 / .5); }
-.full form { justify-self: end; } .full .art { overflow: auto; display: grid; } .diagram .full .art svg { max-height: none; margin: auto; min-width: min(100%, 60rem); }
+.diagram-full { width: calc(100vw - 32px); max-width: none; height: calc(100dvh - 32px); max-height: none; margin: auto; padding: 16px; border: 1px solid var(--rule); border-radius: 16px; background: var(--bg); color: var(--ink); } .diagram-full[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; } .diagram-full::backdrop { background: rgb(0 0 0 / .5); }
+.diagram-full form { justify-self: end; } .diagram-full .art { overflow: auto; display: grid; } .diagram .diagram-full .art svg { max-height: none; margin: auto; min-width: min(100%, 60rem); }
 
 /* Skills, agents, plugins and connectors */
 .pair.wrap { flex-wrap: wrap; width: fit-content; max-width: 100%; }
@@ -268,7 +271,7 @@ section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.q
 .idle { display: grid; gap: 16px; } .idle li { display: flex; align-items: start; gap: 12px; } .idle .bead { margin-top: 7px; } .idle .what { flex: 1; display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
 
 /* With room for one row the menus shorten their labels before anything drops to a second. */
-@media (min-width: 72rem) { .composer .row { flex-wrap: nowrap; } .composer .row > .picker { min-width: 0; } .composer .row > .picker > button { max-width: 100%; } .composer .row > :is(.pair, .send) { flex: none; } }
+@media (min-width: 72rem) { .composer .row { flex-wrap: nowrap; } .composer .row > .picker { min-width: 0; } .composer .row > .picker > button { max-width: 100%; } .composer .row > :is(.pair, .send, .picker:has(.level)) { flex: none; } }
 @media (max-width: 56.25rem) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .side { position: static; height: auto; padding: 4px 8px; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; }

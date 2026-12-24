@@ -161,6 +161,7 @@ function Dock({ talk }: { talk: Talk }) {
   const [text, setText] = useState('');
   const p = talk.pending[0], busy = talk.state !== 'idle';
   const answer = (more: object) => api('POST', `talks/${talk.id}/answer`, { id: p!.id, ...more }).catch(fail);
+  const think = (effort: string | null) => api('PUT', `talks/${talk.id}/effort`, { effort });
   const stop = () => api('POST', `talks/${talk.id}/stop`, {}).catch(fail);
   useEffect(() => { if (!busy) return; const f = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) void stop(); }; addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, [busy, talk.id]);
   const send = () => {
@@ -176,7 +177,7 @@ function Dock({ talk }: { talk: Talk }) {
       <Words value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={p ? (p.kind === 'plan' ? 'บอกว่าอยากให้ปรับแผนตรงไหน' : p.kind === 'question' ? 'หรือไม่ตอบ แล้วบอกอย่างอื่นแทน' : 'ไม่อนุญาต และบอกว่าให้ทำอะไรแทน') : busy ? 'บอกเพิ่มระหว่างที่ทำอยู่' : talk.forkFrom ? 'บอกว่าจะให้ทำอะไรต่อจากบทสนทนานี้' : 'สั่งต่อ'} />
       <div className="row">
         <select aria-label="ทำได้แค่ไหนโดยไม่ต้องถาม" value={talk.mode} onChange={(e) => { void api('PUT', `talks/${talk.id}/mode`, { mode: e.target.value }).catch(fail); }}>{MODES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
-        <ModelPick up account={talk.account} value={talk.model} using={talk.using} onPick={(m) => { if (m) void api('PUT', `talks/${talk.id}/model`, { model: m }).catch(fail); }} />
+        <ModelPick up account={talk.account} value={talk.model} using={talk.using} effort={talk.effort} usingEffort={talk.usingEffort} onPick={(m, e) => { if (m) void api('PUT', `talks/${talk.id}/model`, { model: m }).then(() => (e === talk.effort ? undefined : think(e))).catch(fail); }} onEffort={(e) => void think(e).catch(fail)} />
         <AccountPick up agent={talk.agent} own={talk.account} helpers={talk.helpers} onHelpers={(helpers) => { void api('PUT', `talks/${talk.id}/helpers`, { helpers }).catch(fail); }} />
         <span className="push" />
         {busy && <Action run={stop}><Square aria-hidden="true" />หยุด <kbd>Esc</kbd></Action>}

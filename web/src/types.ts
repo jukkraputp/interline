@@ -139,17 +139,18 @@ export interface Improve { cases: Case[]; efforts: Effort[] }
 /** Where the part about Interline stands in one account's own instructions. */
 export interface Place { account: string; file: string; state: 'none' | 'same' | 'old' | 'broken' }
 /** `id` is what the CLI is given, `full` what it then says it uses. */
-export interface Model { id: string; full: string; name: string; about: string }
+export interface Model { id: string; full: string; name: string; about: string; efforts: Level[]; /** The level it works at when nobody has set one. */ effort: string | null }
+export interface Level { id: string; about: string }
 /** A session run from this page. */
 export interface Talk {
-  id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
+  id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; effort: string | null; usingEffort: string | null; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
   pending: Pending[]; doing: string | null; pid: number | null; jobs: Job[]; error: string | null; createdAt: number; lastAt: number;
 }
 export interface Item { id: string; at: number; kind: 'user' | 'text' | 'step' | 'note'; text: string; tool: string; detail: string; output: string; state: 'running' | 'done' | 'failed' }
 export interface Remote { agent: Agent; account: string; path?: string | null; spawn: 'same-dir' | 'worktree' }
 export interface RemoteStatus extends Remote { key: string; state: 'starting' | 'on' | 'you' | 'retrying'; detail: string; url: string | null; need: 'terminal' | 'account' | 'update' | null }
 export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean; hideSessions: boolean; skipUpdates: boolean }
-export interface Update { stage: 'idle' | 'checking' | 'building' | 'ready' | 'failed'; latest: string | null; checkedAt: number | null; detail: string; blocked: string | null }
+export interface Update { stage: 'idle' | 'checking' | 'building' | 'ready' | 'failed'; latest: string | null; tagged: string | null; checkedAt: number | null; detail: string; blocked: string | null }
 
 /** In MB. Zero means Interline works it out from this computer. */
 export interface MemorySettings { budgetMb: number; stepLimitMb: number; reserveMb: number; maxAgents: number }

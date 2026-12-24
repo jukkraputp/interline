@@ -25,6 +25,8 @@ pub struct Status {
     pub stage: Stage,
     /// The newest one there is, when it is newer than this.
     pub latest: Option<String>,
+    /// The newest one with a tag, whichever that is. None says that there is nothing to compare with yet.
+    pub tagged: Option<String>,
     pub checked_at: Option<u64>,
     /// What cargo is on, or what went wrong.
     pub detail: String,
@@ -83,7 +85,7 @@ impl Updates {
             Err(_) => Err("GitHub ไม่ตอบ".into()),
         };
         match said {
-            Ok(out) => { let latest = newest(&out).filter(|v| number(v) > number(VERSION)); self.set(|s| { s.stage = Stage::Idle; s.latest = latest; s.checked_at = Some(crate::bridge::now()); }); Ok(()) }
+            Ok(out) => { let tagged = newest(&out); let latest = tagged.clone().filter(|v| number(v) > number(VERSION)); self.set(|s| { s.stage = Stage::Idle; s.latest = latest; s.tagged = tagged; s.checked_at = Some(crate::bridge::now()); }); Ok(()) }
             Err(e) => { let e = format!("เช็กอัปเดตไม่ได้: {e}"); self.set(|s| { s.stage = Stage::Idle; s.detail.clone_from(&e); }); Err(user(e)) }
         }
     }

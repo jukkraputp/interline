@@ -414,6 +414,28 @@ it('lists the models each CLI offers, and changes a session to another one', asy
   await api('DELETE', `talks/${two}`, {});
 });
 
+it('sets how hard each CLI thinks, and changes it in a session', async () => {
+  const all = Object.fromEntries((await api('GET', 'accounts/claude/models')).map((m) => [m.id, m])), x = await api('GET', 'accounts/codex/models');
+  assert.deepEqual(all.opus.efforts.map((e) => e.id), ['low', 'medium', 'high', 'xhigh', 'max']); assert.ok(x[0].efforts.length > 2 && x[0].effort, JSON.stringify(x[0]));
+  models.brain = (m) => { const b = JSON.parse(m.body); return { text: `thinks ${b.output_config?.effort ?? b.reasoning?.effort}` }; };
+  const said = async (id) => { await settled(id); return (await items(id)).filter((i) => i.kind === 'text').at(-1).text; };
+  const send = async (id, text) => { await api('POST', `talks/${id}/send`, { text }); return said(id); };
+  const told = (id, want) => eventually(async () => (await talk(id)).usingEffort === want, `the CLI to say ${want}`);
+  const { id } = await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'hi', model: 'opus', effort: 'max' });
+  assert.equal(await said(id), 'thinks max'); await told(id, 'max');
+  await api('PUT', `talks/${id}/effort`, { effort: 'low' }); await told(id, 'low'); assert.equal(await send(id, 'and now'), 'thinks low');
+  // Kept when the program behind it has gone, and left to the CLI again when asked.
+  await quit(app); [app, port] = await start();
+  assert.equal(await send(id, 'still'), 'thinks low');
+  await api('PUT', `talks/${id}/effort`, { effort: null }); assert.notEqual(await send(id, 'as set'), 'thinks low'); assert.equal((await talk(id)).effort, null);
+  await api('DELETE', `talks/${id}`, {});
+
+  const two = (await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'hi', model: x[0].id, effort: 'high' })).id;
+  assert.equal(await said(two), 'thinks high');
+  await api('PUT', `talks/${two}/effort`, { effort: 'low' }); assert.equal(await send(two, 'and now'), 'thinks low');
+  await api('DELETE', `talks/${two}`, {});
+});
+
 it('brings a playbook that was never changed up to date, and leaves a changed one alone', async () => {
   const mine = join(home, 'pipelines/build-review.yaml'), old = readFileSync(new URL('../defaults/old/build-review.yaml', import.meta.url), 'utf8');
   const steps = async () => (await api('GET', 'state')).pipelines.find((p) => p.id === 'build-review').steps.map((s) => `${s.title} ${s.agent}`);
@@ -468,7 +490,7 @@ it('finds a newer version, builds it with cargo and goes on as it', async () => 
     await eventually(() => at('GET', 'version').then((v) => v.name === 'interline', () => false), 'it is up');
     await assert.rejects(at('POST', 'update/restart'), /ยังไม่มีเวอร์ชันใหม่/);
     await at('POST', 'update/check');
-    assert.equal((await update()).latest, '99.10.0'); assert.equal((await update()).blocked, null);
+    assert.equal((await update()).latest, '99.10.0'); assert.equal((await update()).tagged, '99.10.0'); assert.equal((await update()).blocked, null);
     writeFileSync(join(root, 'break'), '');
     await at('POST', 'update/install');
     assert.equal((await eventually(async () => { const u = await update(); return u.stage === 'failed' && u; }, 'a build that fails says so')).detail.includes('no linker'), true);

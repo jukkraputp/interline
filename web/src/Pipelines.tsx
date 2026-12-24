@@ -97,7 +97,7 @@ function Editor({ id }: { id: string }) {
       </>}
       {!fresh && <div className="row foot">{sure ? <><span>ลบไฟล์ {id}.yaml?</span><Action className="danger" run={() => api('DELETE', `pipelines/${id}`, {}).then(() => { location.hash = '#/pipelines'; }, fail)}>ลบเลย</Action><button onClick={() => setSure(false)}>ไม่ลบ</button></> : <button onClick={() => setSure(true)}>ลบ playbook นี้</button>}</div>}
       <datalist id="models-claude">{['opus', 'sonnet', 'haiku', 'fable'].map((m) => <option key={m} value={m} />)}</datalist>
-      <datalist id="efforts">{['low', 'medium', 'high', 'xhigh'].map((m) => <option key={m} value={m} />)}</datalist>
+      <datalist id="efforts">{['low', 'medium', 'high', 'xhigh', 'max'].map((m) => <option key={m} value={m} />)}</datalist>
     </main>
   );
 

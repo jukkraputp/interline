@@ -13,7 +13,7 @@ export function About() {
       <h1>แอพและอัปเดต</h1>
       <section className="entry">
         <div className="row grow">
-          <div><h2>Interline {version}</h2><p className="muted">{u.stage === 'checking' ? 'กำลังเช็ก' : u.latest ? `มีเวอร์ชัน ${u.latest} แล้ว` : u.checkedAt ? `ล่าสุดแล้ว เช็กเมื่อ ${ago(u.checkedAt)}` : 'ยังไม่ได้เช็ก'}</p></div>
+          <div><h2>Interline {version}</h2><p className="muted">{u.stage === 'checking' ? 'กำลังเช็ก' : u.latest ? `มีเวอร์ชัน ${u.latest} แล้ว` : u.checkedAt ? `${u.tagged ? `เวอร์ชันล่าสุดที่มีแท็กคือ ${u.tagged}` : 'ใน GitHub ยังไม่มีแท็กเวอร์ชัน จึงยังไม่มีอะไรให้อัปเดต'} เช็กเมื่อ ${ago(u.checkedAt)}` : 'ยังไม่ได้เช็ก'}</p></div>
           {!u.latest && <Action disabled={u.stage === 'checking'} run={() => api('POST', 'update/check', {}).catch(fail)}><RefreshCw aria-hidden="true" />เช็กอัปเดต</Action>}
           {u.latest && (u.stage === 'idle' || u.stage === 'failed') && !u.blocked && <Action className="primary" run={() => api('POST', 'update/install', {}).catch(fail)}><Download aria-hidden="true" />{u.stage === 'failed' ? 'ลองใหม่' : `อัปเดตเป็น ${u.latest}`}</Action>}
           {u.stage === 'ready' && <Action className="primary" run={() => api('POST', 'update/restart', {}).catch(fail)}>เปิดใหม่เป็น {u.latest}</Action>}

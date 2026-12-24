@@ -77,6 +77,9 @@ function inline(s: string): ReactNode[] {
   return s.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((p, i) => p.startsWith('`') && p.length > 2 ? <code key={i}>{p.slice(1, -1)}</code>
     : p.startsWith('**') && p.length > 4 ? <strong key={i}>{p.slice(2, -2)}</strong> : <Fragment key={i}>{p}</Fragment>);
 }
+/** The cells of one row of a table. A bar after a backslash belongs to the words. */
+const cells = (l: string) => l.replace(/\\\|/g, '\0').trim().replace(/^\||\|$/g, '').split('|').map((c) => c.replace(/\0/g, '|').trim());
+const RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 /** Enough markdown for what agents write. Text is only ever rendered as text. */
 export function Markdown({ text }: { text: string }) {
   const out: ReactNode[] = [];
@@ -89,6 +92,11 @@ export function Markdown({ text }: { text: string }) {
       const plain = <pre key={i}>{code.join('\n')}</pre>;
       // One that is still being written stays text until its last line is in.
       out.push(kind === 'mermaid' && i < src.length && code.some((c) => c.trim()) ? <Suspense key={i} fallback={plain}><Diagram code={code.join('\n')} /></Suspense> : plain);
+    } else if (l.includes('|') && src[i + 1]?.includes('-') && RULE.test(src[i + 1]!) && cells(l).length === cells(src[i + 1]!).length) {
+      const head = cells(l), end = cells(src[++i]!).map((c) => c.endsWith(':') && !c.startsWith(':')), rows: string[][] = [];
+      while (src[i + 1]?.includes('|')) rows.push(cells(src[++i]!));
+      const side = (k: number) => (end[k] ? { textAlign: 'end' as const } : undefined);
+      out.push(<div key={i} className="scroll" tabIndex={0} role="group" aria-label="ตาราง"><table><thead><tr>{head.map((c, k) => <th key={k} style={side(k)}>{inline(c)}</th>)}</tr></thead><tbody>{rows.map((r, n) => <tr key={n}>{head.map((_, k) => <td key={k} style={side(k)}>{inline(r[k] ?? '')}</td>)}</tr>)}</tbody></table></div>);
     } else if (/^#{1,4}\s/.test(l)) out.push(<h4 key={i}>{inline(l.replace(/^#+\s/, ''))}</h4>);
     else if (/^\s*([-*]|\d+[.)])\s/.test(l)) {
       const m = /^(\s*)([-*]|\d+[.)])\s+(.*)$/.exec(l);

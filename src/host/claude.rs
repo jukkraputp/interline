@@ -15,6 +15,8 @@ struct Claude {
     asked: HashMap<String, Value>, stopped: bool,
     /// The model it was last known to take, and those asked for since, by request.
     model: Option<String>, wanted: HashMap<String, String>,
+    /// The question how hard it thinks, which is the last one asked.
+    asked_effort: String,
     /// How it works now, as far as it has said, and what it was asked to change to, by request.
     mode: Mode, asked_mode: Option<(String, Mode)>,
     /// What it does beside the conversation, the calls that began its subagents, and the commands of its latest steps.
@@ -34,9 +36,12 @@ pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
         _ => {}
     }
     if let Some(m) = &t.model { c.args(["--model", m]); }
-    (c, Box::new(Claude { asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), mode: t.mode, asked_mode: None, jobs: HashMap::new(), waited: HashMap::new(), calls: HashMap::new(), commands: Default::default() }))
+    if let Some(e) = &t.effort { c.args(["--effort", e]); }
+    (c, Box::new(Claude { asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), asked_effort: String::new(), mode: t.mode, asked_mode: None, jobs: HashMap::new(), waited: HashMap::new(), calls: HashMap::new(), commands: Default::default() }))
 }
 impl Claude {
+    /// It is asked and not assumed: the environment, or a rule for the whole company, can have the last word.
+    fn ask_effort(&mut self, say: &Say) { self.asked_effort = control(say, &json!({ "subtype": "get_settings" })); }
     /// What it says about its subagents and the commands it left running.
     fn job(&mut self, m: &Value) -> Vec<Change> {
         let (id, text) = (m["task_id"].as_str().unwrap_or_default().to_string(), |v: &Value| v.as_str().unwrap_or_default().to_string());
@@ -102,11 +107,12 @@ fn control(say: &Say, request: &Value) -> String {
 }
 
 impl Driver for Claude {
-    fn begin(&mut self, _: &Say) {}
+    fn begin(&mut self, say: &Say) { self.ask_effort(say); }
     fn send(&mut self, text: &str, say: &Say) { say.send(&json!({ "type": "user", "message": { "role": "user", "content": text }, "parent_tool_use_id": null, "session_id": "" })); }
     fn stop(&mut self, say: &Say) { self.stopped = true; control(say, &json!({ "subtype": "interrupt" })); }
     fn mode(&mut self, m: Mode, say: &Say) { self.asked_mode = Some((control(say, &json!({ "subtype": "set_permission_mode", "mode": word(m) })), m)); }
-    fn model(&mut self, m: &str, say: &Say) { let id = control(say, &json!({ "subtype": "set_model", "model": m })); self.wanted.insert(id, m.into()); }
+    fn model(&mut self, m: &str, say: &Say) { let id = control(say, &json!({ "subtype": "set_model", "model": m })); self.wanted.insert(id, m.into()); self.ask_effort(say); }
+    fn effort(&mut self, e: Option<&str>, say: &Say) { control(say, &json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": e } })); self.ask_effort(say); }
     fn stop_job(&mut self, id: &str, say: &Say) { control(say, &json!({ "subtype": "stop_task", "task_id": id })); }
     fn answer(&mut self, a: &Answer, say: &Say) {
         let Some(r) = self.asked.remove(&a.id) else { return };
@@ -154,6 +160,7 @@ impl Driver for Claude {
                     self.mode = to;
                     return vec![];
                 }
+                if r["request_id"] == self.asked_effort.as_str() { return if r["subtype"] == "error" { vec![] } else { vec![Change::Effort(r["response"]["applied"]["effort"].as_str().map(String::from))] }; }
                 let Some(wanted) = r["request_id"].as_str().and_then(|i| self.wanted.remove(i)) else { return vec![] };
                 if r["subtype"] == "error" { return vec![Change::Kept(self.model.clone(), text(&r["error"]))]; }
                 self.model = Some(wanted);

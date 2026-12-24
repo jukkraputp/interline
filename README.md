@@ -63,6 +63,8 @@ Limits: the check command and your project's setup command run outside the sandb
 
 Once a day Interline asks GitHub for the list of version tags, and says so in the sidebar when there is a newer one. Press update on the settings page (ตั้งค่า, then แอพและอัปเดต) and it builds that version with your own `cargo`, while you go on working. It changes over when you say so. Sessions and remotes close for a moment and come back. The daily check can be turned off there. Versions before 0.10 have to be updated by hand once, with the install command above.
 
+Only a tag such as `v0.16.0` counts as a version. What is on `main` without one is not offered.
+
 ## Without a terminal
 
 After the first install, open Interline from the Dock and leave the terminal closed. Signing in to an account or a connector, and a remote's first questions, happen on the page: Interline runs the CLI behind it, shows what it says, and passes on your answer. The sign-in page itself opens in your browser. A code or an API key you type goes straight to the CLI. Interline does not store it, log it or show it again.
@@ -79,7 +81,7 @@ Both remotes need a subscription sign-in, not an API key, and a Mac that stays a
 
 ## Run sessions
 
-Press session ใหม่, pick Claude Code or Codex, a project and how freely it may act, then type. Each session is the real CLI with your own settings, skills, MCP servers and CLAUDE.md or AGENTS.md. The model list comes from the CLI itself, for the account you picked. You can change the model later in the same session: Claude Code switches at its next step, Codex with your next message. If you pick none, the CLI's own setting applies, as it always does for effort.
+Press session ใหม่, pick Claude Code or Codex, a project and how freely it may act, then type. Each session is the real CLI with your own settings, skills, MCP servers and CLAUDE.md or AGENTS.md. The model list comes from the CLI itself, for the account you picked. You can change the model later in the same session: Claude Code switches at its next step, Codex with your next message. If you pick none, the CLI's own setting applies, as it always does for effort. The same menu sets the effort, with the levels that model offers, such as low to max. Both can be changed in the middle of a session: Claude Code follows at once, Codex from the next message. More effort takes longer and uses more quota.
 
 | Setting | Claude Code | Codex |
 |---|---|---|
@@ -120,9 +122,9 @@ Helpers have no network and cannot commit. They report anything beyond that back
 
 Above the message box is a panel with what the session does beside the conversation: its own subagents, the commands it left running, such as a dev server, and helpers it called through Interline. Each says what it is doing now, for how long, and what it has printed or found. Each can be stopped by itself. While one runs, the session stays open, and closing it or quitting asks first. For sessions open elsewhere, such as in VS Code or a terminal, the panel is read from the CLI's own record, and nothing can be stopped from here. Of Codex sessions open elsewhere it shows subagents only.
 
-### Diagrams
+### Tables and diagrams
 
-A ` ```mermaid ` block in an answer is drawn, in the page's colours. Links, clicks and HTML inside one are ignored. One that cannot be read is shown as text, with the reason.
+Markdown tables are drawn as tables. A ` ```mermaid ` block in an answer is drawn, in the page's colours. Links, clicks and HTML inside one are ignored. One that cannot be read is shown as text, with the reason.
 
 ## Watch the work
 

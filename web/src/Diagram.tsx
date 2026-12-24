@@ -46,7 +46,7 @@ export default function Diagram({ code }: { code: string }) {
     <figure className="diagram">
       {asCode ? <pre>{code}</pre> : <div className="art" role="img" aria-label="แผนภาพ" dangerouslySetInnerHTML={art} />}
       <figcaption className="row"><button type="button" className="quiet" onClick={() => full.current?.showModal()}><Maximize2 aria-hidden="true" />ขยาย</button><button type="button" className="quiet" aria-pressed={asCode} onClick={() => setAsCode(!asCode)}>{asCode ? 'ดูแผนภาพ' : 'ดูโค้ด'}</button></figcaption>
-      <dialog ref={full} className="full" aria-label="แผนภาพขนาดเต็ม" onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>
+      <dialog ref={full} className="diagram-full" aria-label="แผนภาพขนาดเต็ม" onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>
         <form method="dialog"><button autoFocus>ปิด</button></form>
         <div className="art" dangerouslySetInnerHTML={art} />
       </dialog>

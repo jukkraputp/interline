@@ -59,6 +59,7 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Fork { native: String }
 #[derive(Deserialize)] struct Set { mode: Mode }
 #[derive(Deserialize)] struct Pick { model: String }
+#[derive(Deserialize)] struct Effort { effort: Option<String> }
 #[derive(Deserialize)] struct Apply { accounts: Vec<String>, on: bool }
 #[derive(Deserialize)] struct Draft { #[serde(default)] path: Option<std::path::PathBuf>, #[serde(default)] name: String, source: String }
 #[derive(Deserialize)] struct Entry { path: std::path::PathBuf }
@@ -119,6 +120,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/answer", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.answer(&id, body::<Answer>(&b)?)?; done() }))
         .route("/api/talks/{id}/mode", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.mode(&id, body::<Set>(&b)?.mode)?; done() }))
         .route("/api/talks/{id}/model", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.model(&id, body::<Pick>(&b)?.model)?; done() }))
+        .route("/api/talks/{id}/effort", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.effort(&id, body::<Effort>(&b)?.effort)?; done() }))
         .route("/api/talks/{id}/helpers", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.helpers(&id, body::<Helpers>(&b)?.helpers)?; done() }))
         .route("/api/accounts/{id}/models", get(|Seg(id): Seg<String>| async move { ok(models::list(&accounts::get(&id)?).await?) }))
         .route("/api/talks/{id}/terminal", post(|State(e): App, Seg(id): Seg<String>| async move { let line = e.hosts.to_terminal(&id)?; ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))

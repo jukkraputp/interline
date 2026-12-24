@@ -37,11 +37,13 @@ fn claude(all: &Value) -> Vec<Model> {
         // The description begins with the full name: "Opus 5.6 · For complex work · $4/$20 per Mtok".
         let mut parts: Vec<&str> = about.split(" · ").collect();
         let long = if parts.len() > 1 && parts[0].starts_with(&name) { parts.remove(0).to_string() } else { name };
-        Model { id: text(&m["value"]), full: text(&m["resolvedModel"]), name: long, about: parts.join(", ") }
+        Model { id: text(&m["value"]), full: text(&m["resolvedModel"]), name: long, about: parts.join(", "), effort: None, efforts: m["supportedEffortLevels"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|e| Effort { id: e.into(), about: String::new() }).collect() }
     }).collect()
 }
 fn codex(all: &Value) -> Vec<Model> {
-    all.as_array().into_iter().flatten().filter(|m| m["hidden"] != true && m["model"].is_string()).map(|m| Model { id: text(&m["model"]), full: text(&m["model"]), name: text(&m["displayName"]), about: text(&m["description"]).trim_end_matches('.').into() }).collect()
+    all.as_array().into_iter().flatten().filter(|m| m["hidden"] != true && m["model"].is_string()).map(|m| Model { id: text(&m["model"]), full: text(&m["model"]), name: text(&m["displayName"]), about: text(&m["description"]).trim_end_matches('.').into(),
+        effort: m["defaultReasoningEffort"].as_str().map(String::from),
+        efforts: m["supportedReasoningEfforts"].as_array().into_iter().flatten().filter_map(|e| Some(Effort { id: e["reasoningEffort"].as_str()?.into(), about: text(&e["description"]) })).collect() }).collect()
 }
 
 #[cfg(test)]
@@ -51,5 +53,13 @@ mod tests {
     fn reads_what_claude_code_lists() {
         let m = claude(&json!([{ "value": "default", "displayName": "Default" }, { "value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus", "description": "Opus 5.6 · For complex work · $4/$20 per Mtok" }, { "value": "my-model", "displayName": "my-model", "description": "Custom model" }]));
         assert_eq!(m.iter().map(|m| (m.id.as_str(), m.name.as_str(), m.about.as_str())).collect::<Vec<_>>(), [("opus", "Opus 5.6", "For complex work, $4/$20 per Mtok"), ("my-model", "my-model", "Custom model")]);
+        assert!(m[1].efforts.is_empty());
+    }
+    #[test]
+    fn reads_how_hard_a_model_can_think() {
+        let c = claude(&json!([{ "value": "opus", "supportedEffortLevels": ["low", "max"] }]));
+        assert_eq!(c[0].efforts.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["low", "max"]);
+        let x = codex(&json!([{ "model": "m", "defaultReasoningEffort": "low", "supportedReasoningEfforts": [{ "reasoningEffort": "ultra", "description": "All of it" }] }]));
+        assert_eq!((x[0].effort.as_deref(), &x[0].efforts[0]), (Some("low"), &Effort { id: "ultra".into(), about: "All of it".into() }));
     }
 }

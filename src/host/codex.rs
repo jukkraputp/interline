@@ -11,7 +11,7 @@ use std::path::Path;
 use tokio::process::Command;
 
 struct Codex {
-    folder: String, mode: Mode, model: Option<String>, open: (&'static str, Value),
+    folder: String, mode: Mode, model: Option<String>, effort: Option<String>, open: (&'static str, Value),
     thread: Option<String>, turn: Option<String>,
     /// Messages that wait for the thread, or for a turn that would not take them.
     queue: VecDeque<String>,
@@ -36,7 +36,7 @@ pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
         (None, Some(n)) => { p["threadId"] = json!(n); "thread/resume" }
         _ => "thread/start",
     };
-    (c, Box::new(Codex { folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new() }))
+    (c, Box::new(Codex { folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new() }))
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
 fn input(t: &str) -> Value { json!([{ "type": "text", "text": t, "text_elements": [] }]) }
@@ -63,6 +63,7 @@ impl Codex {
         self.said.insert(t.clone());
         let mut p = json!({ "threadId": thread, "input": input(&t), "sandboxPolicy": policy, "approvalPolicy": approval, "approvalsReviewer": reviewer });
         if let Some(m) = &self.model { p["model"] = json!(m); }
+        if let Some(e) = &self.effort { p["effort"] = json!(e); }
         self.ask(say, Sent::Turn, "turn/start", &p);
     }
     fn answered(&mut self, id: u64, m: &Value, say: &Say) -> Vec<Change> {
@@ -79,7 +80,7 @@ impl Codex {
                 let t = text(&m["result"]["thread"]["id"]);
                 self.thread = Some(t.clone());
                 self.go(say);
-                vec![Change::Native(t), Change::Using(text(&m["result"]["model"]))]
+                vec![Change::Native(t), Change::Using(text(&m["result"]["model"])), Change::Effort(m["result"]["reasoningEffort"].as_str().filter(|_| self.effort.is_none()).map(String::from))]
             }
             Some(Sent::Turn) => match failed {
                 Some(e) => { self.turn = None; vec![Change::Done(Some(e))] }
@@ -195,9 +196,10 @@ impl Driver for Codex {
     fn stop(&mut self, say: &Say) {
         if let (Some(th), Some(tu)) = (&self.thread, &self.turn) { let p = json!({ "threadId": th, "turnId": tu }); self.ask(say, Sent::Other, "turn/interrupt", &p); }
     }
-    // Both go with the next turn.
+    // These go with the next turn.
     fn mode(&mut self, m: Mode, _: &Say) { self.mode = m; }
     fn model(&mut self, m: &str, _: &Say) { self.model = Some(m.into()); }
+    fn effort(&mut self, e: Option<&str>, _: &Say) { self.effort = e.map(String::from); }
     fn stop_job(&mut self, id: &str, say: &Say) {
         if let Some(t) = self.turns.get(id) { let p = json!({ "threadId": id, "turnId": t }); self.ask(say, Sent::Other, "turn/interrupt", &p); }
         else if let (Some(p), Some(th)) = (self.processes.get(id), &self.thread) { let p = json!({ "threadId": th, "processId": p }); self.stopping.insert(id.into()); self.ask(say, Sent::Other, "thread/backgroundTerminals/terminate", &p); }

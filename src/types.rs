@@ -268,6 +268,9 @@ pub struct Talk {
     #[serde(default)] pub model: Option<String>,
     /// The model the CLI says it runs on.
     #[serde(default)] pub using: Option<String>,
+    /// How hard it thinks, and what the CLI says about that. None leaves it to what is set in the CLI.
+    #[serde(default)] pub effort: Option<String>,
+    #[serde(default)] pub using_effort: Option<String>,
     #[serde(skip_deserializing)] pub state: TalkState,
     /// The accounts it may call helpers on. None leaves that to the settings.
     #[serde(default)] pub helpers: Option<Vec<String>>,
@@ -287,7 +290,10 @@ pub struct Talk {
 }
 /// `id` is what the CLI is given, `full` what it then says it uses.
 #[derive(Debug, Clone, Serialize)]
-pub struct Model { pub id: String, pub full: String, pub name: String, pub about: String }
+pub struct Model { pub id: String, pub full: String, pub name: String, pub about: String, pub efforts: Vec<Effort>, /** The level it works at when nobody has set one, where the CLI says so. */ pub effort: Option<String> }
+/// One level of thinking, in the CLI's own words.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Effort { pub id: String, pub about: String }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PendingKind { Command, Edit, Helper, Plan, Question, #[default] Tool }
