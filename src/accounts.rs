@@ -2,6 +2,7 @@
 //! An account can also use a key or token from the person's shell. That one is handed to the CLI and
 //! held in memory at most. Nothing here writes a key or token to disk, or shows one.
 use crate::error::user;
+use crate::kit::connectors;
 use crate::library::check_id;
 use crate::paths::{HOME, at, user_home, write_atomic};
 use crate::proc::{self, Env, Keep};
@@ -75,17 +76,26 @@ fn usual(b: Billing) -> Option<&'static str> { match b { Billing::Subscription =
 /// The variable in the person's shell that this account takes its key or token from.
 fn var_of(a: &Account) -> Option<&str> { if a.agent == Agent::Claude { a.var.as_deref().or(usual(a.billing)) } else { None } }
 /// Also keeps a pasted key out: real ones contain a dash.
-fn is_name(v: &str) -> bool { v.len() <= 80 && v.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') }
+pub fn is_name(v: &str) -> bool { v.len() <= 80 && v.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') }
 
 /// Values read from the person's login shell, for when this program was not started from it.
 static SHELL: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
 fn secret(var: &str) -> Option<String> { env::var(var).ok().filter(|v| !v.is_empty()).or_else(|| SHELL.lock().unwrap().get(var).cloned()) }
 
-/// Looks in the login shell for variables that accounts need and this program was not given.
+/// Shell variables that each account's connectors ask for, as of the last look.
+static WANTED: LazyLock<Mutex<HashMap<String, BTreeSet<String>>>> = LazyLock::new(Mutex::default);
+/// Those of them that could not be found anywhere.
+pub fn missing(a: &Account) -> Vec<String> { WANTED.lock().unwrap().get(&a.id).into_iter().flatten().filter(|v| secret(v).is_none()).cloned().collect() }
+/// Never one of these: they decide which account a session is billed to.
+fn is_login(v: &str) -> bool { CLAUDE_KEYS.contains(&v) || ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"].contains(&v) }
+
+/// Looks in the login shell for variables that accounts and their connectors need and this program was not given.
 /// A program started at login gets none of what `~/.zshrc` sets.
 pub async fn read_shell(accounts: &[Account]) {
+    for a in accounts { WANTED.lock().unwrap().insert(a.id.clone(), connectors::variables(a).into_iter().filter(|v| !is_login(v)).collect()); }
     if !cfg!(unix) { return; }
-    let missing: BTreeSet<&str> = accounts.iter().filter_map(var_of).filter(|v| is_name(v) && env::var(v).map_or(true, |x| x.is_empty())).collect();
+    let wanted: BTreeSet<String> = accounts.iter().flat_map(|a| WANTED.lock().unwrap().get(&a.id).cloned().unwrap_or_default()).collect();
+    let missing: BTreeSet<&str> = accounts.iter().filter_map(var_of).chain(wanted.iter().map(String::as_str)).filter(|v| is_name(v) && env::var(v).map_or(true, |x| x.is_empty())).collect();
     if missing.is_empty() { return; }
     let shell = env::var("SHELL").ok().filter(|s| ["zsh", "bash"].contains(&s.rsplit('/').next().unwrap_or(""))).unwrap_or_else(|| if cfg!(target_os = "macos") { "/bin/zsh".into() } else { "/bin/bash".into() });
     let mark = format!("interline-{}", std::process::id()); // the person's own startup files may print things too
@@ -109,6 +119,7 @@ pub fn env_for(a: &Account) -> Env {
     // Set when Interline was started from inside a Claude Code session.
     let mut e: Env = vec![("INTERLINE_HELPER".into(), None)];
     e.extend(["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_SESSION_ID"].iter().map(|k| (k.to_string(), None)));
+    for v in WANTED.lock().unwrap().get(&a.id).into_iter().flatten() { if env::var(v).map_or(true, |x| x.is_empty()) && let Some(x) = secret(v) { e.push((v.clone(), Some(x))); } }
     match a.agent {
         Agent::Claude => {
             // Any of these left in the shell would win over what the person chose for the account.
@@ -239,10 +250,10 @@ pub fn home(a: &Account) -> PathBuf {
     a.dir.clone().or_else(|| env::var_os(var).map(PathBuf::from)).unwrap_or_else(|| user_home().join(name))
 }
 /// Claude keeps its server list inside a folder it was pointed at, and next to its usual one otherwise.
-fn claude_config(a: &Account) -> PathBuf {
+pub fn claude_config(a: &Account) -> PathBuf {
     if a.dir.is_some() || env::var_os("CLAUDE_CONFIG_DIR").is_some() { home(a).join(".claude.json") } else { user_home().join(".claude.json") }
 }
-fn codex_config(a: &Account) -> PathBuf { home(a).join("config.toml") }
+pub fn codex_config(a: &Account) -> PathBuf { home(a).join("config.toml") }
 
 /// The command each CLI starts to reach the bridge.
 fn bridge_command(a: &Account) -> Vec<String> {

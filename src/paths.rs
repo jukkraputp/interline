@@ -24,6 +24,9 @@ fn private_dir(p: &Path) -> Result<()> {
 }
 pub fn write_atomic(file: &Path, text: &str) -> Result<()> {
     let tmp = file.with_extension("tmp");
+    fs::write(&tmp, "")?;
+    // A settings file that only its owner may read stays that way, from before there is anything in it.
+    if let Ok(m) = fs::metadata(file) { fs::set_permissions(&tmp, m.permissions())?; }
     fs::write(&tmp, text)?;
     fs::rename(&tmp, file)?;
     Ok(())

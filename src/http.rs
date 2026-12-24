@@ -8,6 +8,7 @@ use crate::remote::{self, Remotes};
 use crate::app;
 use crate::improve::{self, Improve, NewCase, Start, Taken};
 use crate::instructions;
+use crate::kit::{connectors, files, plugins};
 use crate::update::{self, Stage, Updates};
 use crate::host::{Answer, Hosts, NewTalk, history, models};
 use crate::types::{Mode, Agent, Billing, Project, Push, Remote, Source};
@@ -58,6 +59,13 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Set { mode: Mode }
 #[derive(Deserialize)] struct Pick { model: String }
 #[derive(Deserialize)] struct Apply { accounts: Vec<String>, on: bool }
+#[derive(Deserialize)] struct Draft { #[serde(default)] path: Option<std::path::PathBuf>, #[serde(default)] name: String, source: String }
+#[derive(Deserialize)] struct Entry { path: std::path::PathBuf }
+#[derive(Deserialize)] struct Switch { path: std::path::PathBuf, on: bool }
+#[derive(Deserialize)] struct Copy { path: std::path::PathBuf, to: Vec<String> }
+#[derive(Deserialize)] struct Deed<T> { id: String, what: T }
+#[derive(Deserialize)] struct Named { name: String }
+#[derive(Deserialize)] struct SwitchName { name: String, on: bool }
 #[derive(Deserialize)] struct Folder { folder: String }
 #[derive(Deserialize)] struct Files { files: Vec<Taken> }
 #[derive(Deserialize)] struct Helpers { helpers: Option<Vec<String>> }
@@ -151,6 +159,20 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/accounts/{id}/status", get(|Seg(id): Seg<String>| async move { ok(accounts::status(&accounts::get(&id)?).await) }))
         .route("/api/accounts/{id}/login", post(|Seg(id): Seg<String>| async move { let line = accounts::own_command(&["login", &accounts::get(&id)?.id]); ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
         .route("/api/accounts/{id}/bridge", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { accounts::set_bridge(&accounts::get(&id)?, body::<On>(&b)?.on).await?; changed(&e) }))
+        .route("/api/accounts/{id}/kit/plugins", get(|Seg(id): Seg<String>| async move { ok(plugins::shop(&accounts::get(&id)?).await?) }).post(|Seg(id): Seg<String>, b: Bytes| async move { let d: Deed<plugins::Do> = body(&b)?; plugins::act(&accounts::get(&id)?, &d.id, d.what).await?; done() }))
+        .route("/api/accounts/{id}/kit/markets", post(|Seg(id): Seg<String>, b: Bytes| async move { let d: Deed<plugins::DoMarket> = body(&b)?; plugins::market(&accounts::get(&id)?, &d.id, d.what).await?; done() }))
+        .route("/api/accounts/{id}/kit/connectors", get(|Seg(id): Seg<String>| async move { let a = accounts::get(&id)?; ok(json!({ "connectors": connectors::list(&a).await?, "missing": accounts::missing(&a) })) })
+            .post(|Seg(id): Seg<String>, b: Bytes| async move { let a = accounts::get(&id)?; connectors::add(&a, &body(&b)?).await?; accounts::read_shell(std::slice::from_ref(&a)).await; ok(json!({ "missing": accounts::missing(&a) })) })
+            .put(|Seg(id): Seg<String>, b: Bytes| async move { let s: SwitchName = body(&b)?; connectors::switch(&accounts::get(&id)?, &s.name, s.on).await?; done() })
+            .delete(|Seg(id): Seg<String>, b: Bytes| async move { connectors::remove(&accounts::get(&id)?, &body::<Named>(&b)?.name).await?; done() }))
+        .route("/api/accounts/{id}/kit/connectors/check", post(|Seg(id): Seg<String>| async move { let a = accounts::get(&id)?; accounts::read_shell(std::slice::from_ref(&a)).await; ok(json!({ "connectors": connectors::check(&a).await?, "missing": accounts::missing(&a) })) }))
+        .route("/api/accounts/{id}/kit/connectors/login", post(|Seg(id): Seg<String>, b: Bytes| async move { let line = accounts::own_command(&["connect", &accounts::get(&id)?.id, &body::<Named>(&b)?.name]); ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
+        .route("/api/accounts/{id}/kit/{kind}", get(|Seg((id, kind)): Seg<(String, files::Kind)>| async move { ok(files::list(kind, &accounts::get(&id)?).await?) })
+            .put(|Seg((id, kind)): Seg<(String, files::Kind)>, b: Bytes| async move { let (a, d): (_, Draft) = (accounts::get(&id)?, body(&b)?); ok(json!({ "path": match d.path { Some(p) => { files::save(kind, &a, &p, &d.source).await?; p } None => files::create(kind, &a, d.name.trim(), &d.source)? } })) })
+            .delete(|Seg((id, kind)): Seg<(String, files::Kind)>, b: Bytes| async move { ok(json!({ "kept": files::remove(kind, &accounts::get(&id)?, &body::<Entry>(&b)?.path).await? })) }))
+        .route("/api/accounts/{id}/kit/{kind}/open", post(|Seg((id, kind)): Seg<(String, files::Kind)>, b: Bytes| async move { ok(files::open(kind, &accounts::get(&id)?, &body::<Entry>(&b)?.path).await?) }))
+        .route("/api/accounts/{id}/kit/{kind}/switch", post(|Seg((id, kind)): Seg<(String, files::Kind)>, b: Bytes| async move { let s: Switch = body(&b)?; files::switch(kind, &accounts::get(&id)?, &s.path, s.on).await?; done() }))
+        .route("/api/accounts/{id}/kit/{kind}/copy", post(|Seg((id, kind)): Seg<(String, files::Kind)>, b: Bytes| async move { let (a, c): (_, Copy) = (accounts::get(&id)?, body(&b)?); for t in &c.to { files::copy(kind, &a, &c.path, &accounts::get(t)?).await?; } done() }))
         .route("/api/accounts/{id}/pair", post(|Seg(id): Seg<String>| async move { ok(remote::pair(&accounts::get_for(&id, Agent::Codex)?).await?) }))
         .route("/api/projects", put(|State(e): App, b: Bytes| async move { let mut p: Project = body(&b)?; p.path = git::inspect(&from_home(&p.path)).await?.root; let path = p.path.clone(); library::save_project(p)?; e.bridge.push(&Push::Library); ok(json!({ "path": path })) })
             .delete(|State(e): App, b: Bytes| async move {

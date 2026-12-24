@@ -4,6 +4,7 @@
 mod claude;
 mod codex;
 pub mod history;
+pub mod line;
 pub mod models;
 
 use crate::accounts;

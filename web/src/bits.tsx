@@ -29,7 +29,7 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   return <label className="field"><span className="label">{label}</span>{children}{hint && <span className="hint">{hint}</span>}</label>;
 }
 /** A quiet button with a panel. It closes on a choice, on Escape and on a press anywhere else. */
-export function Popover({ label, button, title, up, children }: { label: string; button: ReactNode; title?: string; up?: boolean; children: (close: () => void) => ReactNode }) {
+export function Popover({ label, button, title, up, end, children }: { label: string; button: ReactNode; title?: string; up?: boolean; end?: boolean; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const close = () => { setOpen(false); box.current?.querySelector('button')?.focus(); };
@@ -41,7 +41,7 @@ export function Popover({ label, button, title, up, children }: { label: string;
   return (
     <div className="picker" ref={box} onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.preventDefault(); close(); } }}>
       <button type="button" className="quiet" aria-expanded={open} aria-haspopup="dialog" aria-label={typeof button === 'string' ? `${label}: ${button}` : undefined} title={title} onClick={() => setOpen(!open)}>{button}</button>
-      {open && <div className={`pop${up ? ' up' : ''}`} role="dialog" aria-label={label}>{children(close)}</div>}
+      {open && <div className={`pop${up ? ' up' : ''}${end ? ' end' : ''}`} role="dialog" aria-label={label}>{children(close)}</div>}
     </div>
   );
 }

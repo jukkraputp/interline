@@ -9,6 +9,7 @@ mod git;
 mod host;
 mod improve;
 mod instructions;
+mod kit;
 mod http;
 mod library;
 mod mcp;
@@ -34,6 +35,7 @@ interline --no-open           ไม่ต้องเปิดเบราว�
 interline autostart on|off    เปิดเองทุกครั้งที่ล็อกอินเข้า Mac
 interline accounts            ดูบัญชี สถานะล็อกอิน และสะพาน
 interline login <id>          ล็อกอินบัญชีผ่าน CLI ตัวจริง
+interline connect <id> <ชื่อ>    ล็อกอิน connector ของบัญชีนั้น
 interline remote <id> <path>  เปิดรีโมตของ Claude ครั้งแรกใน terminal เพื่อตอบคำถามยืนยัน";
 
 fn main() -> ExitCode {
@@ -93,6 +95,12 @@ async fn start() -> Result<ExitCode> {
         ["resume", id, native, folder] => {
             let a = accounts::get(id)?;
             Ok(if host::resume_command(&a, native, folder).stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit()).status()?.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+        }
+        ["connect", id, name] => {
+            let a = accounts::get(id)?;
+            let mut c = Command::new(which::which(accounts::bin(a.agent)).with_context(|| format!("ไม่พบคำสั่ง {}", a.agent.id()))?);
+            for (k, v) in accounts::env_for(&a) { match v { Some(v) => c.env(k, v), None => c.env_remove(k) }; }
+            Ok(if c.args(["mcp", "login", "--", name]).status()?.success() { println!("\nล็อกอินแล้ว ปิดหน้าต่างนี้แล้วกลับไปที่หน้าของ Interline ได้เลย"); ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
         ["login", id] => {
             let a = accounts::get(id)?;

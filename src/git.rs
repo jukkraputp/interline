@@ -192,5 +192,5 @@ pub async fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         last = d.err;
         let _ = fs::remove_dir_all(to);
     }
-    bail!("คัดลอกโฟลเดอร์ทดลองไม่ได้: {}", last.trim())
+    bail!("คัดลอกไม่ได้: {}", last.trim())
 }

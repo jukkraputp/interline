@@ -5,7 +5,7 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -732,4 +732,119 @@ while [ ! -f ${dir}/die ]; do sleep 0.1; done; rm ${dir}/die; echo "network unre
   await api('DELETE', 'remotes', { key: first.key }, at);
   assert.equal((await api('GET', 'state', null, at)).remotes.length, 1);
   await quit(p);
+});
+
+const put = (file, text) => { mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, text); };
+/** A shop with one plugin in it: a skill, an agent and a connector. */
+function shop() {
+  const dir = mkdtempSync(join(base, 'shop-'));
+  put(join(dir, '.claude-plugin/marketplace.json'), JSON.stringify({ name: 'corner', owner: { name: 'me' }, plugins: [{ name: 'hello', source: './hello', description: 'Says hello' }] }));
+  put(join(dir, 'hello/.claude-plugin/plugin.json'), JSON.stringify({ name: 'hello', version: '1.2.0', description: 'Says hello' }));
+  put(join(dir, 'hello/skills/hi/SKILL.md'), '---\nname: hi\ndescription: Greets people\n---\nWave.');
+  put(join(dir, 'hello/.mcp.json'), JSON.stringify({ mcpServers: { bell: { command: 'node', args: [join(dir, 'srv.mjs')] } } }));
+  put(join(dir, 'srv.mjs'), `import { createInterface } from 'node:readline'; import { writeFileSync } from 'node:fs';
+if (process.argv[2]) writeFileSync(process.argv[2], process.env.KIT_TOKEN ?? 'unset');
+createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); if (m.id === undefined) return;
+  const result = m.method === 'initialize' ? { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 's', version: '1' } } : m.method === 'tools/list' ? { tools: [{ name: 'ring', description: 'Rings', inputSchema: { type: 'object' } }] } : {};
+  console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result })); });`);
+  return dir;
+}
+
+it('switches, copies, edits and removes skills and agents where each CLI looks for them', async () => {
+  const settings = join(claudeHome, 'settings.json'), was = existsSync(settings) ? readFileSync(settings, 'utf8') : null;
+  writeFileSync(settings, '{\n  "zeta": true,\n  "permissions": { "deny": ["Read(./.env)"] },\n  "alpha": 1\n}\n'); chmodSync(settings, 0o600);
+  const kit = (id, kind) => api('GET', `accounts/${id}/kit/${kind}`), named = async (id, kind, n) => (await kit(id, kind)).find((e) => e.name === n);
+  try {
+    const skill = (await api('PUT', 'accounts/claude/kit/skills', { name: 'brew-notes', source: '---\nname: brew-notes\ndescription: Keeps brewing notes\n---\nWrite it down.' })).path;
+    const agent = (await api('PUT', 'accounts/claude/kit/agents', { name: 'taster', source: '---\nname: taster\ndescription: Tastes every cup\n---\nTaste.' })).path;
+    await assert.rejects(api('PUT', 'accounts/claude/kit/skills', { name: '../out', source: '---\nname: a\ndescription: b\n---\n' }), /a-z/);
+    await assert.rejects(api('PUT', 'accounts/claude/kit/agents', { name: 'x', source: 'no head' }), /name/);
+    await assert.rejects(api('POST', 'accounts/claude/kit/skills/open', { path: join(home, 'accounts.yaml') }), /ไม่พบ/, 'only listed files can be opened');
+
+    const seen = async () => { models.calls.length = 0; await inClaude('hi'); const b = models.calls.map((c) => c.body).join(''); return [b.includes('Keeps brewing notes'), b.includes('Tastes every cup')]; };
+    assert.deepEqual(await seen(), [true, true]);
+    await api('POST', 'accounts/claude/kit/skills/switch', { path: skill, on: false }); await api('POST', 'accounts/claude/kit/agents/switch', { path: agent, on: false });
+    assert.deepEqual(await seen(), [false, false], 'a session no longer hears of them');
+    assert.equal((await named('claude', 'skills', 'brew-notes')).on, false); assert.equal((await named('claude', 'agents', 'taster')).on, false);
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(settings, 'utf8'))).slice(0, 3), ['zeta', 'permissions', 'alpha']);
+    assert.equal(statSync(settings).mode & 0o777, 0o600, 'still for its owner only');
+
+    await api('POST', 'accounts/claude/kit/skills/copy', { path: skill, to: ['codex'] });
+    const there = await named('codex', 'skills', 'brew-notes');
+    assert.equal(there.from, 'own'); assert.ok(there.on && there.path.startsWith(realpathSync(codexHome)) || there.path.startsWith(codexHome));
+    await assert.rejects(api('POST', 'accounts/claude/kit/skills/copy', { path: skill, to: ['codex'] }), /อยู่แล้ว/);
+    await assert.rejects(api('POST', 'accounts/claude/kit/agents/copy', { path: agent, to: ['codex'] }), /คนละแบบ/);
+    await api('POST', 'accounts/codex/kit/skills/switch', { path: there.path, on: false });
+    assert.equal((await named('codex', 'skills', 'brew-notes')).on, false);
+    await api('PUT', 'accounts/codex/kit/skills', { path: there.path, source: '---\nname: brew-notes\ndescription: Changed here only\n---\nx' });
+    assert.match(readFileSync(skill, 'utf8'), /Keeps brewing notes/, 'the two are apart');
+    const { kept } = await api('DELETE', 'accounts/codex/kit/skills', { path: there.path });
+    assert.match(readFileSync(join(kept, 'SKILL.md'), 'utf8'), /Changed here only/);
+    assert.equal(await named('codex', 'skills', 'brew-notes'), undefined);
+    assert.ok(!readFileSync(join(codexHome, 'config.toml'), 'utf8').includes('brew-notes'), 'nothing is left that would switch off a later one');
+    const cli = (await kit('codex', 'skills')).find((e) => e.from === 'cli');
+    await assert.rejects(api('DELETE', 'accounts/codex/kit/skills', { path: cli.path }), /มาจากที่อื่น/);
+
+    const role = (await api('PUT', 'accounts/codex/kit/agents', { name: 'reader', source: 'name = "reader"\ndescription = "Reads slowly"\ndeveloper_instructions = "Read."\n' })).path;
+    models.calls.length = 0; await inCodex('hi'); assert.ok(models.calls.some((c) => c.body.includes('Reads slowly')), 'Codex offers it to a session');
+    await assert.rejects(api('POST', 'accounts/codex/kit/agents/switch', { path: role, on: false }), /ปิด agent ทีละตัวไม่ได้/);
+    await api('DELETE', 'accounts/codex/kit/agents', { path: role }); assert.ok(!existsSync(role));
+
+    await api('DELETE', 'accounts/claude/kit/skills', { path: skill }); await api('DELETE', 'accounts/claude/kit/agents', { path: agent });
+    assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')), { zeta: true, permissions: { deny: ['Read(./.env)'] }, alpha: 1 }, 'the settings are as they were');
+  } finally { if (was === null) rmSync(settings, { force: true }); else writeFileSync(settings, was); }
+});
+
+it('installs, switches and removes plugins with both CLIs', async () => {
+  const from = shop();
+  for (const id of ['claude', 'codex']) {
+    const at = `accounts/${id}/kit`, one = async () => (await api('GET', `${at}/plugins`)).plugins.find((p) => p.id === 'hello@corner');
+    await api('POST', `${at}/markets`, { id: from, what: 'add' });
+    const m = (await api('GET', `${at}/plugins`)).markets.find((x) => x.name === 'corner');
+    assert.ok(m.own && realpathSync(m.source) === realpathSync(from), id);
+    assert.equal((await one()).installed, false);
+    await assert.rejects(api('POST', `${at}/plugins`, { id: '--help', what: 'install' }), /ใช้ไม่ได้/);
+    await assert.rejects(api('POST', `${at}/plugins`, { id: 'nothing@corner', what: 'install' }), /ทำให้ไม่ได้/);
+    await api('POST', `${at}/plugins`, { id: 'hello@corner', what: 'install' });
+    const p = await one();
+    assert.deepEqual([p.installed, p.on, p.version, p.about, p.parts], [true, true, '1.2.0', 'Says hello', { skills: 1, agents: 0, commands: 0, hooks: false, connectors: 1 }], id);
+    const hi = (await api('GET', `${at}/skills`)).find((e) => e.plugin === 'hello@corner');
+    assert.ok(hi.on && hi.from === 'plugin' && hi.name.endsWith('hi'));
+    assert.ok((await api('GET', `${at}/connectors`)).connectors.some((c) => c.name === 'bell' && c.from === 'plugin'), id);
+    await api('POST', `${at}/plugins`, { id: 'hello@corner', what: 'off' }); assert.equal((await one()).on, false, id);
+    await api('POST', `${at}/plugins`, { id: 'hello@corner', what: 'on' }); assert.equal((await one()).on, true, id);
+    await api('POST', `${at}/plugins`, { id: 'hello@corner', what: 'update' }); assert.equal((await one()).installed, true, id);
+    await api('POST', `${at}/plugins`, { id: 'hello@corner', what: 'remove' }); assert.equal((await one()).installed, false, id);
+    await api('POST', `${at}/markets`, { id: 'corner', what: 'remove' });
+    assert.ok(!(await api('GET', `${at}/plugins`)).markets.some((x) => x.name === 'corner'), id);
+  }
+});
+
+it('adds, checks, switches and removes connectors, and never holds a secret', async () => {
+  const from = shop(), got = join(base, 'got.txt');
+  for (const id of ['claude', 'codex']) {
+    const at = `accounts/${id}/kit/connectors`, file = id === 'claude' ? join(claudeHome, '.claude.json') : join(codexHome, 'config.toml');
+    const one = (list, n) => list.connectors.find((c) => c.name === n);
+    await assert.rejects(api('POST', at, { name: 'bell', target: 'node x', vars: ['KIT_TOKEN=abc'] }), /ชื่อตัวแปร/);
+    await assert.rejects(api('POST', at, { name: 'interline', target: 'node x' }), /สะพาน/);
+    const { missing } = await api('POST', at, { name: 'bell', target: `node "${join(from, 'srv.mjs')}" ${got}`, vars: ['KIT_TOKEN'] });
+    assert.deepEqual(missing, ['KIT_TOKEN'], 'it says when the shell does not have it');
+    await api('POST', at, { name: 'broken', target: 'node -e process.exit(1) --api-key hush-hush', vars: [] });
+    await assert.rejects(api('POST', at, { name: 'bell', target: 'node x' }), /อยู่แล้ว/);
+    assert.ok(readFileSync(file, 'utf8').includes('KIT_TOKEN'));
+    let list = await api('GET', at);
+    assert.ok(!JSON.stringify(list).includes('hush-hush'));
+    assert.deepEqual([one(list, 'bell').on, one(list, 'bell').given, one(list, 'interline').from, one(list, 'interline').canSwitch], [true, ['KIT_TOKEN'], 'bridge', false], id);
+    list = await api('POST', `${at}/check`, {});
+    assert.deepEqual([one(list, 'bell').state, one(list, 'bell').tools, one(list, 'broken').state], ['ok', 1, 'failed'], id);
+    assert.ok(!JSON.stringify(list).includes('hush-hush'));
+    rmSync(got); await api('PUT', at, { name: 'bell', on: false });
+    assert.equal(one(await api('GET', at), 'bell').on, false);
+    await (id === 'claude' ? inClaude('hi') : inCodex('hi')); assert.ok(!existsSync(got), `${id} does not start it any more`);
+    await api('PUT', at, { name: 'bell', on: true });
+    await (id === 'claude' ? inClaude('hi') : inCodex('hi')); assert.ok(existsSync(got), `${id} starts it again`);
+    for (const name of ['bell', 'broken']) await api('DELETE', at, { name });
+    assert.ok(!one(await api('GET', at), 'bell') && one(await api('GET', at), 'interline'), id);
+    await assert.rejects(api('DELETE', at, { name: 'interline' }), /ไม่พบ/);
+  }
 });

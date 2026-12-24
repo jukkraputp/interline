@@ -161,3 +161,9 @@ export interface Memory {
 export interface DiskEstimate { worktreeMb: number; filesMb: number; ignoredMb: number; claudeWorktreesMb: number }
 
 export type Push = { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'improve'; improve: Improve } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
+
+/** A skill or an agent, as an account's CLI finds it. */
+export interface KitEntry { name: string; about: string; from: 'own' | 'shared' | 'plugin' | 'cli'; plugin: string | null; path: string; on: boolean; canSwitch: boolean; problem: string }
+export interface Plugin { id: string; name: string; about: string; version: string; source: string; installed: boolean; on: boolean; project: boolean; path: string | null; parts: { skills: number; agents: number; commands: number; hooks: boolean; connectors: number } | null }
+export interface Shop { plugins: Plugin[]; markets: { name: string; source: string; own: boolean }[]; problems: string[] }
+export interface Connector { name: string; from: 'own' | 'plugin' | 'vendor' | 'bridge'; plugin: string | null; at: string; given: string[]; on: boolean; canSwitch: boolean; state: 'ok' | 'auth' | 'failed' | 'waiting' | null; detail: string; tools: number | null; remote: boolean }

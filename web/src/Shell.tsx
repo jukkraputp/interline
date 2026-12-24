@@ -1,4 +1,4 @@
-import { BookOpen, Download, ExternalLink, Menu, Plus, Route as RouteIcon, Settings as Gear, X } from 'lucide-react';
+import { Blocks, BookOpen, Download, ExternalLink, Menu, Plus, Route as RouteIcon, Settings as Gear, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { AccountStatus, Agent } from './types.ts';
 import { api, useApp, usePlace } from './api.ts';
@@ -8,6 +8,7 @@ import { Connections } from './Connections.tsx';
 import { ImprovePage } from './Improve.tsx';
 import { Instructions } from './Instructions.tsx';
 import { Home } from './Home.tsx';
+import { Connectors, KitFiles, Plugins } from './Kit.tsx';
 import { Roles, Rules } from './Library.tsx';
 import { Meter, MemoryPage } from './Memory.tsx';
 import { Pipelines } from './Pipelines.tsx';
@@ -33,6 +34,7 @@ export function useSessions(): Row[] {
 }
 
 const BOOKS = [['pipelines', 'Playbook'], ['roles', 'บทบาท'], ['rules', 'กฎของผู้ช่วย'], ['instructions', 'คำสั่งกลาง'], ['improve', 'ปรับปรุง']] as const;
+const KIT = [['skills', 'Skill'], ['agents', 'Agent'], ['plugins', 'Plugin'], ['connectors', 'Connector']] as const;
 const SETUP = [['projects', 'โปรเจกต์และรีโมต'], ['accounts', 'บัญชี'], ['memory', 'RAM และดิสก์'], ['connections', 'การเชื่อมต่อ'], ['app', 'แอพและอัปเดต']] as const;
 const GROUPS = [['waiting', 'รอคุณ'], ['working', 'กำลังทำ'], ['idle', 'ว่าง']] as const;
 
@@ -46,7 +48,7 @@ export function Shell({ error }: { error: string }) {
   useEffect(() => setOpen(false), [page, id]);
   const rows = useSessions(), waits = rows.filter((r) => r.state === 'waiting').length;
   useEffect(() => { document.title = waits ? `(${waits}) รอคุณ - Interline` : 'Interline'; }, [waits]);
-  const book = BOOKS.some(([k]) => k === page), setup = SETUP.some(([k]) => k === page), tabs = book ? BOOKS : setup ? SETUP : null;
+  const book = BOOKS.some(([k]) => k === page), kit = KIT.some(([k]) => k === page), setup = SETUP.some(([k]) => k === page), tabs = book ? BOOKS : kit ? KIT : setup ? SETUP : null;
   return (
     <div className="shell">
       <nav className={`side${open ? ' open' : ''}`} aria-label="หลัก" onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.preventDefault(); setOpen(false); } }}>
@@ -61,14 +63,15 @@ export function Shell({ error }: { error: string }) {
           {app.state.update.latest && <li><a href="#/app"><Download aria-hidden="true" />{app.state.update.stage === 'ready' ? 'เปิดใหม่เพื่ออัปเดต' : app.state.update.stage === 'building' ? 'กำลังอัปเดต' : `มีเวอร์ชัน ${app.state.update.latest}`}</a></li>}
           <li><a href="#/routes" aria-current={page === 'routes' ? 'page' : undefined}><RouteIcon aria-hidden="true" />เส้นทางงาน</a></li>
           <li><a href="#/pipelines" aria-current={book ? 'page' : undefined}><BookOpen aria-hidden="true" />Playbook</a></li>
+          <li><a href="#/skills" aria-current={kit ? 'page' : undefined}><Blocks aria-hidden="true" />เครื่องมือ</a></li>
           <li><a href="#/projects" aria-current={setup ? 'page' : undefined}><Gear aria-hidden="true" />ตั้งค่า</a></li>
         </ul>
         <Meter />
       </nav>
       <div className="content">
         {!app.online && error && <p className="alert offline" role="alert">{error}</p>}
-        {tabs && <nav className="tabs" aria-label={book ? 'Playbook' : 'ตั้งค่า'}>{tabs.map(([k, t]) => <a key={k} href={`#/${k}`} aria-current={page === k ? 'page' : undefined}>{t}</a>)}</nav>}
-        {page === 's' ? <TalkPage key={id} id={id} /> : page === 'n' ? <NativePage key={id} id={id} /> : page === 'routes' ? <Routes /> : page === 'projects' ? <Projects /> : page === 'pipelines' ? <Pipelines id={id} /> : page === 'roles' ? <Roles id={id} /> : page === 'accounts' ? <Accounts statuses={statuses} check={check} /> : page === 'rules' ? <Rules /> : page === 'instructions' ? <Instructions /> : page === 'improve' ? <ImprovePage /> : page === 'memory' ? <MemoryPage /> : page === 'app' ? <About /> : page === 'connections' ? <Connections statuses={statuses} /> : <Home statuses={statuses} />}
+        {tabs && <nav className="tabs" aria-label={book ? 'Playbook' : kit ? 'เครื่องมือ' : 'ตั้งค่า'}>{tabs.map(([k, t]) => <a key={k} href={`#/${k}`} aria-current={page === k ? 'page' : undefined}>{t}</a>)}</nav>}
+        {page === 's' ? <TalkPage key={id} id={id} /> : page === 'n' ? <NativePage key={id} id={id} /> : page === 'routes' ? <Routes /> : page === 'projects' ? <Projects /> : page === 'pipelines' ? <Pipelines id={id} /> : page === 'roles' ? <Roles id={id} /> : page === 'accounts' ? <Accounts statuses={statuses} check={check} /> : page === 'rules' ? <Rules /> : page === 'instructions' ? <Instructions /> : page === 'improve' ? <ImprovePage /> : page === 'skills' || page === 'agents' ? <KitFiles key={page} kind={page} id={id} /> : page === 'plugins' ? <Plugins /> : page === 'connectors' ? <Connectors /> : page === 'memory' ? <MemoryPage /> : page === 'app' ? <About /> : page === 'connections' ? <Connections statuses={statuses} /> : <Home statuses={statuses} />}
       </div>
     </div>
   );

@@ -175,6 +175,18 @@ Interline never writes a key or token to disk or shows one. It reads the variabl
 
 Installing the bridge changes that CLI's settings: through `claude mcp add --scope user` for Claude, and by adding `[mcp_servers.interline]` to `config.toml` for Codex, whose earlier file is kept as `config.toml.before-interline`. The remove button undoes both.
 
+## Skills, agents, plugins and connectors
+
+Tools in the sidebar shows what each account's CLI has, and where it came from. A change reaches sessions you open afterwards.
+
+- **Skills and agents** Write, edit, copy to another account, switch off and remove. A skill can be copied between Claude and Codex. Agents cannot, because the two write them differently: use a role in a playbook for that. A removed one is moved to `~/.interline/backups`. Codex cannot switch off a single agent.
+- **Plugins** Find, install, switch, update and remove, and add or drop the marketplaces they come from. The page says what each installed plugin brings, including hooks. A plugin can run commands as you, so its source is shown before you install it. When a marketplace has a command of its own run first, Interline leaves that install to you in a terminal.
+- **Connectors** (MCP servers) Add one to several accounts at once, switch, sign in and remove. "Check connections" starts them all for real, the way a session would, and also lists those from claude.ai or ChatGPT.
+
+Interline never reads the values of keys and tokens into its page. When you add a connector you give the *name* of a shell variable, and the CLI fills it in at start. Interline also looks for that name in your login shell, so the Mac app finds what `~/.zshrc` sets.
+
+The page covers what an account has in every project. What belongs to one project stays in that project's folder. Switching uses each CLI's own settings: `skillOverrides`, `permissions.deny` and `deniedMcpServers` in Claude's `settings.json`, and `enabled` in Codex's `config.toml`.
+
 ## Memory and disk
 
 Interline itself takes about 5 MB, plus about 4 MB for each session with the bridge. The CLIs take far more, so it measures whole process trees.
