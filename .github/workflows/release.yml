@@ -9,13 +9,18 @@ on:
         description: The release to add the program to, such as v0.22.0
         type: string
         required: true
+      runner:
+        description: The kind of Mac that builds it. The program is for both kinds either way. Intel ones often have a shorter queue.
+        type: choice
+        options: [macos-latest, macos-15-intel]
+        default: macos-latest
 
 permissions:
   contents: write
 
 jobs:
   macos:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 25
     env:
       TAG: ${{ inputs.tag }}
