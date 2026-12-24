@@ -123,7 +123,7 @@ export interface Run {
   marks: { step: string; at: number }[];
 }
 export type Mode = 'ask' | 'edit' | 'auto' | 'plan';
-export interface Question { id: string; text: string; many: boolean; secret: boolean; options: { label: string; about: string }[] }
+export interface Question { id: string; head: string; text: string; many: boolean; secret: boolean; options: { label: string; about: string; preview: string }[] }
 /** Something a session waits for the person to decide. `always` is what "do not ask again" would cover. */
 export interface Pending { id: string; kind: 'command' | 'edit' | 'helper' | 'plan' | 'question' | 'tool'; title: string; detail: string; why: string; always: string | null; questions: Question[] }
 /** A bug that was fixed before. The tests that came with the fix judge each try. */
@@ -146,12 +146,12 @@ export interface Level { id: string; about: string }
 /** A session run from this page. */
 export interface Talk {
   id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; effort: string | null; usingEffort: string | null; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
-  pending: Pending[]; doing: string | null; pid: number | null; jobs: Job[]; needs: Needs | null; error: string | null; createdAt: number; lastAt: number;
+  pending: Pending[]; doing: string | null; pid: number | null; jobs: Job[]; /** Handed to the maker's own app, and going on there. */ away: boolean; suggestion: string | null; needs: Needs | null; error: string | null; createdAt: number; lastAt: number;
 }
 export interface Item { id: string; at: number; kind: 'user' | 'text' | 'step' | 'note'; text: string; tool: string; detail: string; output: string; state: 'running' | 'done' | 'failed' }
 export interface Remote { agent: Agent; account: string; path?: string | null; spawn: 'same-dir' | 'worktree' }
 export interface RemoteStatus extends Remote { key: string; state: 'starting' | 'on' | 'you' | 'retrying'; detail: string; url: string | null; need: 'terminal' | 'account' | 'update' | null }
-export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean; hideSessions: boolean; skipUpdates: boolean }
+export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean; hideSessions: boolean; skipUpdates: boolean; skipSuggestions: boolean }
 export interface Update { stage: 'idle' | 'checking' | 'building' | 'ready' | 'failed'; latest: string | null; tagged: string | null; checkedAt: number | null; detail: string; blocked: string | null }
 
 /** In MB. Zero means Interline works it out from this computer. */

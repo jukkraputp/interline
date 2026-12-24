@@ -50,6 +50,8 @@ pub enum Change {
     Using(String),
     /// How hard it thinks now.
     Effort(Option<String>),
+    /// What the person may want to say next.
+    Suggest(String),
     /// It will not work this way: the mode it goes on in, and why.
     Refused(Mode, String),
     /// It would not change to another model: the one it stays with, and why.
@@ -119,6 +121,7 @@ impl Hosts {
         let t = self.get(id)?;
         if let Some(l) = self.all.lock().unwrap().get(id) && let Some(i) = &l.items { return Ok((i.iter().cloned().collect(), l.words.clone())); }
         let items = self.recall(&t);
+        if t.away { return Ok((items, String::new())); } // it grows without this page hearing of it
         let mut all = self.all.lock().unwrap();
         let l = all.get_mut(id).ok_or_else(|| user("ไม่พบ session นี้"))?;
         Ok((l.items.get_or_insert_with(|| items.into()).iter().cloned().collect(), l.words.clone()))
@@ -144,7 +147,7 @@ impl Hosts {
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], needs: None, error: None, created_at: now(), last_at: now() };
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
         self.all.lock().unwrap().insert(id.clone(), Live { talk, items, words: String::new(), printed: HashMap::new(), halted: false, tx: None });
@@ -171,9 +174,10 @@ impl Hosts {
     pub fn send(self: &Arc<Self>, id: &str, text: String) -> Result<()> {
         let text = text.trim().to_string();
         if text.is_empty() { return Err(user("ยังไม่ได้พิมพ์อะไร")); }
+        self.back(id)?;
         self.read(id)?; // brings the earlier conversation in before the first new line
         self.item(id, Item::user(&text));
-        self.change(id, |t| { t.state = TalkState::Working; t.error = None; t.needs = None; });
+        self.change(id, |t| { t.state = TalkState::Working; t.error = None; t.needs = None; t.suggestion = None; });
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.halted = false; }
         self.hand(id, Do::Send(text))
     }
@@ -248,12 +252,58 @@ impl Hosts {
         self.bridge.repin(|m| if m.pins.iter().any(|p| p == id) { m.pin(id, false); });
         self.bridge.push(&Push::TalkGone { id });
     }
+    /// The session and the CLI's name for it, when it can go on somewhere else now.
+    fn movable(&self, id: &str) -> Result<(Talk, String)> {
+        let t = self.get(id)?;
+        let Some(n) = t.native.clone().filter(|_| t.fork_from.is_none()) else { return Err(user("session นี้ยังไม่ได้เริ่ม พิมพ์สั่งงานก่อน")) };
+        if t.state != TalkState::Idle { return Err(user("รอให้ทำเสร็จหรือกดหยุดก่อน แล้วค่อยย้าย")); }
+        if t.jobs.iter().any(Job::running) { return Err(user("ยังมีงานเบื้องหลังอยู่ รอให้จบหรือหยุดก่อน เพราะมันจะหยุดเมื่อย้าย")); }
+        Ok((t, n))
+    }
+    /// Ends the program behind a quiet session and waits until it has gone. The session itself stays.
+    async fn rest(&self, id: &str) {
+        let tx = self.all.lock().unwrap().get(id).and_then(|l| l.tx.clone());
+        let Some(tx) = tx else { return };
+        let _ = tx.send(Do::Close);
+        for _ in 0..100 { if self.all.lock().unwrap().get(id).is_none_or(|l| l.tx.is_none()) { return; } tokio::time::sleep(Duration::from_millis(100)).await; }
+    }
+    /// Goes on in the maker's own app, which has a browser and a phone simulator. It is the same session, so it can come back.
+    pub async fn to_app(&self, id: &str) -> Result<()> {
+        let (t, n) = self.movable(id)?;
+        let a = accounts::get(&t.account)?;
+        // Two programs must not write one session.
+        self.rest(id).await;
+        match t.agent {
+            Agent::Claude => {
+                let (ok, said) = crate::errand::once(a, PathBuf::from(&t.folder), ["--desktop", "--resume", &n].map(String::from).to_vec(), Duration::from_secs(60)).await?;
+                if !ok { return Err(user(format!("Claude Code ยังย้ายไปแอพไม่ได้\n{}", if said.is_empty() { "ไม่ได้บอกเหตุผล" } else { proc::tail(&said, 600) }))); }
+            }
+            Agent::Codex => { accounts::open_link(&format!("codex://threads/{n}"))?; }
+        }
+        if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.items = None; }
+        self.change(id, |t| { t.away = true; t.needs = None; t.suggestion = None; });
+        self.save();
+        Ok(())
+    }
+    /// A new session in the app, in the same folder, with a message ready that says where to read what was said here.
+    pub fn new_in_app(&self, id: &str) -> Result<()> {
+        let (t, n) = self.movable(id)?;
+        let record = crate::sessions::find_record(&accounts::get(&t.account)?, &n, &t.folder).ok_or_else(|| user("ไม่พบบันทึกของ session นี้"))?;
+        let (folder, words) = (accounts::escaped(&t.folder), accounts::escaped(&format!("Go on from a session that was started elsewhere. Read the end of its transcript first, then say in a few lines where it stands and wait for me: {}", record.display())));
+        accounts::open_link(&match t.agent { Agent::Claude => format!("claude://code/new?folder={folder}&q={words}"), Agent::Codex => format!("codex://threads/new?path={folder}&prompt={words}") })?;
+        Ok(())
+    }
+    /// Takes a session back from the app, with whatever was said there.
+    pub fn back(&self, id: &str) -> Result<()> {
+        if !self.get(id)?.away { return Ok(()); }
+        if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.items = None; }
+        self.change(id, |t| t.away = false);
+        self.save();
+        Ok(())
+    }
     /// The line that opens the session in a terminal, after letting go of it here.
     pub fn to_terminal(&self, id: &str) -> Result<String> {
-        let t = self.get(id)?;
-        let Some(n) = t.native.filter(|_| t.fork_from.is_none()) else { return Err(user("session นี้ยังไม่ได้เริ่ม พิมพ์สั่งงานก่อน")) };
-        if t.state != TalkState::Idle { return Err(user("รอให้ทำเสร็จหรือกดหยุดก่อน แล้วค่อยย้ายไป terminal")); }
-        if t.jobs.iter().any(Job::running) { return Err(user("ยังมีงานเบื้องหลังอยู่ รอให้จบหรือหยุดก่อน เพราะมันจะหยุดเมื่อย้าย")); }
+        let (t, n) = self.movable(id)?;
         let line = accounts::own_command(&["resume", &t.account, &n, &t.folder]);
         self.bridge.repin(|m| m.rename(id, &n));
         self.close(id);
@@ -287,7 +337,7 @@ impl Hosts {
     fn apply(&self, id: &str, c: Change) {
         match c {
             // Also heard as a turn begins, which it does by itself for a message that came late in the last one.
-            Change::Native(n) => { if self.get(id).is_ok_and(|t| t.state == TalkState::Idle) { self.change(id, |t| { t.state = TalkState::Working; t.needs = None; }); }
+            Change::Native(n) => { if self.get(id).is_ok_and(|t| t.state == TalkState::Idle) { self.change(id, |t| { t.state = TalkState::Working; t.needs = None; t.suggestion = None; }); }
                 let new = self.get(id).is_ok_and(|t| t.native.as_ref() != Some(&n) || t.fork_from.is_some()); if new { self.change(id, |t| { t.native = Some(n); t.fork_from = None; }); self.save(); } }
             Change::Item(i) => self.item(id, i),
             Change::Ended(tool, out, ok) => self.ended(id, &tool, &out, ok),
@@ -304,6 +354,8 @@ impl Hosts {
             Change::Refused(m, why) => { self.change(id, |t| t.mode = m); self.item(id, Item::note(&new_id(), &format!("ใช้โหมดนี้ไม่ได้ กลับไปเป็นแบบเดิมแล้ว: {why}"))); self.save(); }
             Change::Using(m) => if self.get(id).is_ok_and(|t| t.using.as_ref() != Some(&m)) { self.change(id, |t| t.using = Some(m)); },
             Change::Effort(e) => if self.get(id).is_ok_and(|t| t.using_effort != e) { self.change(id, |t| t.using_effort = e); },
+            // One that comes after the next message was sent is about a moment that has passed.
+            Change::Suggest(s) => if let Some(s) = guess(&s) && self.get(id).is_ok_and(|t| t.state == TalkState::Idle) { self.change(id, |t| t.suggestion = Some(s)); },
             Change::Kept(m, why) => { self.change(id, |t| t.model = m); self.item(id, Item::note(&new_id(), &format!("เปลี่ยนโมเดลไม่ได้: {why}"))); self.save(); }
             Change::Done(why) => { self.over(id, why); self.save(); }
         }
@@ -347,7 +399,8 @@ impl Hosts {
         let account = accounts::get_for(&talk.account, talk.agent)?;
         accounts::ready(&account).await?;
         if !Path::new(&talk.folder).is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", talk.folder))); }
-        let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk), Agent::Codex => codex::open(&account, talk) };
+        let suggest = !self.bridge.settings().skip_suggestions;
+        let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest) };
         cmd.env("INTERLINE_TALK", id);
         let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", talk.agent.id())) } else { e.into() })?;
         self.bridge.memory.host(id, &format!("{} ใน {}", talk.agent.name(), crate::library::base_name(&talk.folder)), child.id());
@@ -394,6 +447,11 @@ impl Hosts {
         proc::stop(&mut child).await;
         r
     }
+}
+/// A guess worth showing: one short line, and not the model saying that it has none.
+fn guess(s: &str) -> Option<String> {
+    let s = s.trim().trim_matches(['"', '“', '”', '`']).trim();
+    (!s.is_empty() && !s.contains('\n') && s.chars().count() <= 160 && !["none", "none.", "n/a", "(none)"].contains(&s.to_lowercase().as_str())).then(|| s.to_string())
 }
 /// Runs the CLI itself in this terminal, on a session that was started here.
 pub fn resume_command(a: &Account, native: &str, folder: &str) -> std::process::Command {

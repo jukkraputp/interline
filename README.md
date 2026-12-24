@@ -130,13 +130,21 @@ What you type and have not sent is kept for each session, and for the new sessio
 
 A dash and a space at the start of a line make a bullet point. Shift+Enter goes on with the next one, or ends the list on an empty one. Tab and Shift+Tab move it a level. The button in the corner of the box, or ⌘⇧8, turns lines into points and back. Numbers such as `1.` go on too. The agent gets ordinary `- ` lines.
 
+When a turn is over, the empty message box suggests what you may say next. Tab or → takes it, Esc puts it away. Claude Code's comes from its own feature, from the second answer on. For Codex, Interline asks one short question beside the session, which does not become part of it. Either way it is one more call to the model after each turn and uses quota. Turn it off on the page แอพและอัปเดต.
+
+### Going on in the app
+
+For work that needs a built-in browser or the iOS Simulator, press เปิดต่อใน at the top of a session and pick the Claude or Codex app. It is the same session, moved by `claude --desktop --resume` or a `codex://threads/…` link, and Interline ends its own program first so that two never write to one record. While it is away its page here follows along and is read only. กลับมาทำต่อที่นี่ takes it back with everything said there. Stop it in the app first.
+
+The app uses the account it is signed in to, so the quota is that account's. Claude Code moves a session only for a Claude subscription, and an account with a folder of its own may not be found by the app. For those there is a new session in the app: it opens the same folder with a message ready that says where the transcript is, and you send it. Both apps have to be installed. This has been tested up to the point where the app would open, not with the apps themselves.
+
 ### Work in the background
 
 Above the message box is a panel with what the session does beside the conversation: its own subagents, the commands it left running, such as a dev server, and helpers it called through Interline. Each says what it is doing now, for how long, and what it has printed or found. Each can be stopped by itself. While one runs, the session stays open, and closing it or quitting asks first. For sessions open elsewhere, such as in VS Code or a terminal, the panel is read from the CLI's own record, and nothing can be stopped from here. Of Codex sessions open elsewhere it shows subagents only.
 
 ### Tables and diagrams
 
-Markdown tables are drawn as tables. Web addresses can be pressed, in answers, your own messages and what commands print, and open in your browser. A ` ```mermaid ` block in an answer is drawn, in the page's colours. Links, clicks and HTML inside one are ignored. One that cannot be read is shown as text, with the reason.
+Markdown tables are drawn as tables. Web addresses can be pressed, in answers, your own messages and what commands print, and open in your browser. A ` ```mermaid ` block in an answer is drawn, in the page's colours. Links, clicks and HTML inside one are ignored. Colours the agent chose are made lighter or darker when the words on them could not be read. One that cannot be read is shown as text, with the reason.
 
 ## Watch the work
 

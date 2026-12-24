@@ -2,17 +2,18 @@
  * One conversation, with its line beside it. The line belongs to the session's own CLI. When a job goes
  * to a helper it leaves the line in the helper's colour and comes back, where it happened in the talk.
  */
-import { ArrowDown, ArrowUp, CircleHelp, Eye, FilePen, FileText, List, ListChecks, Pin, PinOff, Search, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { AppWindow, ArrowDown, ArrowUp, CircleHelp, ExternalLink, Eye, FilePen, FileText, List, ListChecks, Pin, PinOff, Plus, Search, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Agent, Ask, Item, Mode, Native, Needs, Pending, Talk } from './types.ts';
 import { AccountPick } from './AccountPick.tsx';
 import { Jobs, running, useHelpers } from './Jobs.tsx';
 import { ModelPick } from './Models.tsx';
+import { Questions } from './Questions.tsx';
 import { api, useApp, useTalk, usePlace } from './api.ts';
 import { NEEDS, standing } from './turn.ts';
 import { keepDraft, useDraft } from './draft.ts';
 import { back, level, newLine, outgoing, shown as points, space, toggle, type Edit } from './list.ts';
-import { Action, Diff, Linked, Markdown, cliName, gist, ram, took } from './bits.tsx';
+import { Action, Diff, Linked, Markdown, Popover, cliName, gist, ram, took } from './bits.tsx';
 
 export const MODES: [Mode, string][] = [['ask', 'ถามก่อนทุกครั้ง'], ['edit', 'แก้ไฟล์ได้เลย'], ['auto', 'Auto'], ['plan', 'วางแผนก่อน']];
 const other = (a: Agent): Agent => (a === 'claude' ? 'codex' : 'claude');
@@ -33,7 +34,9 @@ function Head({ id, agent, account, title, folder, state, jobs, children }: { id
 export function TalkPage({ id }: { id: string }) {
   const { state, online, fail, toast } = useApp();
   const talk = state.talks.find((t) => t.id === id);
-  const { items, words, error } = useTalk(`talks/${id}`, id, online);
+  const away = !!talk?.away, [tick, setTick] = useState(0);
+  useEffect(() => { if (!away) return; const t = setInterval(() => setTick((n) => n + 1), 4000); return () => clearInterval(t); }, [away]);
+  const { items, words, error } = useTalk(`talks/${id}`, id, `${online}${away}${tick}`);
   const [sure, setSure] = useState(false);
   const [line, setLine] = useState('');
   const busy = !!talk && (talk.state !== 'idle' || running(talk.jobs) > 0), helpers = useHelpers(talk?.native ?? null);
@@ -51,12 +54,39 @@ export function TalkPage({ id }: { id: string }) {
   return (
     <main className="session">
       <Head id={id} agent={talk.agent} account={talk.account} title={talk.title} folder={talk.folder} state={standing(talk)} jobs={running(talk.jobs)}>
-        <Action className="quiet" disabled={busy || !talk.native || !!talk.forkFrom} run={() => api<{ opened: boolean; command: string }>('POST', `talks/${id}/terminal`, {}).then((r) => setLine(r.command), fail)}><SquareTerminal aria-hidden="true" /><span className="button-text">เปิดใน terminal</span></Action>
+        <Elsewhere talk={talk} busy={busy} onTerminal={setLine} />
         {sure ? <Action className="danger" run={close}><X aria-hidden="true" /><span className="button-text">หยุดงานแล้วปิด</span></Action> : <button className="quiet" onClick={() => (busy ? setSure(true) : void close())}><X aria-hidden="true" /><span className="button-text">ปิด</span></button>}
       </Head>
-      <Conversation agent={talk.agent} account={talk.account} folder={talk.folder} items={items} words={words} error={error} busy={talk.state === 'working'} waits={talk.state === 'waiting'} trouble={talk.error} mark={talk.pending[0]?.id} dock={<><Jobs jobs={talk.jobs} helpers={helpers} talk={id} agent={talk.agent} /><Dock key={id} talk={talk} /></>} />
+      <Conversation agent={talk.agent} account={talk.account} folder={talk.folder} items={items} words={words} error={error} busy={talk.state === 'working'} waits={talk.state === 'waiting'} trouble={talk.error} mark={talk.pending[0]?.id} dock={<><Jobs jobs={talk.jobs} helpers={helpers} talk={id} agent={talk.agent} />{away ? <Away talk={talk} /> : <Dock key={id} talk={talk} />}</>} />
     </main>
   );
+}
+
+const appOf = (a: Agent) => (a === 'claude' ? 'แอพ Claude' : 'แอพ Codex');
+/** The other places where this session can go on. */
+function Elsewhere({ talk, busy, onTerminal }: { talk: Talk; busy: boolean; onTerminal: (line: string) => void }) {
+  const { state, fail, toast } = useApp();
+  const [going, setGoing] = useState(false);
+  const a = state.accounts.find((x) => x.id === talk.account), app = appOf(talk.agent), apart = !!a?.dir, key = talk.agent === 'claude' && a?.billing === 'api';
+  const go = (close: () => void, run: () => Promise<unknown>) => { close(); setGoing(true); void run().catch(fail).finally(() => setGoing(false)); };
+  if (!talk.native || talk.forkFrom) return null;
+  return (
+    <Popover label="เปิดต่อที่อื่น" end button={<><ExternalLink aria-hidden="true" /><span className="button-text">{going ? 'กำลังเปิด' : 'เปิดต่อใน'}</span></>}>{(close) => <>
+      {busy && <p className="muted">รอให้ทำเสร็จหรือหยุดก่อน จึงย้ายได้</p>}
+      <ul>
+        {!key && <li><button type="button" disabled={busy || going} onClick={() => go(close, () => api('POST', `talks/${talk.id}/app`, {}).then(() => toast(`ย้ายไป${app}แล้ว`)))}><AppWindow aria-hidden="true" /><span>{app}<small>{talk.agent === 'claude' ? 'ทำบทสนทนานี้ต่อ มีเบราว์เซอร์และ iOS Simulator ในตัว' : 'ทำบทสนทนานี้ต่อ มีเบราว์เซอร์ในตัว'}{apart && ' แต่บัญชีนี้เก็บไฟล์แยกโฟลเดอร์ แอพอาจหาไม่เจอ'}</small></span></button></li>}
+        <li><button type="button" disabled={busy || going} onClick={() => go(close, () => api('POST', `talks/${talk.id}/app`, { fresh: true }))}><Plus aria-hidden="true" /><span>session ใหม่ใน{app}<small>เปิดโฟลเดอร์นี้ พร้อมข้อความให้อ่านบทสนทนาเดิมก่อน คุณเป็นคนกดส่ง</small></span></button></li>
+        <li><button type="button" disabled={busy || going} onClick={() => go(close, () => api<{ opened: boolean; command: string }>('POST', `talks/${talk.id}/terminal`, {}).then((r) => onTerminal(r.command)))}><SquareTerminal aria-hidden="true" /><span>Terminal<small>ย้ายออกจาก Interline ไปทำต่อใน {cliName(talk.agent)}</small></span></button></li>
+      </ul>
+      <p className="muted">แอพใช้บัญชีที่ล็อกอินไว้ในแอพเอง โควตาจึงมาจากบัญชีนั้น</p>
+    </>}</Popover>
+  );
+}
+/** In place of the message box while the session is in the app. */
+function Away({ talk }: { talk: Talk }) {
+  const { fail } = useApp();
+  return <div className="outside"><AppWindow aria-hidden="true" /><p>กำลังทำต่อใน{appOf(talk.agent)} ถ้าจะกลับมาทำที่นี่ ให้หยุดในแอพก่อน สองที่พร้อมกันจะเขียนทับกัน</p>
+    <Action className="primary" run={() => api('DELETE', `talks/${talk.id}/app`, {}).catch(fail)}>กลับมาทำต่อที่นี่</Action></div>;
 }
 
 /** A session that is open somewhere else. It can be read here, and carried on as a copy. */
@@ -86,6 +116,8 @@ export function NativePage({ id }: { id: string }) {
 }
 
 type Block = { kind: 'one'; item: Item } | { kind: 'steps'; items: Item[] } | { kind: 'ask'; item: Item; ask: Ask | undefined };
+/** Whether the person spoke last, so that what follows begins the agent's side. */
+const said = (b: Block | undefined) => !b || (b.kind === 'one' && b.item.kind === 'user');
 function Conversation({ agent, account, folder, items, words, error, busy, waits, trouble, mark, dock }: { agent: Agent; account: string; folder: string; items: Item[] | null; words: string; error: string; busy: boolean; waits: boolean; trouble: string | null; mark: string | undefined; dock: ReactNode }) {
   const { state } = useApp();
   const view = useRef<HTMLDivElement>(null), stuck = useRef(true);
@@ -112,11 +144,11 @@ function Conversation({ agent, account, folder, items, words, error, busy, waits
       {!items && !error && <p className="empty">กำลังเปิดบทสนทนา</p>}
       {items && !items.length && !busy && !trouble && <p className="empty">ยังไม่มีบทสนทนาที่อ่านได้</p>}
       <ol className={`talk c-${agent}`}>
-        {blocks.map((b) => b.kind === 'steps' ? <li key={b.items[0]!.id}><Steps items={b.items} folder={folder} waits={waits} /></li>
+        {blocks.map((b, n) => { const mine = b.kind === 'one' && b.item.kind === 'user', opens = !mine && b.kind !== 'ask' && said(blocks[n - 1]); return b.kind === 'steps' ? <li key={b.items[0]!.id} className={opens ? 'opens' : ''}>{opens && <i className="node" />}<Steps items={b.items} folder={folder} waits={waits} /></li>
           : b.kind === 'ask' ? <Branch key={b.item.id} item={b.item} ask={b.ask} me={agent} />
-          : <li key={b.item.id}>{b.item.kind === 'user' ? <><i className="node" /><p className="said"><span className="sr">คุณ: </span><Linked text={points(b.item.text)} /></p></> : b.item.kind === 'note' ? <p className="note"><Linked text={b.item.text} /></p> : <Markdown text={b.item.text} />}</li>)}
-        {words && <li><Markdown text={words} /></li>}
-        {thinking && <li className="live"><i className="node live" /><p className="note" role="status">กำลังคิด</p></li>}
+          : <li key={b.item.id} className={mine ? 'mine' : opens ? 'opens' : ''}>{opens && <i className="node" />}{b.item.kind === 'user' ? <><p className="said"><span className="sr">คุณ: </span><Linked text={points(b.item.text)} /></p></> : b.item.kind === 'note' ? <p className="note"><Linked text={b.item.text} /></p> : <Markdown text={b.item.text} />}</li>; })}
+        {words && <li className={said(blocks.at(-1)) ? 'opens' : ''}>{said(blocks.at(-1)) && <i className="node" />}<Markdown text={words} /></li>}
+        {thinking && <li className={`live${said(blocks.at(-1)) ? ' opens' : ''}`}><i className="node live" /><p className="note" role="status">กำลังคิด</p></li>}
         {trouble && <li><p className="alert" role="alert"><Linked text={trouble} /></p></li>}
       </ol>
     </div>
@@ -144,15 +176,15 @@ function Step({ i, folder, waits }: { i: Item; folder: string; waits: boolean })
 /** A job on the helper's line, drawn from where it left to where it came back. */
 function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent }) {
   const { state, fail } = useApp();
-  const live = item.state === 'running', agent = ask?.agent ?? other(me);
+  const live = item.state === 'running', agent = ask?.agent ?? other(me), hue = useId().replace(/[^\w-]/g, '');
   const [, tick] = useState(0);
   useEffect(() => { if (!live) return; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [live]);
   const report = ask?.output || item.output, { said, pass } = gist(report), role = ask?.role && (state.roles.find((r) => r.id === ask.role)?.name ?? ask.role);
   const now = ask && state.memory.items.find((m) => m.key === ask.id), files = ask?.changed.split('\n').filter((l) => l.trim()).length ?? 0;
   const over = !live && (item.state === 'failed' || ask?.status === 'failed' || ask?.status === 'stopped');
   return (
-    <li className="branch-out">
-      <span className={`way c-${agent}${live ? ' live' : ''}`} aria-hidden="true"><svg><path className="go" d="M1.5 0C1.5 16 25.5 8 25.5 24" /></svg><i /><svg><path d="M25.5 0C25.5 16 1.5 8 1.5 24" /></svg></span>
+    <li className={`branch-out${live ? ' away' : ''}`}>
+      <span className={`way c-${agent}${live ? ' live' : ''}`} aria-hidden="true"><svg><defs><linearGradient id={`${hue}a`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="home-end" /><stop offset="1" className="away-end" /></linearGradient></defs><path d="M1.5 0C1.5 20 25.5 16 25.5 36" stroke={`url(#${hue}a)`} /></svg><i />{!live && <svg><defs><linearGradient id={`${hue}b`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="away-end" /><stop offset="1" className="home-end" /></linearGradient></defs><path d="M25.5 0C25.5 20 1.5 16 1.5 36" stroke={`url(#${hue}b)`} /></svg>}</span>
       <i className={`node c-${agent}${live ? ' live' : ' full'}`} />
       <div>
         <p><b>{cliName(agent)}</b> มาช่วย{role && <> ในบทบาท {role}</>}{pass !== null && !live && <> <span className={`status s-${pass ? 'done' : 'failed'}`}>{pass ? 'ผ่าน' : 'ไม่ผ่าน'}</span></>}</p>
@@ -187,7 +219,7 @@ function Dock({ talk }: { talk: Talk }) {
     {!busy && talk.needs && talk.needs !== 'look' && <Left why={talk.needs} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />}
     {p && <Decide key={p.id} p={p} talk={talk} more={talk.pending.length - 1} answer={answer} />}
     <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
-      <Words value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={p ? (p.kind === 'plan' ? 'บอกว่าอยากให้ปรับแผนตรงไหน' : p.kind === 'question' ? 'หรือไม่ตอบ แล้วบอกอย่างอื่นแทน' : 'ไม่อนุญาต และบอกว่าให้ทำอะไรแทน') : busy ? 'บอกเพิ่มระหว่างที่ทำอยู่' : talk.forkFrom ? 'บอกว่าจะให้ทำอะไรต่อจากบทสนทนานี้' : 'สั่งต่อ'} />
+      <Words guess={!busy && !p ? talk.suggestion : null} value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={p ? (p.kind === 'plan' ? 'บอกว่าอยากให้ปรับแผนตรงไหน' : p.kind === 'question' ? 'หรือไม่ตอบ แล้วบอกอย่างอื่นแทน' : 'ไม่อนุญาต และบอกว่าให้ทำอะไรแทน') : busy ? 'บอกเพิ่มระหว่างที่ทำอยู่' : talk.forkFrom ? 'บอกว่าจะให้ทำอะไรต่อจากบทสนทนานี้' : 'สั่งต่อ'} />
       <div className="row">
         <select aria-label="ทำได้แค่ไหนโดยไม่ต้องถาม" value={talk.mode} onChange={(e) => { void api('PUT', `talks/${talk.id}/mode`, { mode: e.target.value }).catch(fail); }}>{MODES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
         <ModelPick up account={talk.account} value={talk.model} using={talk.using} effort={talk.effort} usingEffort={talk.usingEffort} onPick={(m, e) => { if (m) void api('PUT', `talks/${talk.id}/model`, { model: m }).then(() => (e === talk.effort ? undefined : think(e))).catch(fail); }} onEffort={(e) => void think(e).catch(fail)} />
@@ -204,8 +236,9 @@ function Left({ why, done }: { why: Needs; done: () => Promise<unknown> }) {
   return <div className="left"><b className="you">{NEEDS[why]}</b><Action className="quiet" run={done}>ไม่ต้องทำต่อแล้ว</Action></div>;
 }
 /** Enter sends, Shift+Enter starts a new line. A line that begins with a dash is a point in a list. */
-export function Words({ value, onChange, onSend, label, placeholder, rows = 1 }: { value: string; onChange: (s: string) => void; onSend: () => void; label: string; placeholder: string; rows?: number }) {
+export function Words({ value, onChange, onSend, label, placeholder, rows = 1, guess }: { /** What the person may want to say. Tab takes it over. */ guess?: string | null | undefined; value: string; onChange: (s: string) => void; onSend: () => void; label: string; placeholder: string; rows?: number }) {
   const box = useRef<HTMLTextAreaElement>(null);
+  const [not, setNot] = useState<string | null>(null), offer = !value && guess && guess !== not ? guess : null;
   // Browsers without `field-sizing`, which older Macs have, are told the height.
   useLayoutEffect(() => { const t = box.current; if (!t || CSS.supports('field-sizing', 'content')) return; t.style.height = 'auto'; t.style.height = `${t.scrollHeight}px`; }, [value]);
   // A draft is gone on with where it ended.
@@ -219,16 +252,20 @@ export function Words({ value, onChange, onSend, label, placeholder, rows = 1 }:
     t.setSelectionRange(...e.at);
     return true;
   };
+  const take = () => { if (offer) apply({ from: 0, to: 0, text: offer, at: [offer.length, offer.length] }); };
   const press = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return;
     const t = e.currentTarget, [v, a, b] = [t.value, t.selectionStart, t.selectionEnd], bare = !e.metaKey && !e.ctrlKey && !e.altKey;
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); return; }
+    if (offer && bare && !e.shiftKey && (e.key === 'Tab' || e.key === 'ArrowRight')) { e.preventDefault(); take(); return; }
+    if (offer && e.key === 'Escape') { e.preventDefault(); setNot(offer); return; }
     const done = e.key === 'Enter' ? apply(newLine(v, a, b)) : e.key === ' ' && bare ? apply(space(v, a, b)) : e.key === 'Backspace' && bare ? apply(back(v, a, b)) : e.key === 'Tab' && bare ? apply(level(v, a, b, e.shiftKey))
       : e.code === 'Digit8' && e.shiftKey && (e.metaKey || e.ctrlKey) && apply(toggle(v, a, b));
     if (done) e.preventDefault();
   };
-  return <div className="words-box">
-    <textarea ref={box} autoFocus rows={rows} value={value} aria-label={label} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} onKeyDown={press} />
+  return <div className={`words-box${offer ? ' offers' : ''}`}>
+    <textarea ref={box} autoFocus rows={rows} value={value} aria-label={label} placeholder={offer ?? placeholder} onChange={(e) => onChange(e.target.value)} onKeyDown={press} />
+    {offer && <button type="button" className="quiet take" aria-label={`ใช้ข้อความที่แนะนำ: ${offer}`} title="ใช้ข้อความที่แนะนำ กด Esc ถ้าไม่ใช้" onMouseDown={(e) => e.preventDefault()} onClick={take}><kbd>Tab</kbd><span className="narrow">ใช้</span></button>}
     <button type="button" className="quiet" aria-label="ทำเป็นรายการ" title={`ทำเป็นรายการ (${/Mac/.test(navigator.platform) ? '⌘⇧8' : 'Ctrl+Shift+8'})`} onMouseDown={(e) => e.preventDefault()} onClick={() => { const t = box.current; if (t) apply(toggle(t.value, t.selectionStart, t.selectionEnd)); }}><List aria-hidden="true" /></button>
   </div>;
 }
@@ -256,23 +293,6 @@ function Decide({ p, talk, more, answer }: { p: Pending; talk: Talk; more: numbe
         <Action run={() => answer({ yes: false })}>ไม่อนุญาต</Action>
         {p.always && p.kind !== 'edit' && <small>ตลอด session นี้ครอบคลุม {p.always}</small>}
       </div>
-    </section>
-  );
-}
-function Questions({ p, who, answer }: { p: Pending; who: string; answer: (a: object) => Promise<unknown> }) {
-  const [picked, setPicked] = useState<Record<string, string[]>>({}), [typed, setTyped] = useState<Record<string, string>>({});
-  const of = (id: string) => [...(picked[id] ?? []), ...(typed[id]?.trim() ? [typed[id]!.trim()] : [])];
-  return (
-    <section className="decide" aria-label="คำถามรอคุณ">
-      <h2>{who} มีคำถาม</h2>
-      {p.questions.map((q) => (
-        <fieldset key={q.id} className="picks">
-          <legend>{q.text}</legend>
-          {q.options.map((o) => <label key={o.label}><input type={q.many ? 'checkbox' : 'radio'} name={q.id} checked={picked[q.id]?.includes(o.label) ?? false} onChange={(e) => { setPicked({ ...picked, [q.id]: q.many ? (e.target.checked ? [...(picked[q.id] ?? []), o.label] : (picked[q.id] ?? []).filter((x) => x !== o.label)) : [o.label] }); if (!q.many) setTyped({ ...typed, [q.id]: '' }); }} /><span>{o.label}{o.about && <small>{o.about}</small>}</span></label>)}
-          <input type={q.secret ? 'password' : 'text'} autoComplete="off" aria-label={`คำตอบอื่นของ ${q.text}`} placeholder={q.options.length ? 'หรือพิมพ์คำตอบเอง' : 'พิมพ์คำตอบ'} value={typed[q.id] ?? ''} onChange={(e) => { setTyped({ ...typed, [q.id]: e.target.value }); if (!q.many) setPicked({ ...picked, [q.id]: [] }); }} />
-        </fieldset>
-      ))}
-      <div className="row"><Action className="primary" disabled={p.questions.some((q) => !of(q.id).length)} run={() => answer({ yes: true, answers: Object.fromEntries(p.questions.map((q) => [q.id, of(q.id)])) })}>ส่งคำตอบ</Action></div>
     </section>
   );
 }

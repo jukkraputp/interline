@@ -22,10 +22,14 @@ struct Codex {
     open_commands: HashMap<String, Job>, processes: HashMap<String, String>, stopping: HashSet<String>,
     /// Its subagents by their thread, and the turn each is in.
     agents: HashMap<String, Job>, turns: HashMap<String, String>,
+    /// Whether to guess the next message, and the question that is out about it.
+    suggest: bool, guessing: Option<u64>,
 }
-enum Sent { Init, Thread, Turn, Steer(String), Other }
+enum Sent { Init, Thread, Turn, Steer(String), Guess, Other }
+/// Codex can answer a question beside a thread without it becoming part of it. It has no words of its own for this one.
+const GUESS: &str = "Predict the next message this person will send you, the way they would type it: in the language they write in, in their own style, at most 12 words. If you asked them something or offered choices, give the answer they would most likely pick. If the work is done and one next step is obvious, such as running the tests or committing, give that. Never suggest something risky they have not asked for, thanks, or a question about you. Answer with that message alone, without quotes. If nothing is obvious, or something has just gone wrong, answer NONE.";
 
-pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
+pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) {
     let mut c = proc::command(bin(Agent::Codex), Path::new(&t.folder), &env_for(a));
     c.arg("app-server");
     // What it may touch goes with each turn. Asked for here, it would mark the folder as trusted in the person's settings.
@@ -36,7 +40,7 @@ pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
         (None, Some(n)) => { p["threadId"] = json!(n); "thread/resume" }
         _ => "thread/start",
     };
-    (c, Box::new(Codex { folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new() }))
+    (c, Box::new(Codex { folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None }))
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
 fn input(t: &str) -> Value { json!([{ "type": "text", "text": t, "text_elements": [] }]) }
@@ -52,6 +56,7 @@ impl Codex {
     fn go(&mut self, say: &Say) {
         let Some(thread) = self.thread.clone() else { return };
         if self.turn.is_some() || self.queue.is_empty() { return; }
+        if let Some(id) = self.guessing.take() { self.ask(say, Sent::Other, "thread/sample/cancel", &json!({ "requestId": id })); }
         let t = self.queue.drain(..).collect::<Vec<_>>().join("\n\n");
         self.said.insert(t.clone());
         self.turn = Some(String::new()); // its id comes with the answer
@@ -65,6 +70,12 @@ impl Codex {
         if let Some(m) = &self.model { p["model"] = json!(m); }
         if let Some(e) = &self.effort { p["effort"] = json!(e); }
         self.ask(say, Sent::Turn, "turn/start", &p);
+    }
+    /// Asks what the person may say next, once there is something to go on from.
+    fn wonder(&mut self, turn: &Value, say: &Say) {
+        let Some(th) = self.thread.clone().filter(|_| self.suggest && turn["status"] == "completed") else { return };
+        self.ask(say, Sent::Guess, "thread/sample", &json!({ "threadId": th, "expectedTurnId": turn["id"], "prompt": GUESS, "effort": "low" }));
+        self.guessing = Some(self.next);
     }
     fn answered(&mut self, id: u64, m: &Value, say: &Say) -> Vec<Change> {
         let failed = m["error"]["message"].as_str().map(String::from);
@@ -82,6 +93,7 @@ impl Codex {
                 self.go(say);
                 vec![Change::Native(t), Change::Using(text(&m["result"]["model"])), Change::Effort(m["result"]["reasoningEffort"].as_str().filter(|_| self.effort.is_none()).map(String::from))]
             }
+            Some(Sent::Guess) => { self.guessing = None; m["result"]["text"].as_str().map(|t| Change::Suggest(t.into())).into_iter().collect() }
             Some(Sent::Turn) => match failed {
                 Some(e) => { self.turn = None; vec![Change::Done(Some(e))] }
                 None => { if self.turn.is_some() { self.turn = Some(text(&m["result"]["turn"]["id"])); } vec![] }
@@ -174,7 +186,7 @@ impl Codex {
             "item/permissions/requestApproval" => { q.title = "ขอสิทธิ์เพิ่ม".into(); q.detail = super::history::arguments(&p["permissions"]); }
             "item/tool/requestUserInput" => {
                 q.kind = PendingKind::Question;
-                q.questions = p["questions"].as_array().into_iter().flatten().map(|x| Question { id: text(&x["id"]), text: text(&x["question"]), many: false, secret: x["isSecret"] == true, options: x["options"].as_array().into_iter().flatten().map(|o| Choice { label: text(&o["label"]), about: text(&o["description"]) }).collect() }).collect();
+                q.questions = p["questions"].as_array().into_iter().flatten().map(|x| Question { id: text(&x["id"]), head: text(&x["header"]), text: text(&x["question"]), many: false, secret: x["isSecret"] == true, options: x["options"].as_array().into_iter().flatten().map(|o| Choice { label: text(&o["label"]), about: text(&o["description"]), preview: String::new() }).collect() }).collect();
             }
             "mcpServer/elicitation/request" if p["mode"] != "url" && p["requestedSchema"]["properties"].as_object().is_none_or(serde_json::Map::is_empty) => { q.title = text(&p["serverName"]); q.why = text(&p["message"]); }
             _ => { say.send(&json!({ "id": m["id"], "error": { "code": -32601, "message": "Interline cannot answer this kind of request." } })); return vec![]; }
@@ -240,7 +252,7 @@ impl Driver for Codex {
                 let more = !self.queue.is_empty();
                 self.go(say);
                 let mut c = self.left_running();
-                if !more { c.push(Change::Done(why)); }
+                if !more { c.push(Change::Done(why)); self.wonder(t, say); }
                 c
             }
             _ => vec![],

@@ -25,14 +25,14 @@ function useRoute(): [string, string] {
   return r;
 }
 
-export interface Row { id: string; href: string; title: string; agent: Agent; place: string; folder: string; state: 'waiting' | 'working' | 'idle'; here: boolean; pinned: boolean; /** How many things go on beside the conversation. */ jobs: number; now: string | null }
+export interface Row { id: string; href: string; title: string; agent: Agent; place: string; folder: string; state: 'waiting' | 'working' | 'idle'; here: boolean; pinned: boolean; away?: boolean; /** How many things go on beside the conversation. */ jobs: number; now: string | null }
 /** Sessions run from here and those open elsewhere, as one list. */
 export function useSessions(): Row[] {
   const { state } = useApp(), place = usePlace();
   // Those that cannot go on without an answer come before those that are only done.
   const rank = (r: Row) => Number(r.now === NEEDS.look);
   return [
-    ...state.talks.map((t): Row => ({ id: t.id, href: `#/s/${t.id}`, title: t.title, agent: t.agent, place: place(t.agent, t.account, t.folder), folder: t.folder, state: standing(t), here: true, pinned: state.pins.includes(t.id), jobs: running(t.jobs), now: t.state === 'idle' && t.needs ? NEEDS[t.needs] : t.state === 'waiting' ? (t.pending[0]?.kind === 'question' ? 'มีคำถามถึงคุณ' : t.pending[0]?.kind === 'plan' ? 'เสนอแผนให้ดู' : 'ขออนุญาตทำบางอย่าง') : t.doing })),
+    ...state.talks.map((t): Row => ({ id: t.id, href: `#/s/${t.id}`, title: t.title, agent: t.agent, place: place(t.agent, t.account, t.folder), folder: t.folder, state: standing(t), here: true, away: t.away, pinned: state.pins.includes(t.id), jobs: running(t.jobs), now: t.state === 'idle' && t.needs ? NEEDS[t.needs] : t.state === 'waiting' ? (t.pending[0]?.kind === 'question' ? 'มีคำถามถึงคุณ' : t.pending[0]?.kind === 'plan' ? 'เสนอแผนให้ดู' : 'ขออนุญาตทำบางอย่าง') : t.doing })),
     ...state.sessions.map((s): Row => ({ id: s.id, href: `#/n/${s.id}`, title: s.name ?? s.asked ?? 'session ใหม่', agent: s.agent, place: place(s.agent, s.account, s.folder), folder: s.folder, state: standing(s), here: false, pinned: state.pins.includes(s.id), jobs: running(s.jobs), now: s.state === 'idle' && s.needs ? NEEDS[s.needs] : s.state === 'waiting' ? WAITS[s.waiting ?? ''] ?? 'รอคำตอบจากคุณ' : s.doing })),
   ].sort((a, b) => rank(a) - rank(b));
 }
@@ -44,7 +44,7 @@ const GROUPS = [['waiting', 'รอคุณ'], ['working', 'กำลังท�
 
 function Line({ r, current }: { r: Row; current: boolean }) {
   const { fail } = useApp();
-  const say = r.state === 'waiting' ? <span className="you">{r.now}, </span> : r.jobs > 0 ? <span className="busy">เบื้องหลัง {r.jobs} งาน, </span> : r.pinned && r.state === 'working' ? <span className="busy">กำลังทำ, </span> : null;
+  const say = r.away ? <span className="busy">อยู่ในแอพ, </span> : r.state === 'waiting' ? <span className="you">{r.now}, </span> : r.jobs > 0 ? <span className="busy">เบื้องหลัง {r.jobs} งาน, </span> : r.pinned && r.state === 'working' ? <span className="busy">กำลังทำ, </span> : null;
   return (
     <li>
       <a href={r.href} aria-current={current ? 'page' : undefined} title={r.title}><i className={`bead c-${r.agent}`} /><span><b>{r.title}</b><small>{say}{r.place}</small></span>{!r.here && <ExternalLink role="img" aria-label="เปิดอยู่ที่อื่น" />}</a>

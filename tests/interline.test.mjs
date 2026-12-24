@@ -15,6 +15,7 @@ import { fakeModels } from './fake-models.mjs';
 import { fakeOauth } from './fake-oauth.mjs';
 import { quoteMarks } from '../web/src/marks.ts';
 import { pieces } from '../web/src/links.ts';
+import { contrast, parse, readable } from '../web/src/tones.ts';
 import { back, level, newLine, outgoing, shown, space, toggle } from '../web/src/list.ts';
 
 const CLAUDE = process.env.INTERLINE_CLAUDE_BIN ?? 'claude', CODEX = process.env.INTERLINE_CODEX_BIN ?? 'codex';
@@ -43,6 +44,7 @@ async function start(more = {}) {
 // One that does not go is made to, or the whole test run would never end.
 const quit = (p) => new Promise((ok, no) => { if (p.exitCode !== null || p.signalCode) { ok(); return; } const late = setTimeout(() => { p.kill('SIGKILL'); no(new Error('interline did not quit')); }, 20_000); p.once('exit', () => { clearTimeout(late); ok(); }); p.kill('SIGTERM'); });
 
+const suggest = async (on) => api('PUT', 'settings', { ...(await api('GET', 'state')).settings, skipSuggestions: !on });
 before(async () => {
   models = await fakeModels();
   mkdirSync(claudeHome); mkdirSync(codexHome);
@@ -51,6 +53,7 @@ before(async () => {
   for (const k of ['ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']) delete env[k];
   [app, port] = await start();
   await api('PUT', 'accounts/claude', { billing: 'api' }); // the fake API is reached with a key
+  await suggest(false); // one more question to the model after every turn, which only its own test expects
   for (const id of ['claude', 'codex']) await api('PUT', `accounts/${id}/bridge`, { on: true });
 });
 after(async () => { for (const c of clients) c.kill(); if (app) await quit(app); models?.close(); });
@@ -971,6 +974,17 @@ it('links: finds addresses in what agents write, and nothing that is not one', (
   assert.deepEqual(urls('javascript:alert(1) file:///etc/passwd https:// a.b/c data:text/html,x'), []);
 });
 
+it('diagrams: colours an agent chose stay readable on a dark page and on a light one', () => {
+  const dark = { ink: parse('#f5f4ef'), back: parse('#1f1e1d'), dark: true, named: (n) => (n === 'aqua' ? parse('#0ff') : null) }, light = { ink: parse('#141413'), back: parse('#f0eee6'), dark: false, named: () => null };
+  const code = ['sequenceDiagram', '  rect rgb(240, 248, 250)', '    A->>B: rect rgb(1,2,3) in words', '  end', '  box aqua Ours', 'flowchart LR', '  style A fill:#fff3cd,stroke:#333', '  classDef x fill:#000,color:#fff,stroke-width:2px', '  classDef y fill:#224,color:#111'].join('\n');
+  const lines = readable(code, dark).split('\n'), fillOf = (l) => parse(/fill:([^,]+)/.exec(l)?.[1] ?? /(rgb\([^)]*\))/.exec(l)[1]);
+  for (const n of [1, 4, 6]) assert.ok(contrast(fillOf(lines[n]), dark.ink) >= 4.5, lines[n]);
+  assert.match(lines[4], / Ours$/); assert.equal(lines[2], code.split('\n')[2]); assert.match(lines[6], /stroke:#333$/);
+  assert.equal(lines[7], code.split('\n')[7], 'a pair that can be read stays'); assert.ok(contrast(fillOf(lines[8]), parse('#111')) >= 4.5, 'one that cannot does not');
+  assert.equal(readable('rect rgb(240, 248, 250)\nrect rgba(0, 0, 255, .1)', light), 'rect rgb(240, 248, 250)\nrect rgba(0, 0, 255, .1)');
+  assert.ok(contrast(fillOf(readable('style A fill:#102030', light)), light.ink) >= 4.5);
+});
+
 it('lists: a dash becomes a point, goes on, moves in and out, and ends', () => {
   // "|" is the caret, or both ends of a selection.
   const on = (f, t, ...more) => { const a = t.indexOf('|'), b = t.lastIndexOf('|'), v = t.replaceAll('|', ''), e = f(v, a, a === b ? a : b - 1, ...more); if (!e) return null; const n = v.slice(0, e.from) + e.text + v.slice(e.to), [x, y] = e.at; return n.slice(0, x) + (x === y ? '|' : `|${n.slice(x, y)}|`) + n.slice(y); };
@@ -981,6 +995,29 @@ it('lists: a dash becomes a point, goes on, moves in and out, and ends', () => {
   assert.equal(on(level, '• a\n• b|', false), '• a\n  • b|'); assert.equal(on(level, '  • b|', true), '• b|'); assert.equal(on(level, 'b|', false), null);
   assert.equal(on(toggle, '|a\n\nb|'), '|• a\n\n• b|'); assert.equal(on(toggle, '|• a\n• b|'), '|a\nb|'); assert.equal(on(toggle, '|'), '• |'); assert.equal(on(toggle, 'ab|c'), '• ab|c');
   assert.equal(outgoing('• a\n  • b\nx • y'), '- a\n  - b\nx • y'); assert.equal(shown('- a\n--- \na - b'), '• a\n--- \na - b');
+});
+
+it('suggests what to say next, with both CLIs, and never as part of the talk', async () => {
+  await suggest(true);
+  const hint = (id, not) => eventually(async () => { const s = (await talk(id)).suggestion; return s && s !== not && s; }, 'a suggestion');
+  const asked = /SUGGESTION MODE|Predict the next message this person/;
+  try {
+    for (const [agent, first] of [['claude', 2], ['codex', 1]]) {
+      let n = 0; models.brain = (c) => { const b = JSON.parse(c.body), last = JSON.stringify((b.messages ?? b.input).at(-1)); return { text: asked.test(last) ? `"รันเทสต์ ${++n}"` : 'done' }; };
+      const { id } = await api('POST', 'talks', { agent, folder: repo, text: 'fix it' }); await settled(id);
+      // Claude Code waits for a second answer before it guesses.
+      if (first === 2) { await api('POST', `talks/${id}/send`, { text: 'and the other one' }); await settled(id); }
+      const s = await hint(id); assert.match(s, /^รันเทสต์ \d$/, agent);
+      models.calls.length = 0; await api('POST', `talks/${id}/send`, { text: 'no, commit it' }); assert.equal((await talk(id)).suggestion, null, 'gone with the next message');
+      await hint(id, s); assert.ok(!models.calls[0].body.includes('รันเทสต์') && !asked.test(models.calls[0].body), `${agent} does not hear of it`);
+      assert.ok(!(await items(id)).some((i) => asked.test(i.text) || i.text.includes('รันเทสต์')));
+      // Said before the guess is there: the guess is dropped, and the message goes through.
+      models.brain = (c) => { const b = JSON.parse(c.body), last = JSON.stringify((b.messages ?? b.input).at(-1)); return asked.test(last) ? new Promise((ok) => setTimeout(() => ok({ text: 'late guess' }), 3000)) : { text: 'quick' }; };
+      await api('POST', `talks/${id}/send`, { text: 'a' }); await settled(id); await wait(300); models.brain = () => ({ text: 'NONE' }); await api('POST', `talks/${id}/send`, { text: 'b' }); assert.equal((await settled(id)).error, null);
+      await wait(3500); assert.equal((await talk(id)).suggestion, null, agent);
+      await api('DELETE', `talks/${id}`, {});
+    }
+  } finally { await suggest(false); }
 });
 
 it('says which sessions wait for the person, and why, until they are dealt with', async () => {
@@ -999,6 +1036,35 @@ it('says which sessions wait for the person, and why, until they are dealt with'
   models.brain = () => new Promise((ok) => setTimeout(() => ok({ text: 'late?' }), 15_000));
   await api('POST', `talks/${done}/send`, { text: 'more' }); await wait(1500); await api('POST', `talks/${done}/stop`, {}); assert.equal((await settled(done)).needs, null);
   for (const id of [asked, done, plan]) await api('DELETE', `talks/${id}`, {});
+});
+
+it('goes on in the app of either maker, and comes back with what was said there', async () => {
+  const dir = mkdtempSync(join(base, 'app-')), bin = join(dir, 'bin'), log = join(dir, 'log');
+  // What this computer opens links with, and a Claude Code that is past the check for an app, which this one has not.
+  for (const n of ['open', 'xdg-open']) { put(join(bin, n), `#!/bin/sh\necho "$*" >> ${log}\n[ ! -f ${dir}/none ]\n`); chmodSync(join(bin, n), 0o755); }
+  const stub = join(bin, 'claude-stub'); put(stub, `#!/bin/sh\nif [ "$1" = --desktop ]; then [ -t 0 ] || exit 9; if [ -f ${dir}/none ]; then echo 'Claude Desktop is not installed.'; exit 1; fi; echo "$*" >> ${log}; echo "Opening session $3 in Claude Desktop"; exit 0; fi\nexec "${CLAUDE}" "$@"\n`); chmodSync(stub, 0o755);
+  const [p, at] = await start({ INTERLINE_HOME: join(dir, 'home'), INTERLINE_NO_WINDOWS: undefined, INTERLINE_CLAUDE_BIN: stub, PATH: `${bin}:${process.env.PATH}` });
+  const call = (m, u, b) => api(m, u, b, at), one = async (id) => (await call('GET', 'state', null)).talks.find((t) => t.id === id), quiet = (id) => eventually(async () => { const t = await one(id); return t.state === 'idle' && t; }, 'quiet');
+  try {
+    await call('PUT', 'accounts/claude', { billing: 'api' });
+    for (const agent of ['claude', 'codex']) {
+      models.brain = () => ({ text: 'said here' });
+      const { id } = await call('POST', 'talks', { agent, folder: repo, text: 'hi' }), { native } = await quiet(id);
+      writeFileSync(join(dir, 'none'), ''); await assert.rejects(call('POST', `talks/${id}/app`, {}), agent === 'claude' ? /not installed/ : /เปิดแอพไม่ได้/); assert.equal((await one(id)).away, false, 'it stays when there is no app'); rmSync(join(dir, 'none')); writeFileSync(log, '');
+      await call('POST', `talks/${id}/app`, {});
+      const t = await one(id); assert.equal(t.away, true); assert.equal(t.pid, null, 'nothing here writes to it meanwhile');
+      assert.equal(readFileSync(log, 'utf8').trim(), agent === 'claude' ? `--desktop --resume ${native}` : `codex://threads/${native}`);
+      // Something is said there, by the CLI itself.
+      models.brain = () => ({ text: 'said over there' });
+      await (agent === 'claude' ? session(CLAUDE, ['-p', '--resume', native, 'go on']) : session(CODEX, ['exec', 'resume', '--skip-git-repo-check', native, 'go on']));
+      assert.match(JSON.stringify((await call('GET', `talks/${id}`, null)).items), /said over there/, agent);
+      await call('DELETE', `talks/${id}/app`, {}); models.brain = (c) => ({ text: c.body.includes('said over there') ? 'heard it' : 'deaf' });
+      await call('POST', `talks/${id}/send`, { text: 'and now' }); await quiet(id);
+      const { items: all } = await call('GET', `talks/${id}`, null); assert.equal(all.at(-1).text, 'heard it', agent); assert.ok(all.some((i) => i.text === 'said over there'));
+      writeFileSync(log, ''); await call('POST', `talks/${id}/app`, { fresh: true });
+      const link = new URL(readFileSync(log, 'utf8').trim()); assert.equal(link.searchParams.get(agent === 'claude' ? 'folder' : 'path'), realpathSync(repo)); assert.match(link.searchParams.get(agent === 'claude' ? 'q' : 'prompt'), new RegExp(`${native}\\.jsonl$`)); assert.equal((await one(id)).away, false);
+    }
+  } finally { await quit(p); }
 });
 
 it('keeps pinned sessions, in order, for as long as they are here', async () => {

@@ -27,7 +27,7 @@ fn word(m: Mode) -> &'static str { match m { Mode::Ask => "default", Mode::Edit 
 
 fn mode_of(w: &Value) -> Option<Mode> { [Mode::Ask, Mode::Edit, Mode::Auto, Mode::Plan].into_iter().find(|m| w == word(*m)) }
 
-pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
+pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) {
     let mut c = proc::command(bin(Agent::Claude), Path::new(&t.folder), &env_for(a));
     c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", word(t.mode)]);
     match (&t.fork_from, &t.native) {
@@ -37,6 +37,7 @@ pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
     }
     if let Some(m) = &t.model { c.args(["--model", m]); }
     if let Some(e) = &t.effort { c.args(["--effort", e]); }
+    c.args(["--prompt-suggestions", if suggest { "true" } else { "false" }]);
     (c, Box::new(Claude { asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), asked_effort: String::new(), mode: t.mode, asked_mode: None, jobs: HashMap::new(), waited: HashMap::new(), calls: HashMap::new(), commands: Default::default() }))
 }
 impl Claude {
@@ -166,6 +167,7 @@ impl Driver for Claude {
                 self.model = Some(wanted);
                 vec![]
             }
+            "prompt_suggestion" => vec![Change::Suggest(text(&m["suggestion"]))],
             "control_cancel_request" => { let id = text(&m["request_id"]); self.asked.remove(&id); vec![Change::Unask(id)] }
             "result" => {
                 self.asked.clear();
@@ -208,5 +210,5 @@ fn pending(id: &str, r: &Value) -> Pending {
 }
 fn question(q: &Value) -> Question {
     let t = |v: &Value| v.as_str().unwrap_or_default().to_string();
-    Question { id: t(&q["question"]), text: t(&q["question"]), many: q["multiSelect"] == true, secret: false, options: q["options"].as_array().into_iter().flatten().map(|o| Choice { label: t(&o["label"]), about: t(&o["description"]) }).collect() }
+    Question { id: t(&q["question"]), head: t(&q["header"]), text: t(&q["question"]), many: q["multiSelect"] == true, secret: false, options: q["options"].as_array().into_iter().flatten().map(|o| Choice { label: t(&o["label"]), about: t(&o["description"]), preview: t(&o["preview"]) }).collect() }
 }

@@ -58,6 +58,7 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Say { text: String }
 #[derive(Deserialize)] struct Fork { native: String }
 #[derive(Deserialize)] struct Set { mode: Mode }
+#[derive(Deserialize)] struct Fresh { #[serde(default)] fresh: bool }
 #[derive(Deserialize)] struct Pin { on: bool }
 #[derive(Deserialize)] struct Look { #[serde(default)] all: bool }
 #[derive(Deserialize)] struct Pick { model: String }
@@ -126,6 +127,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/helpers", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.helpers(&id, body::<Helpers>(&b)?.helpers)?; done() }))
         .route("/api/accounts/{id}/models", get(|Seg(id): Seg<String>| async move { ok(models::list(&accounts::get(&id)?).await?) }))
         .route("/api/talks/{id}/terminal", post(|State(e): App, Seg(id): Seg<String>| async move { let line = e.hosts.to_terminal(&id)?; ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
+        .route("/api/talks/{id}/app", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { if body::<Fresh>(&b)?.fresh { e.hosts.new_in_app(&id)?; } else { e.hosts.to_app(&id).await?; } done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.back(&id)?; done() }))
         .route("/api/talks/{id}/seen", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.seen(&id, body::<Look>(&b)?.all)?; done() }))
         .route("/api/sessions/{id}/seen", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.settle(&id); done() }))
         // A session run from here by its id in Interline, one open elsewhere by its CLI's.

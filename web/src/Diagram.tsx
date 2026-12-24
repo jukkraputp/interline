@@ -1,6 +1,7 @@
 import { Maximize2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { quoteMarks } from './marks.ts';
+import { parse, readable, type Rgba } from './tones.ts';
 
 let count = 0;
 const dark = () => matchMedia('(prefers-color-scheme: dark)');
@@ -16,13 +17,21 @@ function theme() {
     noteBkgColor: you, noteTextColor: ink, noteBorderColor: edge, actorBkg: card, actorBorder: edge, actorTextColor: ink, signalColor: soft, signalTextColor: ink, labelBoxBkgColor: sunk, labelTextColor: ink, activationBkgColor: tint, activationBorderColor: edge,
   };
 }
+/** The browser's own word for a colour, such as "aqua". */
+function named(name: string): Rgba | null {
+  const c = document.createElement('canvas').getContext('2d');
+  if (!c || !CSS.supports('color', name)) return null;
+  c.fillStyle = name;
+  return parse(c.fillStyle);
+}
 /** The library is large, so it is fetched only when there is something to draw. */
 async function draw(code: string): Promise<string> {
   const { default: mermaid } = await import('mermaid');
   await document.fonts.load("15px 'Anuphan Variable'", 'กa').catch(() => {}); // boxes are sized by the letters in them
   // What an agent wrote is not trusted: at this level there are no links, clicks or HTML from it, and it cannot change these settings itself.
   mermaid.initialize({ startOnLoad: false, securityLevel: 'stricter', theme: 'base', themeVariables: theme() });
-  const make = async (text: string) => (await mermaid.render(`diagram-${++count}`, text)).svg;
+  const t = theme(), ink = parse(t.textColor), back = parse(t.secondaryColor);
+  const make = async (text: string) => (await mermaid.render(`diagram-${++count}`, ink && back ? readable(text, { ink, back, dark: t.darkMode, named }) : text)).svg;
   try { return await make(code); } catch (e) {
     const again = quoteMarks(code);
     if (again === null) throw e;

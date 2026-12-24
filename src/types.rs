@@ -287,6 +287,10 @@ pub struct Talk {
     #[serde(skip_deserializing)] pub doing: Option<String>,
     #[serde(skip_deserializing)] pub pid: Option<u32>,
     #[serde(skip_deserializing)] pub jobs: Vec<Job>,
+    /// It was handed to the CLI maker's own app, and goes on there until it is taken back.
+    #[serde(default)] pub away: bool,
+    /// What the CLI thinks the person will say next.
+    #[serde(skip_deserializing)] pub suggestion: Option<String>,
     /// Why it is the person's turn, once it has stopped working.
     #[serde(default)] pub needs: Option<Needs>,
     /// Why the last turn ended early.
@@ -312,9 +316,9 @@ pub struct Pending {
     pub questions: Vec<Question>,
 }
 #[derive(Debug, Clone, Serialize)]
-pub struct Question { pub id: String, pub text: String, pub many: bool, pub secret: bool, pub options: Vec<Choice> }
+pub struct Question { pub id: String, /** A word or two for what it is about. */ pub head: String, pub text: String, pub many: bool, pub secret: bool, pub options: Vec<Choice> }
 #[derive(Debug, Clone, Serialize)]
-pub struct Choice { pub label: String, pub about: String }
+pub struct Choice { pub label: String, pub about: String, /** What it would look like. */ pub preview: String }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -377,6 +381,8 @@ pub struct Settings {
     pub hide_sessions: bool,
     /// Do not ask GitHub once a day whether there is a newer version.
     pub skip_updates: bool,
+    /// Do not have a CLI guess the next message after each turn.
+    pub skip_suggestions: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

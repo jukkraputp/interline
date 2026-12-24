@@ -218,6 +218,15 @@ pub fn own_command(args: &[&str]) -> String {
     all.extend(args.iter().map(|a| quote(a)));
     all.join(" ")
 }
+/// Hands a link to the program that this computer opens it with. An error means that there is none.
+pub fn open_link(link: &str) -> Result<bool> {
+    if env::var_os("INTERLINE_NO_WINDOWS").is_some() { return Ok(false); } // the tests set this
+    let (bin, first): (&str, &[&str]) = if cfg!(target_os = "macos") { ("open", &[]) } else if cfg!(windows) { ("rundll32", &["url.dll,FileProtocolHandler"]) } else { ("xdg-open", &[]) };
+    let ok = std::process::Command::new(bin).args(first).arg(link).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+    if ok { Ok(true) } else { Err(user("เปิดแอพไม่ได้ ดูว่าติดตั้งแอพไว้แล้วหรือยัง")) }
+}
+/// Everything but plain letters and digits as %XX.
+pub fn escaped(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }
 /// Opens a terminal window on this computer and runs a line in it.
 pub fn open_terminal(line: &str) -> Result<bool> {
     if env::var_os("INTERLINE_NO_WINDOWS").is_some() { return Ok(false); } // the tests set this

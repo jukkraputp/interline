@@ -159,6 +159,15 @@ fn link(raw: &str) -> Option<String> {
     }).last()
 }
 
+/// Runs a command of the CLI that wants a terminal but asks nothing, and gives whether it went well and what it showed.
+pub async fn once(account: Account, cwd: PathBuf, args: Vec<String>, limit: Duration) -> Result<(bool, String)> {
+    let mut run = Cli::open(&Plan { account, cwd, args, terminal: true, key: false })?;
+    let mut screen = vt100::Parser::new(40, WIDE, 0);
+    let ended = tokio::time::timeout(limit, async { while let Some(b) = run.out.recv().await { screen.process(&b); } run.child.wait().await }).await;
+    if ended.is_err() { run.out.close(); proc::stop(&mut run.child).await; }
+    Ok((ended.is_ok_and(|e| e.is_ok_and(|s| s.success())), screen.screen().contents().trim().to_string()))
+}
+
 /// The CLI, with its words coming in and a way to answer.
 struct Cli { child: tokio::process::Child, out: mpsc::Receiver<Vec<u8>>, input: Option<File> }
 impl Cli {

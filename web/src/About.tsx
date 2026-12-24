@@ -25,6 +25,10 @@ export function About() {
         {(u.stage === 'failed' || (u.stage === 'idle' && u.detail)) && <p className="alert" role="alert">{u.detail}</p>}
         <label className="check"><input type="checkbox" checked={!settings.skipUpdates} onChange={(e) => { void api('PUT', 'settings', { ...settings, skipUpdates: !e.target.checked }).catch(fail); }} /><span>เช็กเองวันละครั้ง <small>ถาม GitHub ว่ามีเวอร์ชันใหม่ไหม ไม่ส่งข้อมูลอื่น</small></span></label>
       </section>
+      <section className="entry">
+        <div><h2>ข้อความที่แนะนำ</h2><p className="muted">เมื่อทำเสร็จแต่ละรอบ ช่องพิมพ์จะแนะนำสิ่งที่คุณอาจพูดต่อ กด Tab เพื่อใช้</p></div>
+        <label className="check"><input type="checkbox" checked={!settings.skipSuggestions} onChange={(e) => { void api('PUT', 'settings', { ...settings, skipSuggestions: !e.target.checked }).catch(fail); }} /><span>แนะนำข้อความถัดไป <small>ให้ CLI คิดเพิ่มหนึ่งครั้งหลังจบแต่ละรอบ จึงใช้โควตาเพิ่ม มีผลเมื่อ session เริ่มโปรแกรมใหม่</small></span></label>
+      </section>
       {mac && <section className="entry">
         <div className="row grow">
           <div><h2>แอพบน Mac</h2><p className="muted">{app.running ? 'กำลังใช้แอพอยู่ ปิดหน้าต่างได้ งานจะทำต่อจนกว่าจะออกจากแอพ' : app.made ? 'มีแอพอยู่ใน Applications ของคุณแล้ว' : 'เปิดจาก Dock มีหน้าต่างของตัวเอง ไม่ต้องเปิด terminal ค้างไว้'}</p></div>
