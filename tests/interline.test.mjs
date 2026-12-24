@@ -423,6 +423,33 @@ it('sessions go by the names that both CLIs keep for them', async () => {
   models.name = () => '';
 });
 
+it('both CLIs work with a model on a computer of the person\'s own', async () => {
+  const url = models.url, local = { url: `${url}/v1/`, model: 'qwen3-coder', context: 32000 };
+  assert.deepEqual((await api('GET', `local?url=${encodeURIComponent(url)}`))[0].models, ['qwen3-coder', 'gpt-oss:20b']);
+  await assert.rejects(api('POST', 'accounts', { agent: 'claude', label: 'L', billing: 'local' }), /เลือก server/);
+  await assert.rejects(api('POST', 'accounts', { agent: 'claude', label: 'L', billing: 'local', local: { url: 'file:///x', model: 'm' } }), /ที่อยู่ไม่ถูกต้อง/);
+  models.brain = () => ({ text: 'from here' });
+  for (const agent of ['claude', 'codex']) {
+    const a = await api('POST', 'accounts', { agent, label: 'Local', billing: 'local', local }); assert.equal(a.local.url, url);
+    const s = await api('GET', `accounts/${a.id}/status`); assert.deepEqual([s.loggedIn, s.problem], [true, '']);
+    assert.deepEqual((await api('GET', `accounts/${a.id}/models`)).map((m) => m.id), ['qwen3-coder', 'gpt-oss:20b']);
+    models.calls.length = 0;
+    const { id } = await api('POST', 'talks', { agent, account: a.id, folder: repo, text: 'hello', mode: 'edit' }); let t = await settled(id);
+    assert.equal((await api('GET', `talks/${id}`)).items.at(-1).text, 'from here'); assert.equal(t.using, 'qwen3-coder');
+    // Another one of the same server, and nothing goes to a model that is not there.
+    await api('PUT', `talks/${id}/model`, { model: 'gpt-oss:20b' }); await api('POST', `talks/${id}/send`, { text: 'again' }); await settled(id);
+    assert.deepEqual([...new Set(models.calls.map((c) => c.model))], ['qwen3-coder', 'gpt-oss:20b']);
+    assert.ok(models.calls.every((c) => !c.token || c.token === 'local'), 'no login of the person goes there');
+    // As a helper too.
+    const mac = client(agent === 'claude' ? 'codex' : 'claude'); models.calls.length = 0;
+    const r = await mac.tool('ask', { task: 'look', folder: repo, agent, account: a.id }); assert.ok(!r.bad, r.text); assert.match(r.text, /from here/); assert.equal(models.calls[0].model, 'qwen3-coder'); mac.close();
+    // The model is taken off, or the server is closed.
+    await api('PUT', `accounts/${a.id}/local`, { ...local, model: 'gone' }); assert.match((await api('GET', `accounts/${a.id}/status`)).problem, /ไม่พบโมเดล gone/);
+    await api('PUT', `accounts/${a.id}/local`, { ...local, url: 'http://127.0.0.1:9' }); await api('POST', `talks/${id}/send`, { text: 'closed' }); t = await settled(id); assert.match(t.error ?? '', /ต่อ http:\/\/127\.0\.0\.1:9 ไม่ได้/);
+    await api('DELETE', `talks/${id}`); await api('DELETE', `accounts/${a.id}`, {});
+  }
+});
+
 it('files, pictures and videos that a session names can be opened, and nothing beyond them', async () => {
   const media = (p) => `http://127.0.0.1:${port}/api/files/media?path=${encodeURIComponent(p)}`, there = join(repo, 'shot.png'), png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   writeFileSync(there, png); writeFileSync(join(repo, 'clip.mp4'), '0123456789'); writeFileSync(join(repo, 'ห้อง คิว.md'), '# hi\n');

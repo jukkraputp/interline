@@ -96,7 +96,10 @@ pub struct Role { pub id: String, pub name: String, pub description: String, pub
 #[serde(rename_all = "lowercase")]
 /// How an account proves who it is, which also decides who pays.
 /// `Api` and `Token` come from a variable in the person's shell. For Codex only the first two exist, both as logins.
-pub enum Billing { Subscription, Api, Token }
+pub enum Billing { Subscription, Api, Token, /** Nobody: the model runs on a computer of the person's own. */ Local }
+/// A server of the person's own that stands behind an account.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Local { pub url: String, /** What it uses when nothing else is picked. */ pub model: String, /** How much the model can take in, as it is set up in the server. */ #[serde(default)] pub context: Option<u64> }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Account {
     pub id: String,
@@ -107,6 +110,8 @@ pub struct Account {
     #[serde(default)] pub dir: Option<std::path::PathBuf>,
     /// The shell variable that holds the key or token. None means Claude Code's own name for it.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub var: Option<String>,
+    /// Only with `Billing::Local`.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub local: Option<Local>,
 }
 fn subscription() -> Billing { Billing::Subscription }
 

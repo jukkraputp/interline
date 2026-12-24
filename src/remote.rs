@@ -79,7 +79,7 @@ impl Remotes {
                 me.set(&key, RemoteState::Starting, "กำลังเปิด", None);
                 let began = Instant::now();
                 // Asking first keeps a signed-out Codex from copying hundreds of MB just to fail.
-                let signed_in = match accounts::get_for(&remote.account, remote.agent) { Ok(a) if a.agent == Agent::Claude && a.billing != Billing::Subscription => Err(user(format!("{ACCOUNT}รีโมตใช้ได้กับการล็อกอินแบบ Subscription เท่านั้น แต่บัญชี {} ใช้ {}", a.label, if a.billing == Billing::Api { "API key" } else { "OAuth token" }))), Ok(a) => Ok(accounts::status(&a).await), Err(e) => Err(e) };
+                let signed_in = match accounts::get_for(&remote.account, remote.agent) { Ok(a) if a.local.is_some() => Err(user(format!("{ACCOUNT}รีโมตใช้กับบัญชี {} ไม่ได้ เพราะใช้โมเดลในเครื่อง", a.label))), Ok(a) if a.agent == Agent::Claude && a.billing != Billing::Subscription => Err(user(format!("{ACCOUNT}รีโมตใช้ได้กับการล็อกอินแบบ Subscription เท่านั้น แต่บัญชี {} ใช้ {}", a.label, if a.billing == Billing::Api { "API key" } else { "OAuth token" }))), Ok(a) => Ok(accounts::status(&a).await), Err(e) => Err(e) };
                 let why = match signed_in { Err(e) => format!("{e:#}"), Ok(s) if !s.installed => s.detail, Ok(s) if !s.problem.is_empty() => format!("{ACCOUNT}{}", s.problem), Ok(s) if !s.logged_in => "not logged in".into(), Ok(_) => match remote.agent { Agent::Claude => me.claude(&key, &remote, &stop).await, Agent::Agy => return, Agent::Codex => me.codex(&key, &remote, &stop).await }.unwrap_or_else(|e| format!("{e:#}")) };
                 me.bridge.memory.host(&key, "", None);
                 if stop.is_cancelled() { return; }

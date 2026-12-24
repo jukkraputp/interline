@@ -19,6 +19,7 @@ pub fn forget(account: &str) { KNOWN.lock().unwrap().remove(account); if account
 
 pub async fn list(a: &Account) -> Result<Vec<Model>> {
     if a.agent == Agent::Agy { return agy(a).await; }
+    if let Some(l) = &a.local { return crate::local::list(l).await; }
     if let Some((at, m)) = KNOWN.lock().unwrap().get(&a.id) && at.elapsed() < FRESH { return Ok(m.clone()); }
     let found = ask(a).await?;
     if found.is_empty() { return Err(user(format!("{} ไม่ได้บอกว่ามีโมเดลอะไรบ้าง", a.agent.name()))); }

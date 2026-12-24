@@ -70,7 +70,7 @@ impl Limits {
         // One at a time: each starts the CLI for a second or two.
         let _one = self.asking.lock().await;
         self.bridge.unspent(&a.id);
-        let mut got = if a.billing == Billing::Api { Reading { note: Some("คิดเงินตามที่ใช้ ไม่มีโควตาแบบแพ็กเกจ".into()), ..Reading::default() } } else {
+        let mut got = if a.billing == Billing::Local { Reading { note: Some("ใช้โมเดลในเครื่อง ไม่มีโควตา".into()), ..Reading::default() } } else if a.billing == Billing::Api { Reading { note: Some("คิดเงินตามที่ใช้ ไม่มีโควตาแบบแพ็กเกจ".into()), ..Reading::default() } } else {
             ask(a).await.unwrap_or_else(|e| Reading { note: Some(format!("อ่านโควตาไม่ได้: {e}")), ..Reading::default() })
         };
         got.at = now();

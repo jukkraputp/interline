@@ -66,9 +66,10 @@ export function Home({ statuses, under }: { statuses: Record<string, AccountStat
         </div>
       </form>
       {used && <LimitWarning id={used.id} model={model} />}
-      {mode === 'auto' && <p className="hint">Auto ทำต่อเองโดยไม่ถาม {agent === 'agy' ? 'AGY ตัดสินเองว่าอะไรปลอดภัย และอ่านเขียนนอกโฟลเดอร์ได้ด้วย' : <>และให้ตัวตรวจของ {cliName(agent)} กันสิ่งที่เสี่ยง ตัวตรวจพลาดได้</>}{folder !== NONE && ' ใช้กับโปรเจกต์ที่ย้อนกลับด้วย git ได้'}</p>}
+      {mode === 'auto' && used?.local && <p className="hint">บัญชีนี้ใช้โมเดลในเครื่อง ตัวตรวจของ Auto จึงเป็นโมเดลเดียวกันด้วย และอาจกันสิ่งที่เสี่ยงได้ไม่ดีเท่า ถ้าไม่แน่ใจให้ใช้แก้ไฟล์ได้เลยหรือถามก่อน</p>}
+      {mode === 'auto' && !used?.local && <p className="hint">Auto ทำต่อเองโดยไม่ถาม {agent === 'agy' ? 'AGY ตัดสินเองว่าอะไรปลอดภัย และอ่านเขียนนอกโฟลเดอร์ได้ด้วย' : <>และให้ตัวตรวจของ {cliName(agent)} กันสิ่งที่เสี่ยง ตัวตรวจพลาดได้</>}{folder !== NONE && ' ใช้กับโปรเจกต์ที่ย้อนกลับด้วย git ได้'}</p>}
       {folder === NONE && <p className="hint">session นี้ได้โฟลเดอร์ว่างของตัวเองใน ~/.interline/no-folder ปิด session แล้วโฟลเดอร์ที่ยังว่างจะถูกลบ ถ้ามีไฟล์จะเก็บไว้</p>}
-      {out && <p className="queued"><span>{used.label} {s.installed ? 'ยังใช้ไม่ได้ เพราะยังไม่ได้ล็อกอิน' : `ยังใช้ไม่ได้ เพราะไม่พบ ${cliName(agent)} ในเครื่อง`}</span><a className="button" href="#/accounts">ไปที่บัญชี</a></p>}
+      {out && <p className="queued"><span>{used.label} {used.local && s.problem ? `ยังใช้ไม่ได้ ${s.problem}` : s.installed ? 'ยังใช้ไม่ได้ เพราะยังไม่ได้ล็อกอิน' : `ยังใช้ไม่ได้ เพราะไม่พบ ${cliName(agent)} ในเครื่อง`}</span><a className="button" href="#/accounts">ไปที่บัญชี</a></p>}
       {bare.length > 0 && !out && <p className="queued"><span>{bare.map(cliName).join(' กับ ')} ยังไม่ติดสะพาน จึงเรียกอีกฝั่งมาช่วยไม่ได้</span><a className="button" href="#/accounts">ไปติดสะพาน</a></p>}
       {open.length > 0 && <section><ul className="now">{open.map((x) => (
         <li key={x.id}><a href={x.href}><i className={`bead c-${x.agent}`} /><span className="what"><b>{x.title}</b><small>{x.now ?? x.place}</small></span><span className={`status s-${x.state === 'waiting' ? 'waiting' : 'running'}`}>{x.state === 'waiting' ? 'รอคุณ' : 'กำลังทำ'}</span></a></li>

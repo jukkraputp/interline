@@ -527,7 +527,8 @@ impl Hosts {
         if !Path::new(&talk.folder).is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", talk.folder))); }
         self.name_there(&account, id);
         let talk = &Talk { naming: self.get(id)?.naming, ..talk.clone() };
-        let suggest = !self.bridge.settings().skip_suggestions;
+        // On the person's own computer a guess would only keep the next message waiting.
+        let suggest = !self.bridge.settings().skip_suggestions && account.local.is_none();
         let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest), Agent::Agy => acp::open(&account, talk) };
         cmd.env("INTERLINE_TALK", id);
         let who = accounts::signed_in(&account);

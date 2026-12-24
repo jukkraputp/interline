@@ -1,7 +1,7 @@
 import { Check, ChevronDown, ChevronLeft, ChevronRight, TriangleAlert } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Level, Model } from './types.ts';
-import { api } from './api.ts';
+import { api, useApp } from './api.ts';
 import { Popover } from './bits.tsx';
 import { split } from './families.ts';
 
@@ -49,7 +49,7 @@ export function ModelPick(pick: Pick) {
   const { account, value, using, effort, usingEffort, up } = pick;
   const { list, error } = useModels(account);
   const model = list?.find((m) => m.id === (value ?? using) || m.full === (value ?? using));
-  const name = value ? model?.name ?? value : using ? model?.name ?? using : 'โมเดลตาม CLI', now = effort ?? usingEffort ?? model?.effort ?? null;
+  const name = value ? model?.name ?? value : using ? model?.name ?? using : 'โมเดลตาม CLI', own = useApp().state.accounts.find((a) => a.id === account)?.local, now = own ? null : effort ?? usingEffort ?? model?.effort ?? null;
   return (
     <Popover label="โมเดลและ effort" up={up ?? false} title="เลือกโมเดลและ effort" button={<><span className="sr">โมเดล: </span><span>{name}</span>{now && <span className="level"><span className="sr">effort: </span>{level(now)}</span>}<ChevronDown aria-hidden="true" className="chev" /></>}>{(close) => <ModelMenu {...pick} list={list} error={error} model={model} now={now} close={close} />}</Popover>
   );

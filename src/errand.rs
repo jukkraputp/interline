@@ -61,7 +61,7 @@ impl Errands {
     fn plan(&self, what: &What) -> Result<Plan> {
         let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
         Ok(match what {
-            What::Login { account } => { let a = accounts::get(account)?; let args = accounts::login_args(&a); Plan { cwd: HOME.clone(), args: words(args), terminal: a.agent != Agent::Codex, key: args.contains(&"--with-api-key"), account: a } }
+            What::Login { account } => { let a = accounts::get(account)?; if a.local.is_some() { return Err(user("บัญชีนี้ใช้โมเดลในเครื่อง ไม่ต้องล็อกอิน")); } let args = accounts::login_args(&a); Plan { cwd: HOME.clone(), args: words(args), terminal: a.agent != Agent::Codex, key: args.contains(&"--with-api-key"), account: a } }
             What::Connector { account, name } => { let a = accounts::full(account)?; Plan { cwd: HOME.clone(), args: words(&["mcp", "login", "--", name]), terminal: a.agent == Agent::Claude, key: false, account: a } }
             What::Remote { key } => {
                 let r = self.remotes.list().into_iter().find(|r| r.key == *key).ok_or_else(|| user("ไม่พบรีโมตนี้"))?.remote;

@@ -17,6 +17,7 @@ mod kit;
 mod http;
 mod library;
 mod limits;
+mod local;
 mod marks;
 mod mcp;
 mod memory;

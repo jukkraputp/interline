@@ -364,6 +364,8 @@ section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.q
 .kin { list-style: none; margin: 0 -8px; padding: 0; } .kin a { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 8px; align-items: center; padding: 4px 8px; border-radius: 8px; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; } .kin a:hover { background: var(--sunk); } .kin small { display: block; } .kin .you { color: var(--you); }
 .head .pop section > .button { justify-self: start; margin-top: 8px; }
 .composer .pop textarea { border: 1px solid var(--rule); background: var(--card); padding: 8px 12px; max-height: 10rem; } .composer .pop textarea:hover { border-color: var(--edge); } .composer .pop textarea:focus-visible { outline: 2px solid var(--act); outline-offset: 1px; } .composer .pop .field { margin-top: 12px; } .under { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.local .grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1.6fr) minmax(0, 1.2fr); } .local .hint { margin-top: 8px; } .local .row { margin: 8px 0 0; }
+@media (max-width: 40rem) { .local .grid { grid-template-columns: minmax(0, 1fr); } }
 /* Files, pictures and videos that a conversation names. */
 .file { display: inline; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--link); font: inherit; text-align: start; text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; overflow-wrap: anywhere; }
 .file:hover:not(:disabled) { text-decoration-color: currentColor; } .file:active:not(:disabled) { transform: none; }

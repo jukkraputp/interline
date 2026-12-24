@@ -68,12 +68,13 @@ export interface Role {
   source: 'personal' | 'project';
 }
 
-export type Billing = 'subscription' | 'api' | 'token';
+export type Billing = 'subscription' | 'api' | 'token' | 'local';
+export interface Local { url: string; model: string; context: number | null }
 export interface Account {
   id: string;
   agent: Agent;
   label: string;
-  billing: Billing;
+  billing: Billing; /** A server of the person's own that stands behind it. */ local?: Local;
   /** The shell variable its key or token comes from, when it is not Claude Code's usual one. */
   var?: string | null;
   /** null means the login this computer already uses. */

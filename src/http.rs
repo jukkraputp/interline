@@ -14,7 +14,7 @@ use crate::instructions;
 use crate::kit::{connectors, files, plugins};
 use crate::update::{self, Stage, Updates};
 use crate::host::{Answer, Hosts, NewTalk, calls, history, models};
-use crate::types::{Mode, Agent, Billing, Project, Push, Remote, Source};
+use crate::types::{Mode, Agent, Billing, Local, Project, Push, Remote, Source};
 use crate::{accounts, disk, git, glance};
 use anyhow::Result;
 use axum::body::{Body, Bytes};
@@ -55,7 +55,7 @@ fn want<'a>(q: &'a HashMap<String, String>, k: &str) -> Result<&'a str> { q.get(
 fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 
 #[derive(Deserialize)] struct Text { source: String }
-#[derive(Deserialize)] struct NewAccount { agent: Agent, label: String, billing: Billing }
+#[derive(Deserialize)] struct NewAccount { agent: Agent, label: String, billing: Billing, #[serde(default)] local: Option<Local> }
 #[derive(Deserialize)] struct Auth { billing: Billing, #[serde(default)] var: Option<String> }
 #[derive(Deserialize)] struct Say { text: String }
 #[derive(Deserialize)] struct LookUp { folder: String, names: Vec<String> }
@@ -137,6 +137,9 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/letters", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.letters(&id, body::<On>(&b)?.on)?; done() }))
         .route("/api/talks/{id}/helpers", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.helpers(&id, body::<Helpers>(&b)?.helpers)?; done() }))
         .route("/api/accounts/{id}/calls", get(|Seg(id): Seg<String>, Query(q): Q| async move { ok(calls::list(&accounts::get(&id)?, q.get("folder").map_or("", String::as_str)).await?) }))
+        // Servers with models of the person's own, and what one of them has.
+        .route("/api/local", get(|Query(q): Q| async move { match q.get("url") { Some(u) => { let url = crate::local::address(u)?; ok([crate::local::Server { name: String::new(), models: crate::local::models(&url).await?, url }]) } None => ok(crate::local::found().await) } }))
+        .route("/api/accounts/{id}/local", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let a = accounts::set_local(&id, body(&b)?)?; models::forget(&id); e.bridge.push(&Push::Library); ok(a) }))
         .route("/api/accounts/{id}/models", get(|Seg(id): Seg<String>| async move { ok(models::list(&accounts::get(&id)?).await?) }))
         .route("/api/talks/{id}/terminal", post(|State(e): App, Seg(id): Seg<String>| async move { let line = e.hosts.to_terminal(&id)?; ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
         .route("/api/talks/{id}/app", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { if body::<Fresh>(&b)?.fresh { e.hosts.new_in_app(&id)?; } else { e.hosts.to_app(&id).await?; } done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.back(&id)?; done() }))
@@ -176,7 +179,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
             .delete(|State(e): App, Seg(id): Seg<String>| async move { library::remove_source(Kind::Roles, &id)?; changed(&e) }))
         .route("/api/rules", get(|| async { ok(json!({ "source": std::fs::read_to_string(at("rules.md")).unwrap_or_default() })) })
             .put(|b: Bytes| async move { write_atomic(&at("rules.md"), &body::<Text>(&b)?.source)?; done() }))
-        .route("/api/accounts", post(|State(e): App, b: Bytes| async move { let n: NewAccount = body(&b)?; let a = accounts::add(n.agent, &n.label, n.billing)?; e.bridge.push(&Push::Library); ok(a) }))
+        .route("/api/accounts", post(|State(e): App, b: Bytes| async move { let n: NewAccount = body(&b)?; let a = accounts::add(n.agent, &n.label, n.billing, n.local)?; e.bridge.push(&Push::Library); ok(a) }))
         .route("/api/accounts/{id}", delete(|State(e): App, Seg(id): Seg<String>| async move {
             for r in e.remotes.list().into_iter().filter(|r| r.remote.account == id) { e.remotes.turn_off(&r.key).await?; }
             accounts::remove(&id)?;

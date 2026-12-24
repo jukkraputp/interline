@@ -16,6 +16,7 @@ export async function fakeModels() {
       try { j = JSON.parse(b); } catch {}
       const id = ++n;
       const sse = (list) => { r.writeHead(200, { 'content-type': 'text/event-stream' }); for (const d of list) r.write(`event: ${d.type}\ndata: ${JSON.stringify(d)}\n\n`); r.end(); };
+      if (q.url === '/v1/models') { r.writeHead(200, { 'content-type': 'application/json' }); return r.end(JSON.stringify({ object: 'list', data: ['qwen3-coder', 'gpt-oss:20b', 'nomic-embed-text'].map((id) => ({ id, object: 'model' })) })); }
       if (q.url.startsWith('/v1/messages') && !q.url.includes('count_tokens')) {
         const users = j.messages.filter((m) => m.role === 'user');
         const parts = [users.at(-1).content].flatMap((c) => (typeof c === 'string' ? [{ type: 'text', text: c }] : c)).filter((c) => c.type !== 'text' || !c.text.startsWith('<system-reminder>'));

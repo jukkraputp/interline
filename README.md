@@ -241,6 +241,17 @@ It is off until you switch it on for the session that receives: the menu with th
 
 A message waits until the session is free. The sender gets the answer, or with `wait: false` hands the message over and goes on. Stopping the session also turns away what waits for it, and the line is lost if Interline is closed. A session that is doing something for another one cannot pass it on to a third, so messages do not go round in circles.
 
+### Models on your own computer
+
+Claude Code and Codex can both work with a model that runs on your computer or network. On the accounts page, add an account and pick โมเดลในเครื่อง as the way to sign in. Interline finds Ollama, LM Studio, Docker Model Runner and llama.cpp when they are running at their usual address, or you give the address. Then pick the model.
+
+The account behaves like any other: open sessions on it, or have a session call it as a helper by its id. It uses no plan and needs no login. It has a settings folder of its own, so your usual login, skills and plugins are not in it.
+
+- The server has to speak the Anthropic Messages API for Claude Code (Ollama 0.14 or LM Studio 0.4.1 and later) and the OpenAI Responses API for Codex. A server that asks for a key is not supported yet.
+- Use a model that can call tools, and give it 64,000 tokens of context or more in the server. Put the same number in the account, so that long sessions are shortened in time.
+- In Auto, what checks risky steps is the same local model.
+- Remote control does not work with these accounts.
+
 ### Finding sessions, and sub-sessions
 
 `sessions` gives every session on Interline's page with its id, title and description, so that one can find another and write to it with `ask`. The description is what you wrote in the menu with the people icon. Without that it is your last request and the start of the last answer. The list also has the folder, the CLI, whether the session is free, and whether it takes messages. It covers all sessions on the page, also those that take none.

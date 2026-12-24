@@ -102,7 +102,7 @@ const appOf = (a: Agent) => (a === 'claude' ? 'แอพ Claude' : 'แอพ Co
 function Elsewhere({ talk, busy, onTerminal }: { talk: Talk; busy: boolean; onTerminal: (line: string) => void }) {
   const { state, fail, toast } = useApp();
   const [going, setGoing] = useState(false);
-  const a = state.accounts.find((x) => x.id === talk.account), app = appOf(talk.agent), apart = !!a?.dir, key = talk.agent === 'claude' && a?.billing === 'api';
+  const a = state.accounts.find((x) => x.id === talk.account), app = appOf(talk.agent), apart = !!a?.dir, key = !!a?.local || (talk.agent === 'claude' && a?.billing === 'api');
   const go = (close: () => void, run: () => Promise<unknown>) => { close(); setGoing(true); void run().catch(fail).finally(() => setGoing(false)); };
   if (!talk.native || talk.forkFrom) return null;
   return (
