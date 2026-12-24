@@ -21,7 +21,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, mpsc};
@@ -33,10 +32,11 @@ const RUNS_KEPT: usize = 60;
 pub const DONE: &str = "done";
 
 pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64) }
+/// Random, because every session makes its own in a process of its own, and two may start in the same millisecond.
 pub fn new_id() -> String {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let mixed = (now() << 10 | (N.fetch_add(1, Ordering::Relaxed) & 0x3ff)).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(std::process::id());
-    format!("{:010x}", mixed >> 24)
+    let mut raw = [0u8; 5];
+    getrandom::fill(&mut raw).expect("the system gives random bytes");
+    raw.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Arguments of the `ask` tool. Its schema is in `mcp.rs`.
