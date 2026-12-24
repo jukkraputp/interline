@@ -118,7 +118,11 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .pop .option { display: flex; align-items: center; gap: 12px; min-height: 32px; cursor: pointer; font-size: .9375rem; }
 .pop.up { inset-block: auto calc(100% + 8px); } .pop > p { padding: 8px; }
 .pop > ul:first-child { margin-top: 0; } .pop li button > svg { margin-inline-start: auto; color: var(--link); } .pop li button > svg:first-child { margin-inline: 0 4px; color: var(--soft); } .picker .chev { width: 16px; height: 16px; }
-.pop .models > ul { margin-inline: -8px; margin-top: 0; max-height: none; overflow: visible; } .pop .pair label { padding-inline: 8px; }
+.pop:has(.models) { width: min(19rem, calc(100vw - 32px)); padding: 0; } .pop .models { padding: 6px; } .pop .models > ul { margin: 0; min-height: 0; max-height: none; overflow: visible; }
+.pop .models button { min-height: 36px; padding: 6px 8px; border-radius: 6px; } .models small { line-height: 1.125rem; } .models em { margin-inline-start: 8px; font-style: normal; font-size: .8125rem; color: var(--soft); }
+.models .more-models { color: var(--soft); } .models .more-models > .chev { margin-inline: auto 0 !important; transition: transform 140ms var(--ease); } .more-models[aria-expanded=true] > .chev { transform: rotate(180deg); }
+.pop .levels { padding: 12px 14px 14px; gap: 8px; position: sticky; bottom: 0; background: var(--card); } .levels-head { display: flex; align-items: center; justify-content: space-between; min-height: 24px; } .levels-head h3 { margin: 0; } .levels-head button { min-height: 24px; padding: 0 8px; margin: 0 -8px 0 0; font-size: .8125rem; }
+.levels .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(3.1rem, 1fr)); } .levels .pair label { justify-content: center; padding-inline: 2px; min-height: 32px; font-size: .8125rem; } .pop .levels > small { margin: 0; }
 .picker > button .level { flex: none; color: var(--soft); font-weight: 400; }
 .pop ul { flex: 0 1 auto; min-height: 96px; max-height: 24rem; overflow-y: auto; margin-top: 8px; }
 .pop li button { width: 100%; justify-content: start; border: 0; background: none; border-radius: 4px; padding: 4px 8px; min-height: 48px; text-align: start; } .pop li button:hover, .pop li button:focus-visible { background: var(--sunk); }

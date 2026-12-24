@@ -14,6 +14,7 @@ import { createInterface } from 'node:readline';
 import { fakeModels } from './fake-models.mjs';
 import { fakeOauth } from './fake-oauth.mjs';
 import { quoteMarks } from '../web/src/marks.ts';
+import { split } from '../web/src/families.ts';
 import { pieces } from '../web/src/links.ts';
 import { contrast, parse, readable } from '../web/src/tones.ts';
 import { back, level, newLine, outgoing, shown, space, toggle } from '../web/src/list.ts';
@@ -206,10 +207,10 @@ it('playbooks tell the orchestrator who does what', async () => {
 it('the route: which session asked, for which step, and where it stands', async () => {
   models.brain = () => ({ text: 'done' });
   const runs = async () => (await api('GET', 'state')).runs;
-  const known = new Set((await runs()).map((r) => r.id)); // before either says hello, or a quick one counts as known
+  const known = new Set((await runs()).map((r) => r.id)); // before either says hello, or a quick one counts as known. One left over from an earlier test may still turn up, under a parent of its own
   const c = client('claude'), d = client('claude');
   for (const x of [c, d]) { await x.send('initialize', {}); x.note('notifications/initialized'); }
-  const both = await eventually(async () => { const n = (await runs()).filter((r) => !known.has(r.id)); return n.length === 2 && n; }, 'two sessions of one account are told apart');
+  const both = await eventually(async () => { const n = (await runs()).filter((r) => !known.has(r.id) && r.pid === process.pid); return n.length === 2 && n; }, 'two sessions of one account are told apart');
   assert.ok(both.every((r) => r.from === 'claude' && !r.closedAt && !r.used));
   await c.tool('playbook', { name: 'feature', folder: repo });
   await c.tool('playbook', { name: 'feature', step: 'approve-plan' });
@@ -1077,6 +1078,16 @@ it('auto: goes on without asking, and leaves the risky part to each CLI\'s own c
     await api('DELETE', `talks/${id}`, {});
   }
   assert.equal(seen, 2);
+});
+
+test('models: the latest of each family first, the rest behind a button', () => {
+  const m = (name, about = '') => ({ id: name, full: name, name, about, effort: null, efforts: [] }), names = (l) => l.map((x) => x.name);
+  const claude = ['Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5', 'Opus 5.5', 'Haiku 4.5', 'Sonnet 5'].map((n) => m(n));
+  assert.deepEqual(names(split(claude).now), ['Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5']); assert.deepEqual(names(split(claude).older), ['Opus 5.5', 'Haiku 4.5', 'Sonnet 5']);
+  assert.deepEqual(names(split(claude, 'Opus 5.5').now), ['Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5', 'Opus 5.5'], 'the one in use stays in sight');
+  const codex = [m('GPT-6.2-Sol'), m('GPT-6.1 Terra'), m('GPT-5.6-Terra'), m('GPT-5.10 Luna'), m('GPT-5.9 Luna'), m('GPT-5.5', 'Legacy coding model')];
+  assert.deepEqual(names(split(codex).now), ['GPT-6.2-Sol', 'GPT-6.1 Terra', 'GPT-5.10 Luna']);
+  assert.deepEqual(split([m('A 2'), m('A 1')]).older, [], 'a single old one is not worth a button');
 });
 
 test('diagrams: names in Thai are written the way Mermaid can read', () => {
