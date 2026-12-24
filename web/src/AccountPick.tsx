@@ -1,4 +1,4 @@
-import { Users } from 'lucide-react';
+import { ChevronDown, Users } from 'lucide-react';
 import type { Agent } from './types.ts';
 import { useApp } from './api.ts';
 import { LimitNote } from './Limits.tsx';
@@ -14,7 +14,7 @@ export function AccountPick({ agent, own, helpers, onOwn, onHelpers, up }: { age
   const flip = (id: string) => onHelpers(on.includes(id) ? on.filter((x) => x !== id) : [...on, id]);
   const none = helpers && !state.accounts.some((a) => helpers.includes(a.id));
   return (
-    <Popover label="บัญชีของ session นี้" up={up ?? false} title="บัญชีของ session นี้" button={<><Users aria-hidden="true" /><span className="sr">บัญชี: </span>{mine.length > 1 || helpers ? <span>{me?.label}{helpers && (none ? ', ไม่เรียกผู้ช่วย' : ', เลือกผู้ช่วยเอง')}</span> : <span className="sr">{me?.label}</span>}</>}>{() => <>
+    <Popover label="บัญชีของ session นี้" up={up ?? false} title="บัญชีของ session นี้" button={<><Users aria-hidden="true" /><span className="sr">บัญชี: </span>{onOwn || mine.length > 1 || helpers ? <span>{me?.label}{helpers && (none ? ', ไม่เรียกผู้ช่วย' : ', เลือกผู้ช่วยเอง')}</span> : <span className="sr">{me?.label}</span>}<ChevronDown aria-hidden="true" className="chev" /></>}>{() => <>
       <section>
         <h3>session นี้ใช้</h3>
         {onOwn ? mine.map((a) => <label key={a.id} className="option"><input type="radio" name="own" checked={own === a.id} onChange={() => onOwn(a.id)} /><span>{a.label}<LimitNote id={a.id} /></span></label>) : <p>{me?.label ?? own} {own && <LimitNote id={own} />} <small>เปลี่ยนไม่ได้หลังเริ่มแล้ว เพราะบทสนทนาอยู่ในบัญชีนี้</small></p>}

@@ -93,6 +93,9 @@ pub struct Hosts { bridge: Arc<Bridge>, all: Mutex<HashMap<String, Live>> }
 #[derive(Deserialize)]
 pub struct NewTalk { pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub mode: Mode, #[serde(default)] pub model: Option<String>, #[serde(default)] pub effort: Option<String>, #[serde(default)] pub helpers: Option<Vec<String>> }
 
+/// Where sessions that were given no folder work, each in one of its own. The page knows it by this name.
+const NO_FOLDER: &str = "no-folder";
+
 impl Hosts {
     pub fn new(bridge: Arc<Bridge>) -> Arc<Hosts> {
         let old: Vec<Talk> = std::fs::read_to_string(at("talks.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -132,9 +135,13 @@ impl Hosts {
 
     pub async fn start(self: &Arc<Self>, n: NewTalk) -> Result<String> {
         if n.text.trim().is_empty() { return Err(user("พิมพ์สิ่งที่อยากให้ทำก่อน")); }
-        let folder = PathBuf::from(&n.folder).canonicalize().ok().filter(|f| f.is_dir()).ok_or_else(|| user(format!("ไม่พบโฟลเดอร์ {}", n.folder)))?;
+        // Without a folder it gets an empty one of its own, so that it starts among nobody's files.
+        let place = if n.folder.is_empty() { at(NO_FOLDER).join(new_id()) } else { PathBuf::from(&n.folder) };
+        if !n.folder.is_empty() && !place.is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", n.folder))); }
         let account = accounts::get_for(n.account.as_deref().unwrap_or(n.agent.id()), n.agent)?;
         accounts::ready(&account).await?;
+        if n.folder.is_empty() { std::fs::create_dir_all(&place)?; }
+        let folder = place.canonicalize()?;
         let id = self.add(&account, &folder.to_string_lossy(), &n.text, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty()), n.effort.filter(|e| !e.trim().is_empty())), None);
         self.send(&id, n.text)?;
         Ok(id)
@@ -247,7 +254,12 @@ impl Hosts {
     }
     /// Lets go of a session. The CLI keeps its record, so it can still be resumed elsewhere.
     pub fn close(&self, id: &str) {
-        if let Some(l) = self.all.lock().unwrap().remove(id) && let Some(tx) = l.tx { let _ = tx.send(Do::Close); }
+        let gone = self.all.lock().unwrap().remove(id);
+        if let Some(l) = gone {
+            // Its own folder goes with it when nothing was made there. This removes only an empty one.
+            if at(NO_FOLDER).canonicalize().is_ok_and(|d| Path::new(&l.talk.folder).parent() == Some(&d)) { let _ = std::fs::remove_dir(&l.talk.folder); }
+            if let Some(tx) = l.tx { let _ = tx.send(Do::Close); }
+        }
         self.save();
         self.bridge.repin(|m| if m.pins.iter().any(|p| p == id) { m.pin(id, false); });
         self.bridge.push(&Push::TalkGone { id });

@@ -174,6 +174,8 @@ pub async fn place(repo: &Path, commit: &str, files: &[String], to: &Path) -> Re
     let there: Vec<String> = files.iter().filter(|f| has.contains(f.as_str())).cloned().collect();
     if there.is_empty() { Ok(()) } else { write_out(repo, commit, to, &there).await }
 }
+/// Makes a folder a repository, with the names the person has set.
+pub async fn init(at: &Path) -> Result<()> { git(at, &["init", "--quiet"]).await.map(|_| ()) }
 /// Makes a folder a repository of its own, with what is in it as the only commit.
 pub async fn begin(at: &Path) -> Result<()> {
     git(at, &["init", "-q", "-b", "main"]).await?;

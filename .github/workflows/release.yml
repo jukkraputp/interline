@@ -1,0 +1,46 @@
+name: Release files
+
+# Builds the ready-made Mac program and adds it to a release that is already out. Only when started by hand:
+#   gh workflow run release.yml -f tag=v0.22.0
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to add the program to, such as v0.22.0
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - name: Look at the tag
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a version tag: $TAG"; exit 1; }
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: Build for both kinds of Mac
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin && rustup default stable
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do cargo build --release --locked --target "$t"; done
+          mkdir out
+          lipo -create -output out/interline target/{aarch64,x86_64}-apple-darwin/release/interline
+          codesign --force --sign - out/interline
+          [ "$(out/interline --version)" = "interline ${TAG#v}" ]
+      - name: Add it to the release
+        working-directory: out
+        run: |
+          tar -czf interline-macos.tar.gz interline
+          shasum -a 256 interline-macos.tar.gz | tee interline-macos.tar.gz.sha256
+          gh release upload "$TAG" interline-macos.tar.gz interline-macos.tar.gz.sha256 --clobber --repo "$GITHUB_REPOSITORY"

@@ -29,7 +29,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -202,7 +202,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
                 changed(&e)
             }))
         .route("/api/projects/found", get(|| async { ok(tokio::task::spawn_blocking(crate::found::projects).await?) }))
-        .route("/api/folders", get(folders))
+        .route("/api/folders", get(folders).post(|b: Bytes| async move { ok(json!({ "path": new_folder(&body::<NewFolder>(&b)?).await? })) }))
         .fallback(page)
         .layer(middleware::from_fn(move |r: Request, n: Next| guard(port, r, n)))
         .with_state(all)
@@ -261,6 +261,18 @@ async fn live(State(e): App) -> Response {
 /// `~/code/app`, the way people write it.
 fn from_home(p: &str) -> String { p.trim().strip_prefix("~/").map_or_else(|| p.trim().into(), |r| user_home().join(r).to_string_lossy().into_owned()) }
 
+#[derive(Deserialize)]
+struct NewFolder { parent: String, name: String, #[serde(default)] git: bool }
+async fn new_folder(n: &NewFolder) -> Result<PathBuf> {
+    let (parent, name) = (PathBuf::from(from_home(&n.parent)), n.name.trim());
+    if !parent.is_absolute() || !parent.is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", parent.display()))); }
+    if name.is_empty() || name.len() > 200 || name.starts_with('.') || name.contains(|c: char| c == '/' || c == '\\' || c == ':' || c.is_control()) { return Err(user("ชื่อโฟลเดอร์ต้องไม่ว่าง ไม่ขึ้นต้นด้วยจุด และไม่มี / \\ :")); }
+    let path = parent.join(name);
+    if path.exists() { return Err(user(format!("มี {name} อยู่แล้ว เลือกจากรายการได้เลย หรือใช้ชื่ออื่น"))); }
+    std::fs::create_dir(&path).map_err(|e| user(format!("สร้าง {} ไม่ได้: {e}", path.display())))?;
+    if n.git && let Err(e) = git::init(&path).await { let _ = std::fs::remove_dir(&path); return Err(user(format!("เริ่ม git ไม่ได้ จึงยังไม่ได้สร้างโฟลเดอร์: {e}"))); }
+    Ok(path)
+}
 async fn folders(Query(q): Q) -> Reply {
     let path = q.get("path").filter(|p| !p.is_empty()).map_or_else(user_home, Into::into);
     if !path.is_absolute() || !path.is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", path.display())).into()); }

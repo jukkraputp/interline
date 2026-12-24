@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { MemorySettings } from './types.ts';
 import { api, useApp } from './api.ts';
-import { Action, Field, ram } from './bits.tsx';
+import { Action, Amount, Field, ram } from './bits.tsx';
 
 /** All of this computer's memory as one bar. The mark is where the agents' budget ends. */
 function Bar() {
@@ -80,9 +80,10 @@ function Disk() {
           </tbody>
         </table></div>
       )}
-      <form className="row bottom" onSubmit={(e) => { e.preventDefault(); api('PUT', 'disk', { reserveMb: Math.round(Number(reserve || 0) * 1024) }).then(() => toast('บันทึกพื้นที่ที่กันไว้แล้ว'), fail); }}>
-        <Field label="ต้องเหลือว่างอย่างน้อย (GB)" hint="ต่ำกว่านี้ผู้ช่วยตัวใหม่จะรอคิว และใกล้เต็มจะหยุดตัวที่วิ่งอยู่"><input type="number" min={0} step={0.5} value={reserve} onChange={(e) => setReserve(e.target.value)} placeholder={`อัตโนมัติ (${ram(v.reserveMb)})`} /></Field>
-        <button>บันทึก</button>
+      <form className="setting" onSubmit={(e) => { e.preventDefault(); api('PUT', 'disk', { reserveMb: Math.round(Number(reserve || 0) * 1024) }).then(() => toast('บันทึกพื้นที่ที่กันไว้แล้ว'), fail); }}>
+        <label className="label" htmlFor="disk-reserve">ต้องเหลือว่างอย่างน้อย</label>
+        <div className="row"><Amount id="disk-reserve" aria-describedby="disk-reserve-about" unit="GB" min={0} step={0.5} value={reserve} onChange={(e) => setReserve(e.target.value)} placeholder={`อัตโนมัติ ${gb(v.reserveMb)}`} /><button disabled={reserve === gb(v.setMb)}>บันทึก</button></div>
+        <p className="hint" id="disk-reserve-about">ต่ำกว่านี้ผู้ช่วยตัวใหม่จะรอคิว และใกล้เต็มจะหยุดตัวที่วิ่งอยู่ เว้นว่างไว้เพื่อให้คำนวณจากเครื่องนี้</p>
       </form>
     </section>
   );
@@ -93,7 +94,7 @@ function Limits({ settings, auto, total }: { settings: MemorySettings; auto: Mem
   const [d, setD] = useState(() => ({ budgetMb: gb(settings.budgetMb), stepLimitMb: gb(settings.stepLimitMb), reserveMb: gb(settings.reserveMb), maxAgents: settings.maxAgents ? String(settings.maxAgents) : '' }));
   const mb = (s: string) => Math.round(Number(s || 0) * 1024);
   const size = (k: 'budgetMb' | 'stepLimitMb' | 'reserveMb', label: string, hint: string) => (
-    <Field label={`${label} (GB)`} hint={hint}><input type="number" min={0} max={Math.floor(total / 1024)} step={0.25} value={d[k]} onChange={(e) => setD({ ...d, [k]: e.target.value })} placeholder={settings[k] ? 'อัตโนมัติ' : `อัตโนมัติ (${ram(auto[k])})`} /></Field>
+    <Field label={label} hint={hint}><Amount unit="GB" min={0} max={Math.floor(total / 1024)} step={0.25} value={d[k]} onChange={(e) => setD({ ...d, [k]: e.target.value })} placeholder={settings[k] ? 'อัตโนมัติ' : `อัตโนมัติ ${gb(auto[k])}`} /></Field>
   );
   return (
     <form className="entry" onSubmit={(e) => { e.preventDefault(); api('PUT', 'memory', { budgetMb: mb(d.budgetMb), stepLimitMb: mb(d.stepLimitMb), reserveMb: mb(d.reserveMb), maxAgents: Number(d.maxAgents || 0) }).then(() => toast('บันทึกขีดจำกัด RAM แล้ว'), fail); }}>
@@ -103,7 +104,7 @@ function Limits({ settings, auto, total }: { settings: MemorySettings; auto: Mem
         {size('budgetMb', 'งบรวม', 'รวมรีโมตด้วย ผู้ช่วยตัวใหม่ที่จะทำให้เกินต้องรอคิว')}
         {size('stepLimitMb', 'เพดานต่อผู้ช่วย', 'นับทุกอย่างที่มันเปิด เกินแล้วหยุด')}
         {size('reserveMb', 'กันไว้ให้เครื่อง', 'ถ้าเครื่องเหลือน้อยกว่านี้ ผู้ช่วยตัวใหม่จะยังไม่เริ่ม')}
-        <Field label="วิ่งพร้อมกันไม่เกิน (ตัว)" hint="นับเฉพาะผู้ช่วย"><input type="number" min={0} max={16} value={d.maxAgents} onChange={(e) => setD({ ...d, maxAgents: e.target.value })} placeholder={`อัตโนมัติ (${auto.maxAgents})`} /></Field>
+        <Field label="วิ่งพร้อมกันไม่เกิน" hint="นับเฉพาะผู้ช่วย"><Amount unit="ตัว" min={0} max={16} value={d.maxAgents} onChange={(e) => setD({ ...d, maxAgents: e.target.value })} placeholder={`อัตโนมัติ ${auto.maxAgents}`} /></Field>
       </div>
       <button className="primary">บันทึกขีดจำกัด</button>
     </form>

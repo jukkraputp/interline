@@ -20,7 +20,7 @@ export function About() {
         </div>
         {u.latest && <p><a href={`${REPO}/compare/v${version}...v${u.latest}`} target="_blank" rel="noreferrer">ดูว่าเปลี่ยนอะไรบ้าง</a></p>}
         {u.latest && u.blocked && <p className="queued calm">{u.blocked}</p>}
-        {u.stage === 'building' && <div role="status"><p>กำลัง build บนเครื่องนี้ ใช้งานต่อได้ตามปกติ มักใช้เวลาไม่กี่นาที</p><p className="muted mono">{u.detail}</p></div>}
+        {u.stage === 'building' && <div role="status"><p>กำลังเตรียมเวอร์ชันใหม่ ใช้งานต่อได้ตามปกติ ถ้าต้อง build บนเครื่องนี้จะใช้เวลาไม่กี่นาที</p><p className="muted mono">{u.detail}</p></div>}
         {u.stage === 'ready' && <p>{busy > 0 ? `มี ${busy} งานกำลังทำอยู่ ถ้าเปิดใหม่ตอนนี้งานจะหยุด บทสนทนายังอยู่และทำต่อได้` : 'พร้อมแล้ว session และรีโมตจะปิดสักครู่แล้วกลับมา'}</p>}
         {(u.stage === 'failed' || (u.stage === 'idle' && u.detail)) && <p className="alert" role="alert">{u.detail}</p>}
         <label className="check"><input type="checkbox" checked={!settings.skipUpdates} onChange={(e) => { void api('PUT', 'settings', { ...settings, skipUpdates: !e.target.checked }).catch(fail); }} /><span>เช็กเองวันละครั้ง <small>ถาม GitHub ว่ามีเวอร์ชันใหม่ไหม ไม่ส่งข้อมูลอื่น</small></span></label>

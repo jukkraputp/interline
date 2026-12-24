@@ -22,16 +22,19 @@ Everything stays between this computer and the CLIs you signed in to. The one th
 
 ## Install
 
-You need `git`, `claude`, `codex` and Rust 1.95 or later.
+Paste this into Terminal. The same line brings an older one up to date.
 
 ```sh
-cargo install --git https://github.com/jukkraputp/interline --locked
-interline
+curl -fsSL https://raw.githubusercontent.com/jukkraputp/interline/main/install.sh | sh
 ```
 
-On a Mac, `interline app` then makes Interline.app in your own Applications folder and opens it. It has its own window and Dock icon, which shows how many sessions wait for you. Closing the window lets go of the page and its memory while sessions and remotes go on. ⌘Q ends them. The menu bar shows the same number, and its menu lists the sessions run from Interline that wait or work. Click one to open it. Turn this off under Settings, App and updates. The app is put together on your computer from the program you just built, so there is nothing for macOS to block. It asks for access to protected folders again after an update, because it is signed only for your computer.
+On a Mac this ends with Interline.app open, from the Applications folder in your home folder. Where the latest release has a ready-made Mac program, that is used, and nothing else is needed. Where it has none, and on Linux, Interline is built from source: that takes a few minutes and needs Rust 1.95 or later, which the script offers to install. It does not use sudo or change your shell's startup files, and it is [short enough to read first](install.sh). Interline uses your own `claude`, `codex` and `git`, and the script says so when one of the CLIs is missing.
 
-If the shell cannot find `interline`, add `~/.cargo/bin` to your PATH. The settings page is at http://127.0.0.1:4517 and answers only to this computer.
+The ready-made program is built by [a workflow in this repository](.github/workflows/release.yml) and is not signed by a registered Apple developer. Its checksum catches a damaged download, not a tampered release. To build it yourself instead, put `INTERLINE_FROM_SOURCE=1` before `sh`, or run `cargo install --git https://github.com/jukkraputp/interline --locked` and then `interline app`.
+
+The app has its own window and Dock icon, which shows how many sessions wait for you. Closing the window lets go of the page and its memory while sessions and remotes go on. ⌘Q ends them. The menu bar shows the same number, and its menu lists the sessions run from Interline that wait or work. Click one to open it. Turn this off under Settings, App and updates. The app is put together on your computer, so there is nothing for macOS to block. It asks for access to protected folders again after an update, because it is signed only for your computer.
+
+If the shell cannot find `interline`, add the folder it is in to your PATH: `~/.local/bin`, or `~/.cargo/bin` when it was built with cargo. The settings page is at http://127.0.0.1:4517 and answers only to this computer.
 
 | Command | What it does |
 |---|---|
@@ -61,7 +64,7 @@ Limits: the check command and your project's setup command run outside the sandb
 
 ## Updates
 
-Once a day Interline asks GitHub for the list of version tags, and says so in the sidebar when there is a newer one. Press update on the settings page (ตั้งค่า, then แอพและอัปเดต) and it builds that version with your own `cargo`, while you go on working. It changes over when you say so. Sessions and remotes close for a moment and come back. The daily check can be turned off there. Versions before 0.10 have to be updated by hand once, with the install command above.
+Once a day Interline asks GitHub for the list of version tags, and says so in the sidebar when there is a newer one. Press update on the settings page (ตั้งค่า, then แอพและอัปเดต) and it takes the ready-made Mac program of that version, or builds the version with your own `cargo`, while you go on working. It changes over when you say so. Sessions and remotes close for a moment and come back. The daily check can be turned off there. Versions before 0.10 have to be updated by hand once, with the install line above.
 
 Only a tag such as `v0.16.0` counts as a version. What is on `main` without one is not offered.
 
@@ -69,7 +72,7 @@ Only a tag such as `v0.16.0` counts as a version. What is on `main` without one 
 
 After the first install, open Interline from the Dock and leave the terminal closed. Signing in to an account or a connector, and a remote's first questions, happen on the page: Interline runs the CLI behind it, shows what it says, and passes on your answer. The sign-in page itself opens in your browser. A code or an API key you type goes straight to the CLI. Interline does not store it, log it or show it again.
 
-Two things still need a terminal: the first `cargo install`, and an account or connector that reads its key from a shell variable, since you set that in `~/.zshrc` yourself.
+Two things still need a terminal: the install line, and an account or connector that reads its key from a shell variable, since you set that in `~/.zshrc` yourself.
 
 ## Set up
 
@@ -81,11 +84,11 @@ Both remotes need a subscription sign-in, not an API key, and a Mac that stays a
 
 ## Run sessions
 
-Press session ใหม่, pick Claude Code or Codex, a project and how freely it may act, then type. Each session is the real CLI with your own settings, skills, MCP servers and CLAUDE.md or AGENTS.md. The model list comes from the CLI itself, for the account you picked. You can change the model later in the same session: Claude Code switches at its next step, Codex with your next message. If you pick none, the CLI's own setting applies, as it always does for effort. The same menu sets the effort, with the levels that model offers, such as low to max. Both can be changed in the middle of a session: Claude Code follows at once, Codex from the next message. More effort takes longer and uses more quota.
+Press session ใหม่, pick Claude Code or Codex, a folder and how freely it may act, then type. The folder menu can also make a new folder, with git in it if you like, or use none: the session then gets an empty folder of its own under `~/.interline/no-folder`, which goes when you close the session unless files were made in it. Each session is the real CLI with your own settings, skills, MCP servers and CLAUDE.md or AGENTS.md. The model list comes from the CLI itself, for the account you picked. You can change the model later in the same session: Claude Code switches at its next step, Codex with your next message. If you pick none, the CLI's own setting applies, as it always does for effort. The same menu sets the effort, with the levels that model offers, such as low to max. Both can be changed in the middle of a session: Claude Code follows at once, Codex from the next message. More effort takes longer and uses more quota.
 
 | Setting | Claude Code | Codex |
 |---|---|---|
-| ถามก่อนทุกครั้ง (default) | Its usual permission rules | Read-only sandbox, asks to go beyond it |
+| ถามก่อนทุกครั้ง | Its usual permission rules | Read-only sandbox, asks to go beyond it |
 | แก้ไฟล์ได้เลย | Edits without asking, still asks for commands | May write in the project folder, asks to go beyond it |
 | Auto | Its auto mode: goes on by itself, with a check that stops risky steps | May write in the project folder. Codex's own reviewer (`auto_review`) decides on anything beyond it, in your place |
 | วางแผนก่อน | Plan mode | Read-only, answers with a plan |

@@ -4,10 +4,10 @@
  */
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
 import { createInterface } from 'node:readline';
@@ -371,6 +371,27 @@ it('copies a Claude Code session that is open elsewhere and leaves it alone', as
   await assert.rejects(api('GET', 'sessions/..%2F..%2Fx'), /ปิดไปแล้ว/);
 });
 
+it('works in a folder made on the spot, or in none', async () => {
+  const around = join(base, 'around'); mkdirSync(around);
+  const { path } = await api('POST', 'folders', { parent: around, name: ' ร้านกาแฟ v2 ', git: true });
+  assert.equal(path, join(around, 'ร้านกาแฟ v2')); assert.ok(existsSync(join(path, '.git')));
+  await assert.rejects(api('POST', 'folders', { parent: around, name: 'ร้านกาแฟ v2' }), /อยู่แล้ว/);
+  for (const name of ['', '..', 'a/b', '.hidden']) await assert.rejects(api('POST', 'folders', { parent: around, name }), /ชื่อโฟลเดอร์/);
+  await assert.rejects(api('POST', 'folders', { parent: join(around, 'no'), name: 'x' }), /ไม่พบโฟลเดอร์/);
+  assert.deepEqual(readdirSync(around), ['ร้านกาแฟ v2']);
+
+  const kept = join(home, 'no-folder');
+  models.brain = () => ({ text: 'hello' });
+  for (const agent of ['claude', 'codex']) {
+    const { id } = await api('POST', 'talks', { agent, folder: '', text: 'just a question' });
+    const t = await settled(id);
+    assert.equal(t.error, null); assert.equal(dirname(t.folder), realpathSync(kept)); assert.deepEqual(readdirSync(t.folder), []);
+    if (agent === 'codex') writeFileSync(join(t.folder, 'made.txt'), 'x');
+    await api('DELETE', `talks/${id}`);
+    assert.equal(existsSync(t.folder), agent === 'codex', 'an empty one goes with the session, one with files stays');
+  }
+});
+
 it('a session calls helpers only on the accounts picked for it', async () => {
   await api('POST', 'accounts', { agent: 'claude', label: 'spare', billing: 'api' });
   const spare = (await api('GET', 'state')).accounts.find((a) => a.label === 'spare').id;
@@ -510,6 +531,69 @@ it('finds a newer version, builds it with cargo and goes on as it', async () => 
     await eventually(() => existsSync(join(root, 'went-on')), 'the new one takes over');
     assert.equal(readFileSync(join(root, 'went-on'), 'utf8').trim(), `--no-open --port ${p}`);
   } finally { other.kill(); }
+});
+
+// A release that brings a ready-made program along. What is inside answers to --version and app.
+function release(root, version, { broken = false } = {}) {
+  const dir = join(root, 'downloads', `v${version}`), made = join(root, 'made'), file = 'interline-macos.tar.gz';
+  for (const d of [dir, made]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(made, 'interline'), `#!/bin/sh\ncase $1 in --version) echo interline ${version} ;; app) echo "made the app with $0" ;; *) echo "$@" > ${root}/went-on ;; esac\n`, { mode: 0o755 });
+  execFileSync('tar', ['-czf', join(dir, file), '-C', made, 'interline']);
+  writeFileSync(join(dir, `${file}.sha256`), execFileSync('shasum', ['-a', '256', file], { cwd: dir }));
+  if (broken) writeFileSync(join(dir, file), 'half of it');
+  return `file://${join(root, 'downloads')}`;
+}
+
+it('without Rust, an update is the ready-made program of the release', async () => {
+  const root = join(base, 'ready-made'), origin = join(root, 'origin'), user = join(root, 'home'), mine = join(user, '.local/bin/interline'), tools = join(root, 'tools');
+  for (const d of [origin, dirname(mine), tools]) mkdirSync(d, { recursive: true });
+  const g = (...a) => execFileSync('git', a, { cwd: origin });
+  g('init', '-qb', 'main'); g('config', 'user.email', 'a@b.c'); g('config', 'user.name', 'T'); g('commit', '-qm', 'x', '--allow-empty'); g('tag', 'v99.1.0');
+  copyFileSync(BIN, mine);
+  // Only what is needed, so that no cargo is found.
+  for (const t of ['git', 'curl', 'tar', 'shasum', 'gzip', 'perl']) writeFileSync(join(tools, t), `#!/bin/sh\nexec ${execFileSync('which', [t], { encoding: 'utf8' }).trim()} "$@"\n`, { mode: 0o755 });
+  const p = await new Promise((ok) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port: n } = s.address(); s.close(() => ok(n)); }); });
+  const other = spawn(mine, ['--no-open', '--port', String(p)], { env: { ...env, HOME: user, INTERLINE_HOME: join(root, 'updated'), INTERLINE_REPO: origin, INTERLINE_DOWNLOADS: `file://${join(root, 'downloads')}`, CARGO_HOME: join(root, 'no-cargo'), PATH: tools }, stdio: 'ignore' });
+  try {
+    const at = async (m, path) => { const r = await fetch(`http://127.0.0.1:${p}/api/${path}`, { method: m, headers: { 'content-type': 'application/json' }, ...(m === 'GET' ? {} : { body: '{}' }) }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
+    const update = async () => (await at('GET', 'state')).update;
+    const ends = async (stage) => { await at('POST', 'update/install'); return eventually(async () => { const u = await update(); return ['failed', 'ready'].includes(u.stage) && u; }, stage).then((u) => { assert.equal(u.stage, stage, u.detail); return u.detail; }); };
+    await eventually(() => at('GET', 'version').then((v) => v.name === 'interline', () => false), 'it is up');
+    await at('POST', 'update/check');
+    assert.equal((await update()).latest, '99.1.0'); assert.equal((await update()).blocked, null);
+    assert.match(await ends('failed'), /ยังไม่มีไฟล์สำเร็จรูป/);
+    release(root, '99.1.0', { broken: true });
+    assert.match(await ends('failed'), /ไม่ตรงกับที่ประกาศไว้/);
+    assert.match(execFileSync(mine, ['--version']).toString(), /interline 0\./, 'and leaves the program as it was');
+    release(root, '99.1.0');
+    await ends('ready');
+    assert.equal(execFileSync(mine, ['--version']).toString(), 'interline 99.1.0\n');
+    await at('POST', 'update/restart');
+    await eventually(() => existsSync(join(root, 'went-on')), 'the new one takes over');
+  } finally { other.kill(); }
+});
+
+it('install.sh: takes the ready-made program on a Mac, builds elsewhere, and touches nothing when a download is bad', () => {
+  const root = join(base, 'installing'), user = join(root, 'home'), tools = join(root, 'tools'), script = join(import.meta.dirname, '../install.sh');
+  for (const d of [user, tools]) mkdirSync(d, { recursive: true });
+  const tool = (name, body) => writeFileSync(join(tools, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  // Without a terminal of its own, so that it cannot stop to ask.
+  const run = (more = {}) => spawnSync('perl', ['-MPOSIX', '-e', 'POSIX::setsid(); exec @ARGV', 'sh', script], { encoding: 'utf8', env: { PATH: `${tools}:/usr/bin:/bin`, HOME: user, INTERLINE_VERSION: '99.1.0', INTERLINE_DOWNLOADS: `file://${join(root, 'downloads')}`, INTERLINE_REPO: 'https://example.invalid/x', ...more } });
+  tool('uname', 'echo Darwin'); tool('xcode-select', '[ "$1" = -p ]');
+  tool('cargo', `[ "$1" = --version ] && echo "cargo 1.95.0 (x)" && exit\necho "$@" > ${root}/cargo-said; mkdir -p "$CARGO_HOME/bin"; printf '#!/bin/sh\\necho "built, $1"\\n' > "$CARGO_HOME/bin/interline"; chmod +x "$CARGO_HOME/bin/interline"`);
+  const own = join(user, '.local/bin/interline'), cargos = join(user, '.cargo/bin/interline');
+
+  release(root, '99.1.0', { broken: true });
+  let r = run(); assert.equal(r.status, 1); assert.match(r.stderr, /จึงไม่ได้ติดตั้ง/); assert.ok(!existsSync(own));
+  release(root, '99.1.0');
+  r = run(); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, new RegExp(`made the app with ${own}`)); assert.match(r.stdout, /ยังไม่พบ:\n +Claude Code +https/); assert.ok(!existsSync(join(root, 'cargo-said')));
+  // A release without one, and an old cargo that nobody is there to say yes to replacing.
+  r = run({ INTERLINE_VERSION: 'v99.0.0' }); assert.equal(r.status, 0, r.stderr); assert.match(readFileSync(join(root, 'cargo-said'), 'utf8'), /install --git https:\/\/example.invalid\/x --tag v99\.0\.0 --locked --force interline/); assert.match(r.stdout, /built, app/);
+  tool('cargo', 'echo "cargo 1.80.1 (x)"');
+  r = run({ INTERLINE_VERSION: '99.0.0' }); assert.equal(r.status, 1); assert.match(r.stderr, /ยังไม่ได้ติดตั้ง/);
+  // One that cargo put there is replaced where it is.
+  r = run(); assert.equal(r.status, 0, r.stderr); assert.equal(execFileSync(cargos, ['--version'], { encoding: 'utf8' }), 'interline 99.1.0\n');
+  tool('uname', 'echo Linux'); r = run(); assert.equal(r.status, 1, 'the ready-made one is for Macs');
 });
 
 it('a second start points to the one that is already running', async () => {

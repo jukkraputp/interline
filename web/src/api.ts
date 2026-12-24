@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { base, cliName } from './bits.tsx';
+import { base, cliName, homeless } from './bits.tsx';
 import type { Account, Agent, Ask, Errand, Improve, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update, Reading } from './types.ts';
 
 export interface AppState {
@@ -20,9 +20,11 @@ export const useApp = () => useContext(AppContext);
 /** Where a session runs, and on which account once there is more than one to tell apart. */
 export function usePlace() {
   const { accounts } = useApp().state;
-  return (agent: Agent, account: string, folder: string) => {
+  /** `narrow` leaves out which CLI it is, where a bead beside it already says so. */
+  return (agent: Agent, account: string, folder: string, narrow = false) => {
     const label = accounts.filter((a) => a.agent === agent).length > 1 && accounts.find((a) => a.id === account)?.label;
-    return label ? `${base(folder)}, ${label}` : `${cliName(agent)} ใน ${base(folder)}`;
+    const where = homeless(folder) ? 'ไม่ใช้โฟลเดอร์' : base(folder);
+    return label ? `${where}, ${label}` : narrow ? where : homeless(folder) ? `${cliName(agent)}, ${where}` : `${cliName(agent)} ใน ${where}`;
   };
 }
 

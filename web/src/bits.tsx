@@ -1,5 +1,5 @@
 import { pieces, safe } from './links.ts';
-import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import type { Agent } from './types.ts';
 
 export function ago(t: number): string {
@@ -15,6 +15,8 @@ export function took(from: number, to: number): string {
   return n < 60 ? `${n} วิ` : `${Math.floor(n / 60)} นาที ${n % 60} วิ`;
 }
 export const cliName = (a: Agent) => (a === 'claude' ? 'Claude Code' : 'Codex');
+/** A session that was given no folder works in an empty one of its own, which the engine keeps under this name. */
+export const homeless = (p: string) => /[\\/]no-folder[\\/][^\\/]+$/.test(p);
 export const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 /** The first thing a helper's report says, and its verdict when it gave one. */
 export function gist(report: string): { said: string; pass: boolean | null } {
@@ -28,6 +30,10 @@ export const tokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100
 
 export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return <label className="field"><span className="label">{label}</span>{children}{hint && <span className="hint">{hint}</span>}</label>;
+}
+/** A number, with its unit in the same box. */
+export function Amount({ unit, ...rest }: { unit: string } & InputHTMLAttributes<HTMLInputElement>) {
+  return <span className="amount"><input type="number" inputMode="decimal" {...rest} /><span>{unit}</span></span>;
 }
 /** A quiet button with a panel. It closes on a choice, on Escape and on a press anywhere else.
  *  The panel stays inside the window: it opens to the side with room, and scrolls when neither has enough. */
