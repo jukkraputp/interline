@@ -885,7 +885,8 @@ it('signs in from the page, without a terminal window', async () => {
   mkdirSync(join(dir, 'c')); mkdirSync(join(dir, 'x'));
   const see = async (id) => (await api('GET', 'state', null, at)).errands.find((e) => e.id === id), over = (id) => eventually(async () => { const e = await see(id); return e?.state !== 'running' && e; }, 'it ends');
   try {
-    for (const account of ['claude', 'codex']) {
+    // On a Mac, Claude Code keeps these in the Keychain. The home made up for this test has none, and the real one is not to be touched.
+    for (const account of process.platform === 'darwin' ? ['codex'] : ['claude', 'codex']) {
       await api('POST', `accounts/${account}/kit/connectors`, { name: 'srv', target: oauth.url }, at);
       const state = async () => (await api('POST', `accounts/${account}/kit/connectors/check`, {}, at)).connectors.find((c) => c.name === 'srv').state;
       assert.equal(await state(), 'auth', account);
