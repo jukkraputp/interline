@@ -18,17 +18,18 @@ const KEY = 'interline.last';
 const NONE = '-';
 const last = (): Partial<Last> => { try { return JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Last>; } catch { return {}; } };
 
-export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) {
-  const { state, fail } = useApp();
-  const was = useRef(last()).current;
+export function Home({ statuses, under }: { statuses: Record<string, AccountStatus>; /** The session that the new one is to be a part of. */ under: string }) {
+  const { state, fail } = useApp(), parent = state.talks.find((t) => t.id === under);
+  // A part of another one begins where that one works, and in the same way.
+  const was = useRef<Partial<Last>>(parent ? { ...last(), agent: parent.agent, folder: homeless(parent.folder) ? NONE : parent.folder, how: parent.mode } : last()).current;
   const [text, setText] = useDraft('new');
   const [agent, setAgent] = useState<Agent>(was.agent && state.accounts.some((a) => a.agent === was.agent) ? was.agent : 'claude');
   const [folder, setFolder] = useState(was.folder || (state.projects[0]?.path ?? state.sessions[0]?.folder ?? NONE));
   const [mode, setMode] = useState<Mode>(was.how ?? 'auto');
   const [models, setModels] = useState<Last['models']>(was.models ?? {});
   const [efforts, setEfforts] = useState<Last['efforts']>(was.efforts ?? {});
-  const [account, setAccount] = useState('');
-  const [chosen, setHelpers] = useState<string[] | null | undefined>(undefined);
+  const [account, setAccount] = useState(parent?.account ?? '');
+  const [chosen, setHelpers] = useState<string[] | null | undefined>(parent ? parent.helpers : undefined);
   // Work in a folder goes on with the accounts it used there last, until others are picked.
   const habit = state.habits[folder], helpers = chosen !== undefined ? chosen : habit?.helpers?.filter((id) => state.accounts.some((a) => a.id === id)) ?? null;
   const [busy, setBusy] = useState(false);
@@ -40,14 +41,15 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
   const go = async () => {
     if (!text.trim() || busy) return;
     setBusy(true);
-    try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, how: mode, models, efforts, accounts: { ...was.accounts, ...(used ? { [agent]: used.id } : {}) } })); } catch { /* the choice is only a convenience */ }
-    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder: folder === NONE ? '' : folder, text: outgoing(text), mode, model, effort, helpers }); setText(''); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
+    if (!parent) try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, how: mode, models, efforts, accounts: { ...was.accounts, ...(used ? { [agent]: used.id } : {}) } })); } catch { /* the choice is only a convenience */ }
+    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder: folder === NONE ? '' : folder, text: outgoing(text), mode, model, effort, helpers, parent: parent?.id ?? null }); setText(''); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
   };
   const open = useSessions().filter((x) => x.state !== 'idle').sort((a, b) => Number(b.state === 'waiting') - Number(a.state === 'waiting'));
   const bare = (['claude', 'codex'] as Agent[]).filter((g) => { const all = state.accounts.filter((a) => a.agent === g && statuses[a.id]); return all.length > 0 && !all.some((a) => statuses[a.id]!.bridge); });
   return (
     <main className="page home">
-      <h1>session ใหม่</h1>
+      <h1>{parent ? 'session ย่อยใหม่' : 'session ใหม่'}</h1>
+      {parent && <p className="under">อยู่ใต้ <a href={`#/s/${parent.id}`}>{parent.title}</a> <a className="button quiet" href="#/home">ไม่เอาไว้ใต้ session นี้</a></p>}
       <form className="composer" onSubmit={(e) => { e.preventDefault(); void go(); }}>
         <div className="row where">
           <Picker folder={folder} onPick={(f) => { setFolder(f); if (state.habits[f]) { setAccount(''); setHelpers(undefined); } }} />
@@ -80,7 +82,7 @@ const Place = ({ folder }: { folder: string }) => <>{folder === NONE ? <MessageS
 function Picker({ folder, onPick }: { folder: string; onPick: (p: string) => void }) {
   return <Popover label="เลือกโฟลเดอร์" title={folder === NONE ? 'เลือกโฟลเดอร์' : folder} button={<><Place folder={folder} /><ChevronDown aria-hidden="true" className="chev" /></>}>{(close) => <Folders folder={folder} onPick={(p) => { onPick(p); close(); }} />}</Popover>;
 }
-const parent = (p: string) => p.replace(/[\\/][^\\/]+[\\/]?$/, '') || '/';
+const above = (p: string) => p.replace(/[\\/][^\\/]+[\\/]?$/, '') || '/';
 function Folders({ folder, onPick }: { folder: string; onPick: (p: string) => void }) {
   const { state } = useApp();
   const [q, setQ] = useState('');
@@ -90,7 +92,7 @@ function Folders({ folder, onPick }: { folder: string; onPick: (p: string) => vo
   const short = (p: string) => (p === state.userHome ? '~' : p.startsWith(`${state.userHome}/`) ? `~${p.slice(state.userHome.length)}` : p);
   const typed = q.trim(), path = /^(\/|~\/|[A-Za-z]:\\)/.test(typed) ? typed.replace(/^~/, state.userHome) : '';
   const all = [...new Set([...state.projects.map((p) => p.path), ...state.talks.map((t) => t.folder), ...state.sessions.map((s) => s.folder), ...found.map((f) => f.path)])].filter((p) => !homeless(p));
-  if (making) return <Making name={path ? '' : typed} around={[...(folder === NONE ? [] : [folder]), ...all].map(parent)} short={short} onMade={onPick} onBack={() => setMaking(false)} />;
+  if (making) return <Making name={path ? '' : typed} around={[...(folder === NONE ? [] : [folder]), ...all].map(above)} short={short} onMade={onPick} onBack={() => setMaking(false)} />;
   const match = [...(path && !all.includes(path) ? [path] : []), ...all.filter((p) => typed.toLowerCase().split(/\s+/).every((w) => short(p).toLowerCase().includes(w) || p.toLowerCase().includes(w)))].slice(0, 40);
   return <>
     <input autoFocus type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นชื่อ หรือวาง path" aria-label="ค้นโฟลเดอร์" spellCheck={false} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (match[0]) onPick(match[0]); } }} />

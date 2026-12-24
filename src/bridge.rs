@@ -57,6 +57,8 @@ pub struct AskArgs {
     #[serde(default)] pub isolated: bool,
     /// Only for a message to an open session.
     pub wait: Option<bool>,
+    /// Only for a new sub-session: its name.
+    pub title: Option<String>,
 }
 /// The session a call came from.
 #[derive(Debug, Clone, Default)]
@@ -214,6 +216,11 @@ impl Bridge {
         if let Err(e) = serde_json::to_string(&all).map_err(Into::into).and_then(|t| write_atomic(&at("history.json"), &t)) { eprintln!("บันทึกประวัติไม่ได้: {e}"); }
     }
 
+    /// The sessions on Interline's page, so that one can find another.
+    pub fn directory(&self, c: &Caller) -> Result<String> {
+        let all = self.hosts().map(|h| h.directory(self.caller(c).map(|m| m.talk).as_deref())).unwrap_or_default();
+        Ok(serde_json::to_string_pretty(&all)?)
+    }
     pub async fn playbook(&self, from: &Account, c: &Caller, a: PlaybookArgs) -> Result<String> {
         let root = match &a.folder { Some(f) => git::inspect(f).await.ok().map(|r| r.root), None => None };
         let lib = library::load(root.as_deref().map(Path::new));
@@ -246,13 +253,15 @@ impl Bridge {
     /// Runs one job to its end. `tell` gets a line whenever the helper does something new.
     pub async fn ask(self: &Arc<Self>, from: &Account, c: &Caller, a: AskArgs, tell: mpsc::Sender<String>, stop: CancellationToken) -> Result<String> {
         if a.task.trim().is_empty() { return Err(user("`task` is empty.")); }
+        if a.session.as_deref() == Some("new") { let h = self.hosts().ok_or_else(|| user("Interline is closing."))?; return self.open_sub(&h, from, c, a, tell, stop).await; }
+        if a.title.is_some() { return Err(user("`title` is only for a new sub-session, with `session` \"new\".")); }
         // A session that the person opened on Interline's page is not a helper: it is theirs, with its own folder, rights and conversation.
         if let Some(s) = &a.session && !self.asks.lock().unwrap().iter().any(|x| x.session.as_ref() == Some(s)) && let Some(h) = self.hosts() && let Some(t) = h.find(s) { return self.send_on(&h, t, from, c, a, tell, stop).await; }
         if a.wait.is_some() { return Err(user("`wait` is only for a message to an open session. A helper's report always comes back.")); }
         // Going on with an earlier helper means its account, and unless told otherwise its rights.
         let earlier = match &a.session {
             None => None,
-            Some(s) => Some(self.asks.lock().unwrap().iter().find(|x| x.session.as_ref() == Some(s)).cloned().ok_or_else(|| user(format!("No helper with session \"{s}\" is known, and no session on Interline's page has that id. Leave `session` out to start a new helper. `playbook` without a name lists the open sessions that take messages.")))?),
+            Some(s) => Some(self.asks.lock().unwrap().iter().find(|x| x.session.as_ref() == Some(s)).cloned().ok_or_else(|| user(format!("No helper with session \"{s}\" is known, and no session on Interline's page has that id. Leave `session` out to start a new helper. `sessions` lists the ones that are open.")))?),
         };
         let agent = earlier.as_ref().map(|e| e.agent).or(a.agent).unwrap_or(match from.agent { Agent::Claude => Agent::Codex, _ => Agent::Claude });
         let folder = Path::new(&a.folder).canonicalize().ok().filter(|p| Path::new(&a.folder).is_absolute() && p.is_dir()).ok_or_else(|| user("`folder` must be the absolute path of an existing folder."))?;
@@ -266,24 +275,7 @@ impl Bridge {
         let access = if judge { Access::Read } else if a.isolated { Access::Write } else { a.access.or(earlier.as_ref().map(|e| e.access)).or(role.map(|r| r.access)).unwrap_or(Access::Read) };
         if (access == Access::Write || a.diff_from.is_some()) && repo.is_none() { return Err(user("This folder is not a git repository with a commit, so a helper may only read it, without `diff_from`.")); }
         if a.isolated && a.session.is_some() { return Err(user("`isolated` starts fresh, so it cannot go with `session`.")); }
-        let usual = self.settings().accounts.get(&agent).cloned().unwrap_or_else(|| if from.agent == agent { from.id.clone() } else { agent.id().into() });
-        let named = a.account.clone().or_else(|| earlier.as_ref().map(|e| e.account.clone()));
-        let account_id = match self.allowed(c) {
-            None => named.unwrap_or(usual),
-            Some(ids) => {
-                let mine: Vec<String> = accounts::load()?.into_iter().filter(|x| x.agent == agent && ids.contains(&x.id)).map(|x| x.id).collect();
-                let Some(first) = mine.first() else { return Err(user(format!("The person does not let this session call {}. Do this part yourself, or tell them what you wanted it for.", agent.name()))) };
-                match named {
-                    Some(n) if !mine.contains(&n) => return Err(user(format!("The person does not let this session use the account \"{n}\". For {} it may use: {}.", agent.name(), mine.join(", ")))),
-                    Some(n) => n,
-                    None if mine.contains(&usual) => usual,
-                    None => first.clone(),
-                }
-            }
-        };
-        if agent == Agent::Agy && !accounts::load()?.iter().any(|x| x.agent == agent) { return Err(user("The person has not added AGY to Interline. Use another agent, or tell them it can be added on the accounts page.")); }
-        let account = accounts::get_for(&account_id, agent)?;
-        accounts::ready(&account).await?;
+        let account = self.account_for(from, c, agent, a.account.clone().or_else(|| earlier.as_ref().map(|e| e.account.clone()))).await?;
         let project = library::load_projects().into_iter().find(|p| repo.as_ref().is_some_and(|r| r.root == p.path));
 
         let mut prompt = a.task.trim().to_string();
@@ -325,6 +317,46 @@ impl Bridge {
         Ok(self.asks.lock().unwrap().iter().find(|x| x.id == id).map(report).unwrap_or_default())
     }
 
+    /// The account that a job for `agent` runs on, within what the person lets this session use.
+    async fn account_for(&self, from: &Account, c: &Caller, agent: Agent, named: Option<String>) -> Result<Account> {
+        let usual = self.settings().accounts.get(&agent).cloned().unwrap_or_else(|| if from.agent == agent { from.id.clone() } else { agent.id().into() });
+        let account_id = match self.allowed(c) {
+            None => named.unwrap_or(usual),
+            Some(ids) => {
+                let mine: Vec<String> = accounts::load()?.into_iter().filter(|x| x.agent == agent && ids.contains(&x.id)).map(|x| x.id).collect();
+                let Some(first) = mine.first() else { return Err(user(format!("The person does not let this session call {}. Do this part yourself, or tell them what you wanted it for.", agent.name()))) };
+                match named {
+                    Some(n) if !mine.contains(&n) => return Err(user(format!("The person does not let this session use the account \"{n}\". For {} it may use: {}.", agent.name(), mine.join(", ")))),
+                    Some(n) => n,
+                    None if mine.contains(&usual) => usual,
+                    None => first.clone(),
+                }
+            }
+        };
+        if agent == Agent::Agy && !accounts::load()?.iter().any(|x| x.agent == agent) { return Err(user("The person has not added AGY to Interline. Use another agent, or tell them it can be added on the accounts page.")); }
+        let account = accounts::get_for(&account_id, agent)?;
+        accounts::ready(&account).await?;
+        Ok(account)
+    }
+    /// Opens a session on Interline's page that is a part of the one that asks, and gives it its first message.
+    async fn open_sub(self: &Arc<Self>, h: &Arc<Hosts>, from: &Account, c: &Caller, a: AskArgs, tell: mpsc::Sender<String>, stop: CancellationToken) -> Result<String> {
+        let Some(me) = self.caller(c) else { return Err(user("Only a session that runs on Interline's page can open sub-sessions. The person can open one there. For a single job, leave `session` out.")) };
+        if a.access.is_some() || a.role.is_some() || a.diff_from.is_some() || a.isolated { return Err(user("A sub-session works with the same rights as this session, so `access`, `role`, `diff_from` and `isolated` do not go with it.")); }
+        if h.is_guest(&me.talk) { return Err(user("What you are doing now was asked by another session, so you cannot open further ones for it. Answer here instead.")); }
+        let mine = h.find(&me.talk).ok_or_else(|| user("This session has been closed in Interline."))?;
+        // The same rights in another place would be more than this session has.
+        let folder = Path::new(&a.folder).canonicalize().ok().filter(|p| Path::new(&a.folder).is_absolute() && p.is_dir()).ok_or_else(|| user("`folder` must be the absolute path of an existing folder."))?;
+        let root = git::inspect(&mine.folder).await.map_or_else(|_| mine.folder.clone(), |r| r.root);
+        if !Path::new(&root).canonicalize().is_ok_and(|r| folder.starts_with(r)) { return Err(user(format!("A sub-session works in this session's own project, {root}. The person can open one for another folder on Interline's page."))); }
+        let agent = a.agent.unwrap_or(mine.agent);
+        let account = self.account_for(from, c, agent, a.account.clone().or_else(|| (agent == mine.agent).then(|| mine.account.clone()))).await?;
+        let clean = |s: &Option<String>| s.clone().filter(|s| !s.trim().is_empty());
+        let t = h.open_child(&me.talk, &account, &folder.to_string_lossy(), clean(&a.title).as_deref(), &a.task, clean(&a.model), clean(&a.effort))?;
+        let id = t.id.clone();
+        let said = self.send_on(h, t, from, c, AskArgs { agent: None, account: None, model: None, effort: None, title: None, session: Some(id.clone()), ..a }, tell, stop).await;
+        let more = format!("The sub-session stays open. To go on with it, call `ask` with session \"{id}\".");
+        said.map(|s| format!("{s}\n\n{more}")).map_err(|e| if e.is::<Stopped>() { e } else { user(format!("{e:#}\n\n{more}")) })
+    }
     /// Passes a message on to an open session, as what it is: from another agent.
     #[allow(clippy::too_many_arguments)]
     async fn send_on(self: &Arc<Self>, h: &Arc<Hosts>, t: Talk, from: &Account, c: &Caller, a: AskArgs, tell: mpsc::Sender<String>, stop: CancellationToken) -> Result<String> {
@@ -361,6 +393,7 @@ impl Bridge {
         let stop = if wait { stop } else { CancellationToken::new() };
         self.live.lock().unwrap().insert(id.clone(), stop.clone());
         let text = letters::wrap(&id, &format!("{} in {}", from.agent.name(), library::base_name(if c.cwd.is_empty() { &a.folder } else { &c.cwd })), &a.task);
+        let by = me.map(|m| m.talk);
         let (there, arrived) = tokio::sync::oneshot::channel();
         let work = {
             let (me, h, to, id) = (self.clone(), h.clone(), t.id.clone(), id.clone());
@@ -368,7 +401,7 @@ impl Bridge {
                 let (_waiting, _closing) = (_waiting, Closing { bridge: me.clone(), id: id.clone() });
                 let last = Mutex::new(String::new());
                 let doing = |s: &str| { let mut l = last.lock().unwrap(); if *l != s { s.clone_into(&mut l); me.change(&id, |a| s.clone_into(&mut a.activity)); let _ = tell.try_send(s.into()); } };
-                let r = h.letter(&to, &text, wait, doing, || { me.change(&id, |a| { a.status = AskStatus::Running; a.started_at = now(); a.activity = "ส่งถึงแล้ว".into(); }); let _ = there.send(()); }, &stop).await;
+                let r = h.letter(&to, by.as_deref(), &text, wait, doing, || { me.change(&id, |a| { a.status = AskStatus::Running; a.started_at = now(); a.activity = "ส่งถึงแล้ว".into(); }); let _ = there.send(()); }, &stop).await;
                 me.change(&id, |x| {
                     x.activity.clear();
                     x.ended_at = Some(now());

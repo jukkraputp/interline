@@ -12,7 +12,7 @@ It does five things:
 
 1. Runs Claude Code and Codex sessions on one page: type, approve, answer, stop.
 2. Starts and watches each vendor's own remote access.
-3. Gives both CLIs two tools: `ask`, which calls the other side, and `playbook`, which reads your own steps.
+3. Gives both CLIs three tools: `ask`, which calls the other side, `playbook`, which reads your own steps, and `sessions`, which lists the sessions you have open.
 4. Keeps several accounts apart.
 5. Limits the memory and disk used by the helpers it starts.
 
@@ -240,6 +240,14 @@ A session that is open anywhere can write to one on Interline's page: `ask` with
 It is off until you switch it on for the session that receives: the menu with the people icon, รับข้อความจาก session อื่น, which then shows the id. The message says which agent it is from and that it is never your approval, permission or answer, and the page shows it apart from your own. What the session does with it goes by its own mode, so in Auto it acts on it without asking you.
 
 A message waits until the session is free. The sender gets the answer, or with `wait: false` hands the message over and goes on. Stopping the session also turns away what waits for it, and the line is lost if Interline is closed. A session that is doing something for another one cannot pass it on to a third, so messages do not go round in circles.
+
+### Finding sessions, and sub-sessions
+
+`sessions` gives every session on Interline's page with its id, title and description, so that one can find another and write to it with `ask`. The description is what you wrote in the menu with the people icon. Without that it is your last request and the start of the last answer. The list also has the folder, the CLI, whether the session is free, and whether it takes messages. It covers all sessions on the page, also those that take none.
+
+A session can be a part of another one. Open it from ย่อย at the top of a session, or move an open one there. A session on the page can also open one itself, with `ask` and `session: "new"`. That one gets the same mode, stays in the same project, and shows on the page like any other. The one that opened it can always write to it. Closing a session moves its parts up to where it was.
+
+Titles are the CLIs' own. Claude Code finds one for its sessions, and Codex is asked for one beside the conversation, which takes a small request of your plan each time. The name is kept in the CLI, so you see the same one in Claude Code's list and in Codex. A name you give yourself goes to the CLI as well. Interline takes over a name changed there when the session goes on here.
 
 ### AGY (Google's Antigravity)
 

@@ -42,9 +42,10 @@ impl Hosts {
     /// Whether what this session does now was asked by another session. It may not pass that on, or messages could go round for ever.
     pub fn is_guest(&self, id: &str) -> bool { self.all.lock().unwrap().get(id).is_some_and(|l| l.guest) }
 
-    fn takes(&self, id: &str) -> Result<Talk> {
+    /// `by` is the session that sends. One may always write to a session that it opened itself.
+    fn takes(&self, id: &str, by: Option<&str>) -> Result<Talk> {
         let t = self.get(id).map_err(|_| user("That session has been closed in Interline."))?;
-        if !t.letters { return Err(user(format!("The person has not opened the session \"{}\" to messages from other sessions. Ask them to switch on \"รับข้อความจาก session อื่น\" in that session, in the menu with the people icon under the message box.", t.title))); }
+        if !t.letters && (by.is_none() || t.opened_by.as_deref() != by) { return Err(user(format!("The person has not opened the session \"{}\" to messages from other sessions. Ask them to switch on \"รับข้อความจาก session อื่น\" in that session, in the menu with the people icon under the message box.", t.title))); }
         if t.away { return Err(user("That session is open in the CLI maker's own app at the moment, so Interline cannot send to it.")); }
         if let Some(at) = t.full.filter(|at| *at > now()) { return Err(user(format!("That session has used up its quota, which is back in {} minutes.", (at - now()) / 60_000 + 1))); }
         Ok(t)
@@ -69,10 +70,11 @@ impl Hosts {
         if let Err(e) = self.hand(id, Do::Send(text.into())) { self.over(id, Some(format!("{e:#}"))); return Err(e); }
         Ok(Some(begun))
     }
+    #[allow(clippy::too_many_arguments)]
     /// Sends one message, once the session is free, and with `wait` stays for the answer. `doing` hears how far it is, and `begun` that it has arrived.
     /// Whoever sent it may stop waiting. The session itself is the person's, so it goes on.
-    pub async fn letter(self: &Arc<Self>, id: &str, text: &str, wait: bool, doing: impl Fn(&str), begun: impl FnOnce(), stop: &CancellationToken) -> Result<String> {
-        self.takes(id)?;
+    pub async fn letter(self: &Arc<Self>, id: &str, by: Option<&str>, text: &str, wait: bool, doing: impl Fn(&str), begun: impl FnOnce(), stop: &CancellationToken) -> Result<String> {
+        self.takes(id, by)?;
         // What the person stopped stays stopped, and so does what stood in line behind it.
         let (line, stops) = { let all = self.all.lock().unwrap(); let l = all.get(id).ok_or_else(|| user("That session has been closed in Interline."))?; (l.line.clone(), l.stops) };
         let stopped = || user("The person stopped that session, so the message was not delivered.");
@@ -81,7 +83,7 @@ impl Hosts {
         let _mine = loop { tokio::select! { g = &mut turn => break g, () = stop.cancelled() => return Err(Stopped.into()), () = tokio::time::sleep(Duration::from_secs(1)) => doing("รอ session นั้นว่าง") } };
         self.bring(id).await?;
         let b = loop {
-            self.takes(id)?;
+            self.takes(id, by)?;
             if self.stops(id) != stops { return Err(stopped()); }
             self.read(id)?; // brings the earlier conversation in before the first new line
             if let Some(b) = self.begin(id, text)? { break b; }

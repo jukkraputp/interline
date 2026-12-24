@@ -11,7 +11,7 @@ use std::sync::Arc;
 use tokio::process::Command;
 
 // These wait for a person at a terminal, or move the session out of the run's worktree.
-const NEVER: &str = "AskUserQuestion,EnterPlanMode,ExitPlanMode,EnterWorktree,ExitWorktree,CronCreate,CronDelete,CronList,ScheduleWakeup,mcp__interline__ask,mcp__interline__playbook";
+const NEVER: &str = "AskUserQuestion,EnterPlanMode,ExitPlanMode,EnterWorktree,ExitWorktree,CronCreate,CronDelete,CronList,ScheduleWakeup,mcp__interline__ask,mcp__interline__playbook,mcp__interline__sessions";
 // Commands run freely inside the folder and without a way out of it, the same deal Codex gets.
 const SANDBOX: &str = r#"{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false}}"#;
 

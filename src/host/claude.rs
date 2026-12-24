@@ -21,6 +21,8 @@ struct Claude {
     asked_effort: String,
     /// How it works now, as far as it has said, and what it was asked to change to, by request.
     mode: Mode, asked_mode: Option<(String, Mode)>,
+    /// Whether it still has to be given a name, what it could be called after, and the question for one that is out.
+    nameless: bool, about: String, naming: Option<String>,
     /// What it does beside the conversation, the calls that began its subagents, and the commands of its latest steps.
     jobs: HashMap<String, Job>, waited: HashMap<String, Job>, calls: HashMap<String, String>, commands: std::collections::VecDeque<(String, String)>,
 }
@@ -40,9 +42,14 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
     if let Some(m) = &t.model { c.args(["--model", m]); }
     if let Some(e) = &t.effort { c.args(["--effort", e]); }
     c.args(["--prompt-suggestions", if suggest { "true" } else { "false" }]);
-    (c, Box::new(Claude { full: None, asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), asked_effort: String::new(), mode: t.mode, asked_mode: None, jobs: HashMap::new(), waited: HashMap::new(), calls: HashMap::new(), commands: Default::default() }))
+    (c, Box::new(Claude { full: None, asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), asked_effort: String::new(), mode: t.mode, asked_mode: None, nameless: t.naming == Some(Naming::Open), about: String::new(), naming: None, jobs: HashMap::new(), waited: HashMap::new(), calls: HashMap::new(), commands: Default::default() }))
 }
 impl Claude {
+    /// Claude Code finds the name itself, and keeps it for its own list as well.
+    fn find_name(&mut self, say: &Say) {
+        if self.naming.is_some() || self.about.is_empty() { return; }
+        self.naming = Some(control(say, &json!({ "subtype": "generate_session_title", "description": crate::proc::clip(&self.about, 4000), "persist": true })));
+    }
     /// It is asked and not assumed: the environment, or a rule for the whole company, can have the last word.
     fn ask_effort(&mut self, say: &Say) { self.asked_effort = control(say, &json!({ "subtype": "get_settings" })); }
     /// What it says about its subagents and the commands it left running.
@@ -111,7 +118,16 @@ fn control(say: &Say, request: &Value) -> String {
 
 impl Driver for Claude {
     fn begin(&mut self, say: &Say) { self.ask_effort(say); }
-    fn send(&mut self, text: &str, say: &Say) { say.send(&json!({ "type": "user", "message": { "role": "user", "content": text }, "parent_tool_use_id": null, "session_id": "" })); }
+    fn send(&mut self, text: &str, say: &Say) {
+        say.send(&json!({ "type": "user", "message": { "role": "user", "content": text }, "parent_tool_use_id": null, "session_id": "" }));
+        // A command says nothing about what the session is for.
+        if !text.starts_with('/') { self.about = super::letters::unwrap(text).map_or_else(|| text.into(), |(_, t)| t); }
+        if self.nameless { self.find_name(say); }
+    }
+    fn name(&mut self, title: &str, say: &Say) {
+        (self.nameless, self.naming) = (false, None);
+        control(say, &json!({ "subtype": "rename_session", "title": title }));
+    }
     fn stop(&mut self, say: &Say) { self.stopped = true; control(say, &json!({ "subtype": "interrupt" })); }
     fn mode(&mut self, m: Mode, say: &Say) { self.asked_mode = Some((control(say, &json!({ "subtype": "set_permission_mode", "mode": word(m) })), m)); }
     fn model(&mut self, m: &str, say: &Say) { let id = control(say, &json!({ "subtype": "set_model", "model": m })); self.wanted.insert(id, m.into()); self.ask_effort(say); }
@@ -143,6 +159,7 @@ impl Driver for Claude {
                 "init" => { let mut c = vec![Change::Native(text(&m["session_id"])), Change::Using(text(&m["model"]))]; c.extend(self.works_in(&m["permissionMode"])); c }
                 "task_started" | "task_progress" | "task_updated" | "task_notification" | "background_tasks_changed" => self.job(&m),
                 "compact_boundary" => vec![Change::Item(Item::note(&new_id(), "ย่อบทสนทนาก่อนหน้าแล้ว เพื่อให้มีที่ทำงานต่อ"))],
+                "session_title_changed" => vec![Change::Title(text(&m["title"]))],
                 "status" => self.works_in(&m["permissionMode"]),
                 // Such as that nothing can check what it does here, so it will be told no instead.
                 "informational" if self.mode == Mode::Auto => vec![Change::Item(Item::note(&new_id(), &text(&m["content"])))],
@@ -158,6 +175,11 @@ impl Driver for Claude {
             }
             "control_response" => {
                 let r = &m["response"];
+                if self.naming.take_if(|id| r["request_id"] == id.as_str()).is_some() {
+                    let Some(t) = r["response"]["title"].as_str().filter(|t| !t.trim().is_empty()) else { return vec![] };
+                    self.nameless = false;
+                    return vec![Change::Title(t.into())];
+                }
                 if let Some((_, to)) = self.asked_mode.take_if(|(id, _)| r["request_id"] == id.as_str()) {
                     if r["subtype"] == "error" { return vec![Change::Refused(self.mode, text(&r["error"]))]; }
                     self.mode = to;

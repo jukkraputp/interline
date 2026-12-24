@@ -356,10 +356,14 @@ section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.q
   .does summary, .switch, .jobs > summary { min-height: 44px; } .place > .picker > button { width: 44px; }
   /* The panel takes the width of the message box, wherever its button is. */
   .pop .option { min-height: 44px; }
-  .composer { position: relative; } .picker { position: static; } .pop { inset-inline: 8px; width: auto; } .head .picker { position: relative; } .head .pop { inset-inline: auto -52px; width: min(21rem, calc(100vw - 32px)); }
+  .composer { position: relative; } .picker { position: static; } .pop { inset-inline: 8px; width: auto; } .head .picker { position: relative; } .head .pop { inset-inline: auto 0; width: min(21rem, calc(100vw - 32px)); }
   .session { height: calc(100dvh - 52px); } .page { padding: 24px 16px 64px; } .home { padding-top: 32px; } .tabs { padding: 4px 16px 0; } .offline { margin-inline: 16px; }
-  .head { padding: 8px 16px; } .head .button-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .head button { width: 44px; padding: 0; } .head .name { width: fit-content; min-height: 44px; padding: 0 8px; } .head .name-field { height: 44px; } .view { padding: 24px 16px 16px; } .dock { padding: 0 8px 8px; }
+  .head { padding: 8px 16px; flex-wrap: wrap; } .head .what { flex: 1 0 100%; margin: 0; } .head .status { margin-inline-end: auto; } .head .button-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .head button { width: 44px; padding: 0; } .head .name { width: fit-content; min-height: 44px; padding: 0 8px; } .head .name-field { height: 44px; } .view { padding: 24px 16px 16px; } .dock { padding: 0 8px 8px; }
 }
+/* What a session is a part of, and what is a part of it. */
+.kin { list-style: none; margin: 0 -8px; padding: 0; } .kin a { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 8px; align-items: center; padding: 4px 8px; border-radius: 8px; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; } .kin a:hover { background: var(--sunk); } .kin small { display: block; } .kin .you { color: var(--you); }
+.head .pop section > .button { justify-self: start; margin-top: 8px; }
+.composer .pop textarea { border: 1px solid var(--rule); background: var(--card); padding: 8px 12px; max-height: 10rem; } .composer .pop textarea:hover { border-color: var(--edge); } .composer .pop textarea:focus-visible { outline: 2px solid var(--act); outline-offset: 1px; } .composer .pop .field { margin-top: 12px; } .under { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 /* Files, pictures and videos that a conversation names. */
 .file { display: inline; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--link); font: inherit; text-align: start; text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; overflow-wrap: anywhere; }
 .file:hover:not(:disabled) { text-decoration-color: currentColor; } .file:active:not(:disabled) { transform: none; }

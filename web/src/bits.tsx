@@ -55,7 +55,7 @@ export function Popover({ label, button, title, up, end, children }: { label: st
       const r = from.getBoundingClientRect(), wide = document.documentElement.clientWidth, under = innerHeight - r.bottom - 16, over = r.top - 16, want = p.offsetHeight;
       p.style.position = ''; p.style.maxHeight = max;
       const above = up ? want <= over || over >= under : want > under && over > under;
-      setFit((f) => { const n = { up: above, max: Math.max(160, Math.floor(above ? over : under)), back: end ? 0 : Math.max(0, Math.ceil(r.left + p.offsetWidth + 16 - wide)) }; return f?.up === n.up && f.max === n.max && f.back === n.back ? f : n; });
+      setFit((f) => { const n = { up: above, max: Math.max(160, Math.floor(above ? over : under)), back: end ? Math.max(0, Math.ceil(p.offsetWidth + 8 - r.right)) : Math.max(0, Math.ceil(r.left + p.offsetWidth + 16 - wide)) }; return f?.up === n.up && f.max === n.max && f.back === n.back ? f : n; });
     };
     measure();
     // What is inside may arrive later, such as a list of models.
@@ -72,7 +72,7 @@ export function Popover({ label, button, title, up, end, children }: { label: st
   return (
     <div className="picker" ref={box} onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.preventDefault(); close(); } }}>
       <button type="button" className="quiet" aria-expanded={open} aria-haspopup="dialog" aria-label={typeof button === 'string' ? `${label}: ${button}` : undefined} title={title} onClick={() => setOpen(!open)}>{button}</button>
-      {open && <div ref={pop} className={`pop${fit?.up ?? up ? ' up' : ''}${end ? ' end' : ''}`} style={fit ? { maxHeight: fit.max, marginInlineStart: -fit.back } : undefined} role="dialog" aria-label={label}>{children(close)}</div>}
+      {open && <div ref={pop} className={`pop${fit?.up ?? up ? ' up' : ''}${end ? ' end' : ''}`} style={fit ? { maxHeight: fit.max, [end ? 'marginInlineEnd' : 'marginInlineStart']: -fit.back } : undefined} role="dialog" aria-label={label}>{children(close)}</div>}
     </div>
   );
 }

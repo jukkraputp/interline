@@ -6,6 +6,7 @@ pub mod calls;
 mod claude;
 mod codex;
 pub mod history;
+pub mod directory;
 pub mod letters;
 pub mod line;
 pub mod models;
@@ -61,6 +62,8 @@ pub enum Change {
     Effort(Option<String>),
     /// What the person may want to say next.
     Suggest(String),
+    /// The name that the CLI has for it.
+    Title(String),
     /// It will not work this way: the mode it goes on in, and why.
     Refused(Mode, String),
     /// It would not change to another model: the one it stays with, and why.
@@ -94,6 +97,8 @@ trait Driver: Send {
     fn answer(&mut self, a: &Answer, say: &Say);
     /// Stops one job and leaves the rest of the session alone.
     fn stop_job(&mut self, id: &str, say: &Say);
+    /// Has the CLI keep this name.
+    fn name(&mut self, _title: &str, _say: &Say) {}
     fn line(&mut self, m: Value, say: &Say) -> Vec<Change>;
     /// What came of the last thing the person did, where that is known at once.
     fn late(&mut self) -> Vec<Change> { vec![] }
@@ -101,7 +106,7 @@ trait Driver: Send {
     fn gone(&self) -> bool { false }
 }
 
-enum Do { Send(String), Stop, Answer(Answer), Mode(Mode), Model(String), Effort(Option<String>), StopJob(String), Close }
+enum Do { Send(String), Stop, Answer(Answer), Mode(Mode), Model(String), Effort(Option<String>), StopJob(String), Name(String), Close }
 struct Live { talk: Talk, items: Option<VecDeque<Item>>, words: String, printed: HashMap<String, String>, /** The person has told it to stop. */ halted: bool, tx: Option<mpsc::UnboundedSender<Do>>,
     /// Another session asked for what it does now. How many turns have ended, how often the person stopped it, and the line of messages for it.
     guest: bool, turns: u64, stops: u64, line: Arc<tokio::sync::Mutex<()>> }
@@ -109,7 +114,7 @@ impl Live { fn new(talk: Talk, items: Option<VecDeque<Item>>) -> Live { Live { t
 pub struct Hosts { bridge: Arc<Bridge>, all: Mutex<HashMap<String, Live>> }
 
 #[derive(Deserialize)]
-pub struct NewTalk { pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub mode: Mode, #[serde(default)] pub model: Option<String>, #[serde(default)] pub effort: Option<String>, #[serde(default)] pub helpers: Option<Vec<String>> }
+pub struct NewTalk { pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub mode: Mode, #[serde(default)] pub model: Option<String>, #[serde(default)] pub effort: Option<String>, #[serde(default)] pub helpers: Option<Vec<String>>, #[serde(default)] pub parent: Option<String> }
 
 /// Where sessions that were given no folder work, each in one of its own. The page knows it by this name.
 const NO_FOLDER: &str = "no-folder";
@@ -169,6 +174,7 @@ impl Hosts {
         // Without a folder it gets an empty one of its own, so that it starts among nobody's files.
         let place = if n.folder.is_empty() { at(NO_FOLDER).join(new_id()) } else { PathBuf::from(&n.folder) };
         if !n.folder.is_empty() && !place.is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", n.folder))); }
+        if let Some(p) = &n.parent { self.get(p).map_err(|_| user("session หลักปิดไปแล้ว"))?; }
         let account = accounts::get_for(n.account.as_deref().unwrap_or(n.agent.id()), n.agent)?;
         accounts::ready(&account).await?;
         if n.folder.is_empty() { std::fs::create_dir_all(&place)?; }
@@ -176,6 +182,7 @@ impl Hosts {
         let helpers = n.helpers.clone();
         let id = self.add(&account, &folder.to_string_lossy(), &n.text, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty()), n.effort.filter(|e| !e.trim().is_empty())), None);
         if !n.folder.is_empty() { for f in [n.folder.as_str(), &folder.to_string_lossy()] { habits::note(f, account.agent, &account.id, &helpers); } }
+        if n.parent.is_some() { self.put_under(&id, n.parent)?; }
         self.send(&id, n.text)?;
         Ok(id)
     }
@@ -183,11 +190,13 @@ impl Hosts {
     pub fn fork(self: &Arc<Self>, native: &str) -> Result<String> {
         let n = self.bridge.sessions().into_iter().find(|n| n.id == native).ok_or_else(|| user("session นี้ปิดไปแล้ว หรือมองไม่เห็นแล้ว"))?;
         let a = accounts::full(&n.account)?;
-        Ok(self.add(&a, &n.folder, n.name.as_deref().or(n.asked.as_deref()).unwrap_or("แยกมาทำต่อ"), None, (Mode::Auto, None, None), Some(native.into())))
+        let id = self.add(&a, &n.folder, n.name.as_deref().or(n.asked.as_deref()).unwrap_or("แยกมาทำต่อ"), None, (Mode::Auto, None, None), Some(native.into()));
+        if n.name.is_some() { self.change(&id, |t| t.naming = Some(Naming::Mine)); self.save(); }
+        Ok(id)
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, letters: false, created_at: now(), last_at: now() };
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, letters: false, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
         self.all.lock().unwrap().insert(id.clone(), Live::new(talk, items));
@@ -258,14 +267,27 @@ impl Hosts {
             if let Some(m) = a.mode.filter(|_| a.yes) { t.mode = m; } });
         self.hand(id, Do::Answer(a))
     }
-    /// Its name on this page. The CLI's own record keeps the one it has.
-    pub fn rename(&self, id: &str, title: &str) -> Result<()> {
+    /// The name of a session, here and in the CLI's own app.
+    pub fn rename(self: &Arc<Self>, id: &str, title: &str) -> Result<()> {
         let title = headline(title, 100);
         if title.is_empty() { return Err(user("ชื่อว่างไม่ได้")); }
         self.get(id)?;
-        self.change(id, |t| t.title = title);
+        self.change(id, |t| (t.title, t.naming) = (title.clone(), Some(Naming::Mine)));
         self.save();
+        // Without a program the CLI hears of it with the next message.
+        let _ = self.hand(id, Do::Name(title));
         Ok(())
+    }
+    /// Takes over the name that the CLI has by now, such as one from its own app.
+    fn name_there(&self, a: &Account, id: &str) {
+        let Ok(t) = self.get(id) else { return };
+        if t.naming == Some(Naming::Mine) || t.fork_from.is_some() { return; }
+        if let Some(n) = t.native.as_ref().and_then(|n| crate::sessions::title(a, n, &t.folder)) { self.apply(id, Change::Title(n)); }
+        else if t.naming.is_none() {
+            // Until then the title was the first request, unless the person had given another.
+            let first = self.read(id).ok().and_then(|(i, _)| i.into_iter().find(|i| i.kind == ItemKind::User)).map(|i| headline(&i.text, 100));
+            self.change(id, |x| x.naming = Some(if first.as_ref() == Some(&x.title) { Naming::Open } else { Naming::Set }));
+        }
     }
     pub fn mode(self: &Arc<Self>, id: &str, m: Mode) -> Result<()> {
         self.get(id)?;
@@ -323,6 +345,9 @@ impl Hosts {
             // Its own folder goes with it when nothing was made there. This removes only an empty one.
             if at(NO_FOLDER).canonicalize().is_ok_and(|d| Path::new(&l.talk.folder).parent() == Some(&d)) { let _ = std::fs::remove_dir(&l.talk.folder); }
             if let Some(tx) = l.tx { let _ = tx.send(Do::Close); }
+            // What stood under it moves up to where it stood.
+            let below: Vec<String> = self.all.lock().unwrap().values().filter(|x| x.talk.parent.as_deref() == Some(id)).map(|x| x.talk.id.clone()).collect();
+            for b in below { self.change(&b, |t| t.parent.clone_from(&l.talk.parent)); }
         }
         self.save();
         self.bridge.repin(|m| if m.pins.iter().any(|p| p == id) { m.pin(id, false); });
@@ -376,6 +401,7 @@ impl Hosts {
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.items = None; }
         self.change(id, |t| t.away = false);
         self.save();
+        if let Ok(t) = self.get(id) && let Ok(a) = accounts::get(&t.account) { self.name_there(&a, id); }
         Ok(())
     }
     /// The line that opens the session in a terminal, after letting go of it here.
@@ -434,6 +460,10 @@ impl Hosts {
             Change::Effort(e) => if self.get(id).is_ok_and(|t| t.using_effort != e) { self.change(id, |t| t.using_effort = e); },
             // One that comes after the next message was sent is about a moment that has passed.
             Change::Suggest(s) => if let Some(s) = guess(&s) && self.get(id).is_ok_and(|t| t.state == TalkState::Idle) { self.change(id, |t| t.suggestion = Some(s)); },
+            Change::Title(n) => {
+                let n = headline(n.trim().trim_matches(['"', '“', '”', '`', '*']), 100);
+                if !n.is_empty() && self.get(id).is_ok_and(|t| t.naming != Some(Naming::Mine) && (t.title != n || t.naming != Some(Naming::Set))) { self.change(id, |t| (t.title, t.naming) = (n, Some(Naming::Set))); self.save(); }
+            }
             Change::Kept(m, why) => { self.change(id, |t| t.model = m); self.item(id, Item::note(&new_id(), &format!("เปลี่ยนโมเดลไม่ได้: {why}"))); self.save(); }
             Change::Full(at) => self.change(id, |t| t.full = Some(if at == 0 { now() + 30 * 60_000 } else { at })),
             Change::Done(why) => { self.over(id, why); self.save(); }
@@ -444,12 +474,13 @@ impl Hosts {
         let open: Vec<Item> = self.all.lock().unwrap().get(id).and_then(|l| Some((l, l.items.as_ref()?))).map(|(l, i)| i.iter().filter(|i| i.state == StepState::Running && !l.talk.jobs.iter().any(|j| j.running() && j.id == i.id)).cloned().collect()).unwrap_or_default();
         for i in open { self.item(id, Item { state: StepState::Failed, ..i }); }
         if let Ok(t) = self.get(id) { self.bridge.spend(&t.account); }
-        let (mut halted, mut asked, always) = (false, false, self.bridge.settings().go_on);
+        let (mut halted, mut asked, mut recent, always) = (false, false, String::new(), self.bridge.settings().go_on);
         if let Some(l) = self.all.lock().unwrap().get_mut(id) {
             l.words.clear();
             l.guest = false;
             halted = std::mem::take(&mut l.halted);
             asked = l.items.iter().flatten().rev().take_while(|i| i.kind != ItemKind::User).find(|i| i.kind == ItemKind::Text).is_some_and(|i| asks(&i.text));
+            recent = directory::gist(&l.talk.title, l.items.iter().flatten());
         }
         self.change(id, |t| {
             if why.is_none() { (t.full, t.go_on) = (None, None); }
@@ -458,6 +489,7 @@ impl Hosts {
                 // With something still running beside it, it comes back by itself.
                 else if t.jobs.iter().any(Job::running) { None } else { Some(Needs::Look) };
             t.state = TalkState::Idle; t.doing = None; t.pending.clear(); t.error = why; t.last_at = now();
+            if !recent.is_empty() { t.recent = recent; }
         });
         // Last, so that whoever waits for the end finds all of it.
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.turns += 1; }
@@ -493,6 +525,8 @@ impl Hosts {
         let account = accounts::get_for(&talk.account, talk.agent)?;
         accounts::ready(&account).await?;
         if !Path::new(&talk.folder).is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", talk.folder))); }
+        self.name_there(&account, id);
+        let talk = &Talk { naming: self.get(id)?.naming, ..talk.clone() };
         let suggest = !self.bridge.settings().skip_suggestions;
         let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest), Agent::Agy => acp::open(&account, talk) };
         cmd.env("INTERLINE_TALK", id);
@@ -535,6 +569,7 @@ impl Hosts {
                     Some(Do::Model(m)) => driver.model(&m, &say),
                     Some(Do::Effort(e)) => driver.effort(e.as_deref(), &say),
                     Some(Do::StopJob(j)) => driver.stop_job(&j, &say),
+                    Some(Do::Name(n)) => { driver.name(&n, &say); self.change(id, |t| t.naming = Some(Naming::Set)); self.save(); }
                     Some(Do::Close) | None => break Ok(None),
                 },
                 n = out.read_until(b'\n', &mut buf) => match n {
@@ -564,7 +599,9 @@ impl Hosts {
                             }
                             _ => {}
                         }
+                        let begun = matches!(c, Change::Native(_));
                         self.apply(id, c);
+                        if begun && let Ok(t) = self.get(id) && t.naming == Some(Naming::Mine) { driver.name(&t.title, &say); self.change(id, |t| t.naming = Some(Naming::Set)); self.save(); }
                     } } buf.clear(); }
                 },
                 () = tokio::time::sleep(QUIET), if self.get(id).is_ok_and(|t| t.state == TalkState::Idle && !t.jobs.iter().any(Job::running)) => break Ok(None),

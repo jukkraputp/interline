@@ -26,12 +26,16 @@ struct Codex {
     agents: HashMap<String, Job>, turns: HashMap<String, String>,
     /// Whether to guess the next message, and the question that is out about it.
     suggest: bool, guessing: Option<u64>,
+    /// Whether it still has to be given a name, the question for one that is out, and the last turn that ended, which it can be asked beside.
+    nameless: bool, naming: Option<u64>, ended: Value,
     /// While Codex's own review runs.
     reviewing: bool,
     /// What the turn was started with, and what a new thread needs, for when this one cannot be used by the account that is signed in now.
     last: String, account: Account, fresh: Value, carried: bool,
 }
-enum Sent { Init, Thread, Anew(Vec<Value>), Carried(String), Turn, Steer(String), Guess, Other }
+enum Sent { Init, Thread, Anew(Vec<Value>), Carried(String), Turn, Steer(String), Guess, Name, Other }
+/// Its own apps find a name in the same way: they ask a model, and then set it.
+const NAME: &str = "Name this conversation, so that the person can find it again in a long list. Give what it is about as a noun phrase of two to six words, in the language the person writes in. Keep names of files, functions and products as they are. Do not begin with a verb, and leave out words such as task or request. Answer with the name alone, on one line, without quotes or a full stop.";
 /// Codex can answer a question beside a thread without it becoming part of it. It has no words of its own for this one.
 const GUESS: &str = "Predict the next message this person will send you, the way they would type it: in the language they write in, in their own style, at most 12 words. If you asked them something or offered choices, give the answer they would most likely pick. If the work is done and one next step is obvious, such as running the tests or committing, give that. Never suggest something risky they have not asked for, thanks, or a question about you. Answer with that message alone, without quotes. If nothing is obvious, or something has just gone wrong, answer NONE.";
 
@@ -47,7 +51,7 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
         (None, Some(n)) => { p["threadId"] = json!(n); "thread/resume" }
         _ => "thread/start",
     };
-    (c, Box::new(Codex { full: None, folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None, reviewing: false, last: String::new(), account: a.clone(), fresh, carried: false }))
+    (c, Box::new(Codex { nameless: t.naming == Some(Naming::Open), naming: None, ended: Value::Null, full: None, folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None, reviewing: false, last: String::new(), account: a.clone(), fresh, carried: false }))
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
 fn input(t: &str) -> Value { json!([{ "type": "text", "text": t, "text_elements": [] }]) }
@@ -63,7 +67,7 @@ impl Codex {
     fn go(&mut self, say: &Say) {
         let Some(thread) = self.thread.clone() else { return };
         if self.turn.is_some() || self.queue.is_empty() { return; }
-        if let Some(id) = self.guessing.take() { self.ask(say, Sent::Other, "thread/sample/cancel", &json!({ "requestId": id })); }
+        for id in [self.guessing.take(), self.naming.take()].into_iter().flatten() { self.ask(say, Sent::Other, "thread/sample/cancel", &json!({ "requestId": id })); }
         // The CLI's own commands are calls of their own here, so each takes a turn for itself.
         if let Some((method, more)) = self.queue.front().and_then(|t| command(t)) {
             self.last = self.queue.pop_front().unwrap_or_default();
@@ -100,6 +104,17 @@ impl Codex {
         vec![Change::Item(Item::note(&new_id(), "บัญชีที่ล็อกอินอยู่ตอนนี้เปิดบันทึกการคิดของบัญชีเดิมไม่ได้ จึงพาบทสนทนามาทำต่อใน session ใหม่ของ Codex"))]
     }
     /// Asks what the person may say next, once there is something to go on from.
+    /// Asks for a name first where there is none, and then for what may come next.
+    fn after(&mut self, turn: Value, say: &Say) {
+        self.ended = turn;
+        if !self.nameless || !self.find_name(say) { let t = self.ended.clone(); self.wonder(&t, say); }
+    }
+    fn find_name(&mut self, say: &Say) -> bool {
+        let Some(th) = self.thread.clone().filter(|_| self.naming.is_none() && self.turn.is_none() && self.ended["status"] == "completed") else { return false };
+        self.ask(say, Sent::Name, "thread/sample", &json!({ "threadId": th, "expectedTurnId": self.ended["id"], "prompt": NAME, "effort": "low" }));
+        self.naming = Some(self.next);
+        true
+    }
     fn wonder(&mut self, turn: &Value, say: &Say) {
         let Some(th) = self.thread.clone().filter(|_| self.suggest && turn["status"] == "completed") else { return };
         self.ask(say, Sent::Guess, "thread/sample", &json!({ "threadId": th, "expectedTurnId": turn["id"], "prompt": GUESS, "effort": "low" }));
@@ -119,7 +134,10 @@ impl Codex {
                 let t = text(&m["result"]["thread"]["id"]);
                 self.thread = Some(t.clone());
                 self.go(say);
-                vec![Change::Native(t), Change::Using(text(&m["result"]["model"])), Change::Effort(m["result"]["reasoningEffort"].as_str().filter(|_| self.effort.is_none()).map(String::from))]
+                let mut c = vec![Change::Native(t)];
+                if let Some(n) = m["result"]["thread"]["name"].as_str().filter(|n| !n.is_empty()) { self.nameless = false; c.push(Change::Title(n.into())); }
+                c.extend([Change::Using(text(&m["result"]["model"])), Change::Effort(m["result"]["reasoningEffort"].as_str().filter(|_| self.effort.is_none()).map(String::from))]);
+                c
             }
             Some(Sent::Anew(items)) => {
                 if let Some(e) = failed { return vec![Change::Done(Some(e))]; }
@@ -131,6 +149,18 @@ impl Codex {
                 self.thread = Some(t);
                 self.go(say);
                 failed.map(|e| Change::Item(Item::note(&new_id(), &format!("พาบทสนทนาเดิมมาไม่ได้ Codex จึงจำเรื่องก่อนหน้านี้ไม่ได้: {e}")))).into_iter().collect()
+            }
+            Some(Sent::Name) => {
+                // One that was called off, because the person went on or gave a name, is of no use any more.
+                if self.naming.take_if(|n| *n == id).is_none() { return vec![]; }
+                let mut c = vec![];
+                if let Some(t) = m["result"]["text"].as_str().map(|t| crate::proc::headline(t.trim().trim_matches(['"', '“', '”', '`', '*', '.']), 80)).filter(|t| !t.is_empty()) {
+                    self.name(&t, say);
+                    c.push(Change::Title(t));
+                }
+                let t = self.ended.clone();
+                self.wonder(&t, say);
+                c
             }
             Some(Sent::Guess) => { self.guessing = None; m["result"]["text"].as_str().map(|t| Change::Suggest(t.into())).into_iter().collect() }
             Some(Sent::Turn) => match failed {
@@ -259,6 +289,10 @@ impl Driver for Codex {
     fn mode(&mut self, m: Mode, _: &Say) { self.mode = m; }
     fn model(&mut self, m: &str, _: &Say) { self.model = Some(m.into()); }
     fn effort(&mut self, e: Option<&str>, _: &Say) { self.effort = e.map(String::from); }
+    fn name(&mut self, title: &str, say: &Say) {
+        (self.nameless, self.naming) = (false, None);
+        if let Some(th) = self.thread.clone() { self.ask(say, Sent::Other, "thread/name/set", &json!({ "threadId": th, "name": title })); }
+    }
     fn stop_job(&mut self, id: &str, say: &Say) {
         if let Some(t) = self.turns.get(id) { let p = json!({ "threadId": id, "turnId": t }); self.ask(say, Sent::Other, "turn/interrupt", &p); }
         else if let (Some(p), Some(th)) = (self.processes.get(id), &self.thread) { let p = json!({ "threadId": th, "processId": p }); self.stopping.insert(id.into()); self.ask(say, Sent::Other, "thread/backgroundTerminals/terminate", &p); }
@@ -290,6 +324,7 @@ impl Driver for Codex {
             (Some("item/agentMessage/delta"), _) => vec![Change::Words(text(&p["delta"]))],
             (Some("serverRequest/resolved"), _) => { let id = p["requestId"].to_string(); self.asked.remove(&id); vec![Change::Unask(id)] }
             (Some("item/autoApprovalReview/completed"), _) if p["review"]["status"] != "approved" => vec![Change::Item(Item::note(&new_id(), &if p["review"]["status"] == "denied" { format!("ตัวตรวจของ Codex ไม่ให้ทำ {}", text(&p["review"]["rationale"])) } else { "ตัวตรวจของ Codex ไม่ตอบ จึงไม่ได้ทำ".into() }))],
+            (Some("thread/name/updated"), _) => p["threadName"].as_str().map(|n| Change::Title(n.into())).into_iter().collect(),
             (Some("guardianWarning"), _) => vec![Change::Item(Item::note(&new_id(), &text(&p["message"])))],
             (Some("error"), _) => { self.last_error = text(&p["error"]["message"]); vec![] }
             // Compacting does not say in its answer which turn it is.
@@ -309,7 +344,7 @@ impl Driver for Codex {
                 self.go(say);
                 let mut c = self.left_running();
                 if t["error"]["codexErrorInfo"] == "usageLimitExceeded" { c.push(Change::Full(self.full.unwrap_or(0))); }
-                if !more { c.push(Change::Done(why)); self.wonder(t, say); }
+                if !more { c.push(Change::Done(why)); self.after(t.clone(), say); }
                 c
             }
             _ => vec![],

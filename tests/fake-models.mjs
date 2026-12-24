@@ -6,7 +6,7 @@
 import http from 'node:http';
 
 export async function fakeModels() {
-  const calls = [], me = { calls, brain: () => ({ text: 'ok' }) };
+  const calls = [], me = { calls, brain: () => ({ text: 'ok' }), /** What a session is to be called. Asked for beside the work, so these are counted apart. */ name: () => '', named: 0 };
   let n = 0;
   const server = http.createServer((q, r) => {
     let b = '';
@@ -26,8 +26,9 @@ export async function fakeModels() {
           result: results.map((x) => (typeof x.content === 'string' ? x.content : (x.content ?? []).map((y) => y.text).join('\n'))).join('\n'), tools: (j.tools ?? []).map((t) => t.name), cwd: /Primary working directory: ([^\\\n"]+)/.exec(b)?.[1],
         };
         c.token = (q.headers.authorization ?? '').slice(7);
-        calls.push(c);
-        const a = await me.brain(c, id);
+        const naming = c.system.includes('You are naming a coding session');
+        if (naming) me.named += 1; else calls.push(c);
+        const a = naming ? { text: JSON.stringify({ title: me.name(c) }) } : await me.brain(c, id);
         if (a.signedOut) { r.writeHead(401, { 'content-type': 'application/json' }); return r.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'token no longer valid' } })); }
         if (a.full) { const at = String(a.full); r.writeHead(429, { 'content-type': 'application/json', 'anthropic-ratelimit-unified-status': 'rejected', 'anthropic-ratelimit-unified-reset': at, 'anthropic-ratelimit-unified-representative-claim': 'five_hour', 'anthropic-ratelimit-unified-5h-utilization': '1.0', 'anthropic-ratelimit-unified-5h-reset': at, 'anthropic-ratelimit-unified-5h-status': 'rejected' }); return r.end('{"type":"error","error":{"type":"rate_limit_error","message":"No more"}}'); }
         const block = a.call ? { type: 'tool_use', id: `toolu_${id}`, name: a.call[0], input: a.call[1] } : a.json ? { type: 'tool_use', id: `toolu_${id}`, name: 'StructuredOutput', input: a.json } : { type: 'text', text: a.text };
@@ -49,8 +50,9 @@ export async function fakeModels() {
           result: after ? (typeof last.output === 'string' ? last.output : last.output.map((o) => o.text).join('\n')) : '', tools: (j.tools ?? []).map((t) => t.name ?? t.type),
         };
         c.token = (q.headers.authorization ?? '').slice(7);
-        calls.push(c);
-        const a = await me.brain(c, id);
+        const naming = (c.prompt ?? '').startsWith('Name this conversation');
+        if (naming) me.named += 1; else calls.push(c);
+        const a = naming ? { text: me.name(c) } : await me.brain(c, id);
         if (a.signedOut) { r.writeHead(401, { 'content-type': 'application/json' }); return r.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'token no longer valid' } })); }
         if (a.full) { r.writeHead(429, { 'content-type': 'application/json', 'x-codex-primary-used-percent': '100', 'x-codex-primary-window-minutes': '300', 'x-codex-primary-reset-at': String(a.full) }); return r.end(JSON.stringify({ error: { type: 'usage_limit_reached', message: 'No more', plan_type: 'plus', resets_at: a.full } })); }
         const item = a.call ? { type: 'function_call', id: `fc_${id}`, call_id: `call_${id}`, name: a.call[0].split('__').pop(), ...(a.call[0].includes('__') ? { namespace: a.call[0].split('__').slice(0, -1).join('__') } : {}), arguments: JSON.stringify(a.call[1]) }

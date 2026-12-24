@@ -261,6 +261,17 @@ pub enum Mode { #[default] Ask, Edit, Auto, Plan }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TalkState { Working, Waiting, #[default] Idle }
+/// Where the title of a session stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Naming {
+    /// It is only the first thing that was asked. The CLI is to find a name.
+    Open,
+    /// The person gave it, and the CLI has not heard of it yet.
+    Mine,
+    /// The CLI and Interline have the same.
+    Set,
+}
 /// A session run from Interline's own page.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -304,6 +315,14 @@ pub struct Talk {
     #[serde(default)] pub go_on: Option<bool>,
     /// Whether other sessions may send it messages. Only the person switches this on.
     #[serde(default)] pub letters: bool,
+    /// What the person wrote about it for other sessions, and what it says of itself without that.
+    #[serde(default)] pub about: String,
+    #[serde(default)] pub recent: String,
+    /// None is one from before this was kept.
+    #[serde(default)] pub naming: Option<Naming>,
+    /// The session it stands under, and the one that opened it when that was not the person.
+    #[serde(default)] pub parent: Option<String>,
+    #[serde(default)] pub opened_by: Option<String>,
     pub created_at: u64,
     pub last_at: u64,
 }

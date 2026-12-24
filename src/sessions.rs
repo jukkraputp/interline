@@ -62,7 +62,7 @@ async fn claude(a: &Account, read: &mut Reader) -> Vec<Native> {
         let base = Path::new(folder).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
         let name = v["name"].as_str().filter(|n| !(n.len() == base.len() + 3 && n.to_lowercase().starts_with(&base)));
         Some(Native {
-            id: id.into(), agent: Agent::Claude, account: a.id.clone(), folder: folder.into(), name: name.map(|n| headline(n, 120)), asked: seen.asked, state,
+            id: id.into(), agent: Agent::Claude, account: a.id.clone(), folder: folder.into(), name: name.map(|n| headline(n, 120)).or(seen.title), asked: seen.asked, state,
             doing: if state == NativeState::Working { seen.doing } else { None }, waiting: v["waitingFor"].as_str().map(String::from),
             pid: v["pid"].as_u64().map(|p| p as u32), started_at: v["startedAt"].as_u64().unwrap_or(0), background: v["kind"] == "background", jobs: seen.jobs,
             needs: seen.last.and_then(|l| l.1).filter(|_| state == NativeState::Idle), said: seen.last.map_or(0, |l| l.0),
@@ -78,10 +78,11 @@ async fn codex(all: &[Account], read: &mut Reader) -> Vec<Native> {
     let mut c = proc::command(lsof, &HOME, &vec![]);
     c.args(["-w", "-n", "-P", "-F", "pn", "-c", "codex"]);
     let Ok(Ok(d)) = tokio::time::timeout(Duration::from_secs(8), proc::run(c, Keep::Head(4_000_000))).await else { return vec![] };
+    let names: HashMap<PathBuf, HashMap<String, String>> = homes.iter().filter_map(|(h, _)| h.parent()).map(|h| (h.into(), index(h))).collect();
     // Sessions that others started are their work, and are shown with them.
     let mut parts: Vec<(String, Job)> = vec![];
     let mut found: Vec<Native> = open_records(&d.out).into_iter().filter_map(|(pid, file)| {
-        let (_, a) = homes.iter().find(|(h, _)| file.starts_with(h))?;
+        let (h, a) = homes.iter().find(|(h, _)| file.starts_with(h))?;
         let seen = read.last(&file, codex_record);
         let head = first_line(&file).filter(|v| v["type"] == "session_meta")?;
         let m = &head["payload"];
@@ -94,7 +95,7 @@ async fn codex(all: &[Account], read: &mut Reader) -> Vec<Native> {
             return None;
         }
         Some(Native {
-            id: m["id"].as_str()?.into(), agent: Agent::Codex, account: a.id.clone(), folder: seen.folder.or_else(|| m["cwd"].as_str().map(String::from))?, name: None, asked: seen.asked,
+            id: m["id"].as_str()?.into(), agent: Agent::Codex, account: a.id.clone(), folder: seen.folder.or_else(|| m["cwd"].as_str().map(String::from))?, name: h.parent().and_then(|h| names.get(h)?.get(m["id"].as_str()?).cloned()), asked: seen.asked,
             state: if seen.working { NativeState::Working } else { NativeState::Idle }, doing: if seen.working { seen.doing } else { None }, waiting: None,
             pid: Some(pid), started_at, background: false, jobs: vec![],
             needs: seen.last.and_then(|l| l.1).filter(|_| !seen.working), said: seen.last.map_or(0, |l| l.0),
@@ -102,6 +103,25 @@ async fn codex(all: &[Account], read: &mut Reader) -> Vec<Native> {
     }).collect();
     for (parent, j) in parts { if let Some(n) = found.iter_mut().find(|n| n.id == parent) { n.jobs.push(j); } }
     found
+}
+/// The name in a record of Claude Code: the person's own before the one it found.
+fn given(rows: &[Value]) -> Option<String> {
+    let last = |kind: &str, key: &str| rows.iter().rev().find(|r| r["type"] == kind).and_then(|r| r[key].as_str()).and_then(|t| line(t, 120));
+    last("custom-title", "customTitle").or_else(|| last("ai-title", "aiTitle"))
+}
+/// The names that Codex keeps for its threads. The last line about one counts.
+fn index(home: &Path) -> HashMap<String, String> {
+    let f = home.join("session_index.jsonl");
+    let size = f.metadata().map_or(0, |m| m.len());
+    tail(&f, size, 4 << 20).unwrap_or_default().iter().filter_map(|r| Some((r["id"].as_str()?.to_string(), line(r["thread_name"].as_str()?, 120)?))).collect()
+}
+/// The name of a session in the CLI's own app, when it has one.
+pub fn title(a: &Account, id: &str, folder: &str) -> Option<String> {
+    match a.agent {
+        Agent::Claude => { let f = find_record(a, id, folder)?; let size = f.metadata().ok()?.len(); given(&tail(&f, size, TAIL)?) }
+        Agent::Codex => index(&accounts::home(a)).remove(id),
+        Agent::Agy => None,
+    }
 }
 /// Process and file, out of what `lsof -F pn` prints.
 fn open_records(out: &str) -> Vec<(u32, PathBuf)> {
@@ -115,7 +135,7 @@ fn open_records(out: &str) -> Vec<(u32, PathBuf)> {
 
 /// What the end of a record says.
 #[derive(Debug, Default, Clone, PartialEq)]
-struct Seen { asked: Option<String>, doing: Option<String>, working: bool, folder: Option<String>, jobs: Vec<Job>, /** Its last words of this turn, and whether they are an error. */ last: Option<(u64, Option<Needs>)> }
+struct Seen { /** The name it goes by in the CLI's own app. */ title: Option<String>, asked: Option<String>, doing: Option<String>, working: bool, folder: Option<String>, jobs: Vec<Job>, /** Its last words of this turn, and whether they are an error. */ last: Option<(u64, Option<Needs>)> }
 struct Read1 { size: u64, seen: Seen, used: bool }
 /// Reads a record again only when it has grown.
 #[derive(Default)]
@@ -126,7 +146,10 @@ impl Reader {
         if let Some(r) = self.0.get_mut(file) && r.size == size { r.used = true; return r.seen.clone(); }
         let mut seen = tail(file, size, TAIL).map(|t| parse(&t)).unwrap_or_default();
         // A long turn may have pushed the request out of the part that was read.
-        if let Some(old) = self.0.get(file) && seen.asked.is_none() { seen.asked.clone_from(&old.seen.asked); }
+        if let Some(old) = self.0.get(file) {
+            seen.asked = seen.asked.or_else(|| old.seen.asked.clone());
+            seen.title = seen.title.or_else(|| old.seen.title.clone());
+        }
         self.0.insert(file.into(), Read1 { size, seen: seen.clone(), used: true });
         seen
     }
@@ -215,6 +238,7 @@ fn claude_rows(rows: &[Value], side: bool) -> Seen {
     } }
     s.jobs = jobs.into_iter().map(|(_, j)| j).collect();
     let words = |t: &str, bad: bool| Some((trace(t), if bad { Some(Needs::Error) } else { asks(t).then_some(Needs::Answer) }));
+    s.title = given(rows);
     let mut open: Vec<(String, String)> = vec![];
     for r in rows.iter().filter(|r| (side || r["isSidechain"] != true) && r["isMeta"] != true) {
         let content = &r["message"]["content"];
@@ -278,6 +302,17 @@ pub fn act(name: &str, input: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn goes_by_the_name_that_the_cli_keeps() {
+        let ai = json!({ "type": "ai-title", "aiTitle": "Refund rounding" });
+        assert_eq!(claude_record(std::slice::from_ref(&ai)).title.as_deref(), Some("Refund rounding"));
+        assert_eq!(given(&[ai.clone(), json!({ "type": "custom-title", "customTitle": "ห้องคิว" }), ai]).as_deref(), Some("ห้องคิว"));
+        let home = std::env::temp_dir().join(format!("interline-index-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("session_index.jsonl"), "{\"id\":\"a\",\"thread_name\":\"One\"}\n{\"id\":\"a\",\"thread_name\":\"Two\"}\n").unwrap();
+        assert_eq!(index(&home).remove("a").as_deref(), Some("Two"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
     #[test]
     fn reads_what_claude_is_doing() {
         let mut rows = vec![

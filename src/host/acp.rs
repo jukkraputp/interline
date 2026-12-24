@@ -332,6 +332,7 @@ impl Driver for Acp {
                 match u["sessionUpdate"].as_str().unwrap_or_default() {
                     "available_commands_update" => { super::calls::learn(&self.account, &self.folder, &u["availableCommands"]); vec![] }
                     "config_option_update" if ours => { self.options = u["configOptions"].clone(); self.standing() }
+                    "session_info_update" if ours => u["title"].as_str().map(|t| Change::Title(t.into())).into_iter().collect(),
                     "current_mode_update" if ours && !self.setting => { let m = mode_of(&u["currentModeId"]); if m.is_some() && m != self.mode { self.mode = m; m.map(Change::Mode).into_iter().collect() } else { vec![] } }
                     // Before that, a session that is opened again may be told from its start.
                     _ if ours => self.told.update(u),

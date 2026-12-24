@@ -2,7 +2,7 @@
  * One conversation, with its line beside it. The line belongs to the session's own CLI. When a job goes
  * to a helper it leaves the line in the helper's colour and comes back, where it happened in the talk.
  */
-import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, ExternalLink, Eye, FilePen, FileText, Image, List, ListChecks, Pencil, Pin, PinOff, Plus, Search, Slash, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
+import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, ExternalLink, Eye, FilePen, FileText, Image, List, ListTree, ListChecks, Pencil, Pin, PinOff, Plus, Search, Slash, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { matches, token, useCalls } from './calls.ts';
 import type { Agent, Ask, Call, Item, Mode, Native, Needs, Pending, Talk } from './types.ts';
@@ -16,7 +16,7 @@ import { NEEDS, clock, standing } from './turn.ts';
 import { keepDraft, useDraft } from './draft.ts';
 import { back, level, newLine, outgoing, shown as points, space, toggle, type Edit } from './list.ts';
 import { Folder, Place, Shots, picture } from './Files.tsx';
-import { Action, Diff, Linked, Markdown, Popover, base, cliName, gist, ram, took } from './bits.tsx';
+import { Action, Diff, Linked, Markdown, Field, Popover, base, cliName, gist, ram, took } from './bits.tsx';
 
 /** As wide as the words it shows. A bare select is as wide as its longest option in Safari, and in the app. */
 export const ModePick = ({ value, onPick }: { value: Mode; onPick: (m: Mode) => void }) => <span className="fit"><span aria-hidden="true">{MODES.find(([k]) => k === value)?.[1]}</span><ChevronDown aria-hidden="true" className="chev" /><select aria-label="ทำได้แค่ไหนโดยไม่ต้องถาม" value={value} onChange={(e) => onPick(e.target.value as Mode)}>{MODES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></span>;
@@ -34,14 +34,34 @@ function Name({ title, rename }: { title: string; rename: ((title: string) => Pr
 }
 function Head({ id, agent, account, title, folder, state, jobs, children, rename }: { rename?: (title: string) => Promise<unknown>; id: string; agent: Agent; account: string; title: string; folder: string; state: Talk['state']; jobs: number; children?: ReactNode }) {
   const place = usePlace(), { state: app, fail } = useApp(), pinned = app.pins.includes(id);
+  const parent = app.talks.find((t) => t.id === app.talks.find((x) => x.id === id)?.parent);
   const [tone, say] = state === 'waiting' ? ['waiting', 'รอคุณ'] : state === 'working' ? ['running', 'กำลังทำ'] : jobs ? ['running', `เบื้องหลัง ${jobs} งาน`] : ['stopped', 'ว่าง'];
   return (
     <header className="head">
-      <div className="what"><Name key={id} title={title} rename={rename} /><small title={folder}>{place(agent, account, folder)}</small></div>
+      <div className="what"><Name key={id} title={title} rename={rename} /><small title={folder}>{place(agent, account, folder)}{parent && <> ย่อยของ <a href={`#/s/${parent.id}`}>{parent.title}</a></>}</small></div>
       <span className={`status s-${tone}`} role="status">{say}</span>
       <Action className="quiet" run={() => api('PUT', `pins/${id}`, { on: !pinned }).catch(fail)}>{pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}<span className="button-text">{pinned ? 'เลิกปักหมุด' : 'ปักหมุด'}</span></Action>
       {children}
     </header>
+  );
+}
+
+/** The sessions that are a part of this one, and what it is a part of itself. */
+function Family({ talk }: { talk: Talk }) {
+  const { state, fail } = useApp(), under = (id: string) => state.talks.filter((t) => t.parent === id), mine = under(talk.id);
+  const inside = (id: string): string[] => [id, ...under(id).flatMap((t) => inside(t.id))], not = inside(talk.id);
+  return (
+    <Popover label="session ย่อย" title="session ย่อย" end button={<><ListTree aria-hidden="true" /><span className={mine.length ? 'count' : 'button-text'}>{mine.length ? <><span className="button-text">ย่อย </span>{mine.length}</> : 'ย่อย'}</span></>}>{(close) => <>
+      <section>
+        <h3>session ย่อย</h3>
+        {mine.length ? <ul className="kin">{mine.map((t) => { const s = standing(t); return <li key={t.id}><a href={`#/s/${t.id}`} onClick={close}><i className={`bead c-${t.agent}${s === 'working' ? ' live' : ''}`} /><span>{t.title}<small className={s === 'waiting' ? 'you' : ''}>{s === 'waiting' ? 'รอคุณ' : s === 'working' ? 'กำลังทำ' : 'ว่าง'}</small></span></a></li>; })}</ul>
+          : <small>แยกงานส่วนหนึ่งไปทำในอีก session ได้ หรือสั่งให้ session นี้เปิดเอง</small>}
+        <a className="button" href={`#/home/${talk.id}`}><Plus aria-hidden="true" />เปิด session ย่อย</a>
+      </section>
+      <section>
+        <Field label="อยู่ใต้"><select value={state.talks.some((t) => t.id === talk.parent) ? talk.parent! : ''} onChange={(e) => void api('PUT', `talks/${talk.id}/parent`, { parent: e.target.value || null }).catch(fail)}><option value="">ไม่อยู่ใต้ session ไหน</option>{state.talks.filter((t) => !not.includes(t.id)).map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</select></Field>
+      </section>
+    </>}</Popover>
   );
 }
 
@@ -68,6 +88,7 @@ export function TalkPage({ id }: { id: string }) {
   return (
     <main className="session">
       <Head rename={(text) => api('PUT', `talks/${id}/title`, { text })} id={id} agent={talk.agent} account={talk.account} title={talk.title} folder={talk.folder} state={standing(talk)} jobs={running(talk.jobs)}>
+        <Family talk={talk} />
         <Elsewhere talk={talk} busy={busy} onTerminal={setLine} />
         {sure ? <Action className="danger" run={close}><X aria-hidden="true" /><span className="button-text">หยุดงานแล้วปิด</span></Action> : <button className="quiet" onClick={() => (busy ? setSure(true) : void close())}><X aria-hidden="true" /><span className="button-text">ปิด</span></button>}
       </Head>
@@ -268,7 +289,7 @@ function Dock({ talk }: { talk: Talk }) {
         <div className="row tools">
         <ModePick value={talk.mode} onPick={(mode) => { void api('PUT', `talks/${talk.id}/mode`, { mode }).catch(fail); }} />
         <ModelPick up account={talk.account} value={talk.model} using={talk.using} effort={talk.effort} usingEffort={talk.usingEffort} onPick={(m, e) => { if (m) void api('PUT', `talks/${talk.id}/model`, { model: m }).then(() => (e === talk.effort ? undefined : think(e))).catch(fail); }} onEffort={(e) => void think(e).catch(fail)} />
-        <AccountPick up letters={{ id: talk.id, on: talk.letters, set: (on) => { void api('PUT', `talks/${talk.id}/letters`, { on }).catch(fail); } }} agent={talk.agent} own={talk.account} helpers={talk.helpers} onHelpers={(helpers) => { void api('PUT', `talks/${talk.id}/helpers`, { helpers }).catch(fail); }} />
+        <AccountPick up letters={{ id: talk.id, on: talk.letters, set: (on) => { void api('PUT', `talks/${talk.id}/letters`, { on }).catch(fail); }, about: talk.about, recent: talk.recent, write: (text) => { void api('PUT', `talks/${talk.id}/about`, { text }).catch(fail); } }} agent={talk.agent} own={talk.account} helpers={talk.helpers} onHelpers={(helpers) => { void api('PUT', `talks/${talk.id}/helpers`, { helpers }).catch(fail); }} />
         </div>
         {busy && <Action run={stop}><Square aria-hidden="true" />หยุด <kbd>Esc</kbd></Action>}
         <button className="primary send" disabled={!text.trim()} aria-label="ส่ง"><ArrowUp aria-hidden="true" /></button>
@@ -362,10 +383,10 @@ function Decide({ p, talk, more, answer }: { p: Pending; talk: Talk; more: numbe
       <div className="row"><Action className="primary" run={() => answer({ yes: true, mode: 'edit' })}>เริ่มทำ แก้ไฟล์ได้เลย</Action><Action run={() => answer({ yes: true, mode: 'auto' })}>เริ่มทำแบบ Auto</Action><Action run={() => answer({ yes: true, mode: 'ask' })}>เริ่มทำ แต่ถามก่อน</Action></div>
     </section>
   );
-  const what = { command: 'ขอรันคำสั่ง', edit: `ขอแก้ ${short(p.title)}`, helper: room ? `ขอส่งข้อความถึง session "${room.title}"` : `ขอส่งงานให้ ${cliName(isAgent(p.title) ? p.title : other(talk.agent))}`, tool: `ขอใช้ ${p.title}` }[p.kind];
+  const what = { command: 'ขอรันคำสั่ง', edit: `ขอแก้ ${short(p.title)}`, helper: p.why === 'new' ? 'ขอเปิด session ย่อย' : room ? `ขอส่งข้อความถึง session "${room.title}"` : `ขอส่งงานให้ ${cliName(isAgent(p.title) ? p.title : other(talk.agent))}`, tool: `ขอใช้ ${p.title}` }[p.kind];
   return (
     <section className="decide" aria-label="คำขอรอคุณ">
-      <div><h2>{who} {what}{rest}</h2>{p.why && !room && !p.title.endsWith(p.why) && <small>{p.why}</small>}</div>
+      <div><h2>{who} {what}{rest}</h2>{p.why && !room && p.why !== 'new' && !p.title.endsWith(p.why) && <small>{p.why}</small>}</div>
       {p.kind === 'command' ? <pre className="box">{short(p.title)}</pre> : p.kind === 'edit' ? p.detail && <Diff text={p.detail} /> : p.detail && <pre className="box">{p.detail}</pre>}
       <div className="row">
         <Action className="primary" run={() => answer({ yes: true })}>อนุญาต</Action>
