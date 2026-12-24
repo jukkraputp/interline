@@ -13,6 +13,8 @@ pub enum Needs {
     Plan,
     /// It ended with an error.
     Error,
+    /// The plan's quota ran out.
+    Quota,
     /// Interline closed while it worked.
     Cut,
     /// It is done, and the person has not looked since.

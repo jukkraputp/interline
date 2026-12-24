@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { base, cliName, homeless } from './bits.tsx';
-import type { Account, Agent, Ask, Errand, Improve, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update, Reading } from './types.ts';
+import type { Habit, Account, Agent, Ask, Errand, Improve, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update, Reading } from './types.ts';
 
 export interface AppState {
+  /** By folder: the accounts work there used last. */ habits: Record<string, Habit>;
   home: string; userHome: string; mac: boolean; version: string; update: Update; improve: Improve; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; /** Sessions kept at the top, by the id in their address. */ pins: string[]; /** By account, once read. */ limits: Record<string, Reading>; talks: Talk[]; remotes: RemoteStatus[]; errands: Errand[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
   broken: { kind: string; id: string; source: string; error: string }[];
 }

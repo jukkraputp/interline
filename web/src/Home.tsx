@@ -28,9 +28,11 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
   const [models, setModels] = useState<Last['models']>(was.models ?? {});
   const [efforts, setEfforts] = useState<Last['efforts']>(was.efforts ?? {});
   const [account, setAccount] = useState('');
-  const [helpers, setHelpers] = useState<string[] | null>(null);
+  const [chosen, setHelpers] = useState<string[] | null | undefined>(undefined);
+  // Work in a folder goes on with the accounts it used there last, until others are picked.
+  const habit = state.habits[folder], helpers = chosen !== undefined ? chosen : habit?.helpers?.filter((id) => state.accounts.some((a) => a.id === id)) ?? null;
   const [busy, setBusy] = useState(false);
-  const mine = state.accounts.filter((a) => a.agent === agent), used = mine.find((a) => a.id === account) ?? mine.find((a) => a.id === was.accounts?.[agent]) ?? mine.find((a) => a.id === state.settings.accounts[agent]) ?? mine[0];
+  const mine = state.accounts.filter((a) => a.agent === agent), used = mine.find((a) => a.id === account) ?? mine.find((a) => a.id === habit?.accounts[agent]) ?? mine.find((a) => a.id === was.accounts?.[agent]) ?? mine.find((a) => a.id === state.settings.accounts[agent]) ?? mine[0];
   const { list } = useModels(used?.id);
   // One remembered from another account, or since retired, is not sent.
   const picked = models[agent] ?? null, model = picked && list && !list.some((m) => m.id === picked) ? null : picked, effort = kept(list, model, efforts[agent] ?? null);
@@ -48,8 +50,8 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
       <h1>session ใหม่</h1>
       <form className="composer" onSubmit={(e) => { e.preventDefault(); void go(); }}>
         <div className="row where">
-          <Picker folder={folder} onPick={setFolder} />
-          <AccountPick agent={agent} own={used?.id} helpers={helpers} onOwn={setAccount} onHelpers={setHelpers} />
+          <Picker folder={folder} onPick={(f) => { setFolder(f); if (state.habits[f]) { setAccount(''); setHelpers(undefined); } }} />
+          <AccountPick agent={agent} own={used?.id} helpers={helpers} onOwn={setAccount} onHelpers={setHelpers} note={habit && !account && chosen === undefined && habit.accounts[agent] === used?.id ? 'ตามที่ใช้กับโฟลเดอร์นี้ครั้งก่อน' : ''} />
         </div>
         <Words agent={agent} account={used?.id} folder={folder === NONE ? '' : folder} value={text} onChange={setText} onSend={() => void go()} rows={3} label="งานที่จะให้ทำ" placeholder={`ให้ ${cliName(agent)} ทำอะไร`} />
         <div className="row">

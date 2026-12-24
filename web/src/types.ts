@@ -111,7 +111,7 @@ export interface Ask {
 export interface Job { id: string; kind: 'command' | 'agent' | 'other'; name: string; about: string; who: string | null; state: 'running' | 'done' | 'failed' | 'stopped'; doing: string | null; steps: string[]; result: string; tokens: number; startedAt: number; endedAt: number | null; canStop: boolean }
 /** A session as its own CLI knows it, with the bridge or without. */
 /** Why a session that has stopped working is the person's to go on with. */
-export type Needs = 'answer' | 'plan' | 'error' | 'cut' | 'look';
+export type Needs = 'answer' | 'plan' | 'error' | 'quota' | 'cut' | 'look';
 export interface Native {
   id: string; agent: Agent; account: string; folder: string; name: string | null; asked: string | null; state: 'working' | 'waiting' | 'idle';
   doing: string | null; waiting: string | null; pid: number | null; startedAt: number; background: boolean; needs: Needs | null; jobs: Job[];
@@ -147,12 +147,13 @@ export interface Level { id: string; about: string }
 /** A session run from this page. */
 export interface Talk {
   id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; effort: string | null; usingEffort: string | null; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
-  pending: Pending[]; doing: string | null; pid: number | null; jobs: Job[]; /** Handed to the maker's own app, and going on there. */ away: boolean; suggestion: string | null; needs: Needs | null; error: string | null; createdAt: number; lastAt: number;
+  pending: Pending[]; doing: string | null; pid: number | null; jobs: Job[]; /** Handed to the maker's own app, and going on there. */ away: boolean; suggestion: string | null; needs: Needs | null; error: string | null; /** The quota ran out, and comes back then. */ full: number | null; /** Whether it goes on by itself then. null leaves that to the settings. */ goOn: boolean | null; createdAt: number; lastAt: number;
 }
 export interface Item { id: string; at: number; kind: 'user' | 'text' | 'step' | 'note'; text: string; tool: string; detail: string; output: string; state: 'running' | 'done' | 'failed' }
 export interface Remote { agent: Agent; account: string; path?: string | null; spawn: 'same-dir' | 'worktree' }
 export interface RemoteStatus extends Remote { key: string; state: 'starting' | 'on' | 'you' | 'retrying'; detail: string; url: string | null; need: 'terminal' | 'account' | 'update' | null }
-export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean; hideSessions: boolean; skipUpdates: boolean; skipSuggestions: boolean; hideBar: boolean }
+export interface Habit { accounts: Partial<Record<Agent, string>>; helpers: string[] | null }
+export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean; hideSessions: boolean; skipUpdates: boolean; skipSuggestions: boolean; goOn: boolean; hideBar: boolean }
 export interface Update { stage: 'idle' | 'checking' | 'building' | 'ready' | 'failed'; latest: string | null; tagged: string | null; checkedAt: number | null; detail: string; blocked: string | null }
 
 /** In MB. Zero means Interline works it out from this computer. */

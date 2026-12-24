@@ -5,7 +5,7 @@ import { LimitNote } from './Limits.tsx';
 import { Popover } from './bits.tsx';
 
 /** Whose quota a session uses: the account it runs on, and those it may call helpers on. `onOwn` is left out once it runs. */
-export function AccountPick({ agent, own, helpers, onOwn, onHelpers, up }: { agent: Agent; own: string | undefined; helpers: string[] | null; onOwn?: (id: string) => void; onHelpers: (h: string[] | null) => void; up?: boolean }) {
+export function AccountPick({ agent, own, helpers, onOwn, onHelpers, up, note }: { /** Why this account is the one that stands here. */ note?: string; agent: Agent; own: string | undefined; helpers: string[] | null; onOwn?: (id: string) => void; onHelpers: (h: string[] | null) => void; up?: boolean }) {
   const { state } = useApp();
   const mine = state.accounts.filter((a) => a.agent === agent), me = state.accounts.find((a) => a.id === own);
   // Unless something is picked here, a helper gets the account from the settings.
@@ -17,6 +17,7 @@ export function AccountPick({ agent, own, helpers, onOwn, onHelpers, up }: { age
     <Popover label="บัญชีของ session นี้" up={up ?? false} title="บัญชีของ session นี้" button={<><Users aria-hidden="true" /><span className="sr">บัญชี: </span>{onOwn || mine.length > 1 || helpers ? <span>{me?.label}{helpers && (none ? ', ไม่เรียกผู้ช่วย' : ', เลือกผู้ช่วยเอง')}</span> : <span className="sr">{me?.label}</span>}<ChevronDown aria-hidden="true" className="chev" /></>}>{() => <>
       <section>
         <h3>session นี้ใช้</h3>
+        {note && <small>{note}</small>}
         {onOwn ? mine.map((a) => <label key={a.id} className="option"><input type="radio" name="own" checked={own === a.id} onChange={() => onOwn(a.id)} /><span>{a.label}<LimitNote id={a.id} /></span></label>) : <p>{me?.label ?? own} {own && <LimitNote id={own} />} <small>เปลี่ยนไม่ได้หลังเริ่มแล้ว เพราะบทสนทนาอยู่ในบัญชีนี้</small></p>}
       </section>
       <section>

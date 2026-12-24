@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useApp } from './api.ts';
 import type { Limit, Reading } from './types.ts';
 
@@ -5,7 +6,7 @@ const NEAR = 90;
 export function span(minutes: number): string {
   return minutes === 300 ? '5 ชม.' : minutes === 10080 ? 'สัปดาห์นี้' : !minutes ? 'รอบนี้' : minutes % 1440 === 0 ? `${minutes / 1440} วัน` : `${Math.round(minutes / 60)} ชม.`;
 }
-function until(t: number): string {
+export function until(t: number): string {
   const m = Math.max(1, Math.round((t - Date.now()) / 60000)), h = Math.floor(m / 60), d = Math.floor(h / 24);
   return m < 60 ? `อีก ${m} นาที` : h < 24 ? `อีก ${h} ชม.${m % 60 ? ` ${m % 60} นาที` : ''}` : `อีก ${d} วัน${h % 24 ? ` ${h % 24} ชม.` : ''}`;
 }
@@ -40,8 +41,8 @@ export function LimitMeter({ account }: { account: string | undefined }) {
   return <a className="meter quotas" href="#/accounts">{cells.map(({ a, x, all }) => <span key={a.id + name(x)} className={`quota c-${a.agent}`} title={[a.label, ...all.map(say)].join('\n')}><small className={used(x) >= NEAR ? 'bad' : ''}><i className={`bead c-${a.agent}`} /><span className="sr">โควตา {a.label} </span>{span(x.minutes)} {Math.round(used(x))}%</small><Bar w={x} /></span>)}</a>;
 }
 /** Over the message box, only when a limit is near. */
-export function LimitWarning({ id }: { id: string }) {
+export function LimitWarning({ id, children }: { id: string; children?: ReactNode }) {
   const r = useApp().state.limits[id], w = r?.windows.filter((x) => used(x) >= NEAR).sort((a, b) => b.used - a.used)[0];
   if (!w) return null;
-  return <p className="near-limit" role="status"><b className="bad">{used(w) >= 100 ? 'โควตาหมด' : 'โควตาใกล้หมด'}</b> {say(w)}</p>;
+  return <p className="near-limit" role="status"><b className="bad">{used(w) >= 100 ? 'โควตาหมด' : 'โควตาใกล้หมด'}</b> {say(w)}{children}</p>;
 }

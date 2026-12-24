@@ -12,6 +12,8 @@ use std::path::Path;
 use tokio::process::Command;
 
 struct Claude {
+    /// When a quota that has just been refused comes back.
+    full: Option<u64>,
     asked: HashMap<String, Value>, stopped: bool,
     /// The model it was last known to take, and those asked for since, by request.
     model: Option<String>, wanted: HashMap<String, String>,
@@ -38,7 +40,7 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
     if let Some(m) = &t.model { c.args(["--model", m]); }
     if let Some(e) = &t.effort { c.args(["--effort", e]); }
     c.args(["--prompt-suggestions", if suggest { "true" } else { "false" }]);
-    (c, Box::new(Claude { asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), asked_effort: String::new(), mode: t.mode, asked_mode: None, jobs: HashMap::new(), waited: HashMap::new(), calls: HashMap::new(), commands: Default::default() }))
+    (c, Box::new(Claude { full: None, asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), asked_effort: String::new(), mode: t.mode, asked_mode: None, jobs: HashMap::new(), waited: HashMap::new(), calls: HashMap::new(), commands: Default::default() }))
 }
 impl Claude {
     /// It is asked and not assumed: the environment, or a rule for the whole company, can have the last word.
@@ -167,16 +169,19 @@ impl Driver for Claude {
                 self.model = Some(wanted);
                 vec![]
             }
+            "rate_limit_event" => { let r = &m["rate_limit_info"]; self.full = (r["status"] == "rejected").then(|| r["resetsAt"].as_u64().unwrap_or(0) * 1000); vec![] }
             "prompt_suggestion" => vec![Change::Suggest(text(&m["suggestion"]))],
             "control_cancel_request" => { let id = text(&m["request_id"]); self.asked.remove(&id); vec![Change::Unask(id)] }
             "result" => {
                 self.asked.clear();
                 let stopped = std::mem::take(&mut self.stopped);
                 let bad = (m["is_error"] == true || m["subtype"] != "success") && !stopped;
-                vec![Change::Done(bad.then(|| m["result"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| {
+                let mut c: Vec<Change> = self.full.take().filter(|_| bad).map(Change::Full).into_iter().collect();
+                c.push(Change::Done(bad.then(|| m["result"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| {
                     let e: Vec<_> = m["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
                     if e.is_empty() { format!("Claude Code หยุดด้วยสถานะ {}", text(&m["subtype"])) } else { e.join("\n") }
-                })))]
+                }))));
+                c
             }
             _ => vec![],
         }

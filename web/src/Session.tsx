@@ -3,16 +3,16 @@
  * to a helper it leaves the line in the helper's colour and comes back, where it happened in the talk.
  */
 import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, ExternalLink, Eye, FilePen, FileText, List, ListChecks, Pin, PinOff, Plus, Search, Slash, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { matches, token, useCalls } from './calls.ts';
 import type { Agent, Ask, Call, Item, Mode, Native, Needs, Pending, Talk } from './types.ts';
 import { AccountPick } from './AccountPick.tsx';
 import { Jobs, running, useHelpers } from './Jobs.tsx';
 import { ModelPick } from './Models.tsx';
-import { LimitWarning } from './Limits.tsx';
+import { LimitWarning, until } from './Limits.tsx';
 import { Questions } from './Questions.tsx';
 import { api, useApp, useTalk, usePlace } from './api.ts';
-import { NEEDS, standing } from './turn.ts';
+import { NEEDS, clock, standing } from './turn.ts';
 import { keepDraft, useDraft } from './draft.ts';
 import { back, level, newLine, outgoing, shown as points, space, toggle, type Edit } from './list.ts';
 import { Action, Diff, Linked, Markdown, Popover, cliName, gist, ram, took } from './bits.tsx';
@@ -62,7 +62,7 @@ export function TalkPage({ id }: { id: string }) {
         <Elsewhere talk={talk} busy={busy} onTerminal={setLine} />
         {sure ? <Action className="danger" run={close}><X aria-hidden="true" /><span className="button-text">หยุดงานแล้วปิด</span></Action> : <button className="quiet" onClick={() => (busy ? setSure(true) : void close())}><X aria-hidden="true" /><span className="button-text">ปิด</span></button>}
       </Head>
-      <Conversation agent={talk.agent} account={talk.account} folder={talk.folder} items={items} words={words} error={error} busy={talk.state === 'working'} waits={talk.state === 'waiting'} trouble={talk.error} mark={talk.pending[0]?.id} dock={<><Jobs jobs={talk.jobs} helpers={helpers} talk={id} agent={talk.agent} />{away ? <Away talk={talk} /> : <Dock key={id} talk={talk} />}</>} />
+      <Conversation live agent={talk.agent} account={talk.account} folder={talk.folder} items={items} words={words} error={error} busy={talk.state === 'working'} waits={talk.state === 'waiting'} trouble={talk.full ? null : talk.error} mark={talk.pending[0]?.id} dock={<><Jobs jobs={talk.jobs} helpers={helpers} talk={id} agent={talk.agent} />{away ? <Away talk={talk} /> : <Dock key={id} talk={talk} />}</>} />
     </main>
   );
 }
@@ -123,7 +123,7 @@ export function NativePage({ id }: { id: string }) {
 type Block = { kind: 'one'; item: Item } | { kind: 'steps'; items: Item[] } | { kind: 'ask'; item: Item; ask: Ask | undefined };
 /** Whether the person spoke last, so that what follows begins the agent's side. */
 const said = (b: Block | undefined) => !b || (b.kind === 'one' && b.item.kind === 'user');
-function Conversation({ agent, account, folder, items, words, error, busy, waits, trouble, mark, dock }: { agent: Agent; account: string; folder: string; items: Item[] | null; words: string; error: string; busy: boolean; waits: boolean; trouble: string | null; mark: string | undefined; dock: ReactNode }) {
+function Conversation({ agent, account, folder, items, words, error, busy, waits, trouble, mark, dock, live }: { live?: boolean; agent: Agent; account: string; folder: string; items: Item[] | null; words: string; error: string; busy: boolean; waits: boolean; trouble: string | null; mark: string | undefined; dock: ReactNode }) {
   const { state } = useApp();
   const view = useRef<HTMLDivElement>(null), stuck = useRef(true);
   const [away, setAway] = useState(false);
@@ -142,23 +142,44 @@ function Conversation({ agent, account, folder, items, words, error, busy, waits
     } else if (item.kind === 'step') { if (last?.kind === 'steps') last.items.push(item); else blocks.push({ kind: 'steps', items: [item] }); }
     else blocks.push({ kind: 'one', item });
   }
-  const at = items?.at(-1), thinking = busy && !words && !(at?.kind === 'step' && at.state === 'running');
+  const at = items?.at(-1), step = at?.kind === 'step' && at.state === 'running' ? at : null;
+  // A helper at work moves on its own line, so the talk has nothing of its own to show then.
+  const now = !busy || step?.tool === 'ask' ? null : words ? 'กำลังเขียนคำตอบ' : step ? NOW[step.tool] ?? NOW.tool! : 'กำลังคิด';
   return <>
     <div className="view" ref={view} tabIndex={0} role="log" aria-label="บทสนทนา" onScroll={(e) => { const v = e.currentTarget; stuck.current = v.scrollHeight - v.scrollTop - v.clientHeight < 80; setAway(!stuck.current); }}>
       {error && <p className="alert" role="alert">{error}</p>}
       {!items && !error && <p className="empty">กำลังเปิดบทสนทนา</p>}
       {items && !items.length && !busy && !trouble && <p className="empty">ยังไม่มีบทสนทนาที่อ่านได้</p>}
-      <ol className={`talk c-${agent}`}>
+      <ol className={`talk c-${agent}${busy ? ' on' : ''}`}>
         {blocks.map((b, n) => { const mine = b.kind === 'one' && b.item.kind === 'user', opens = !mine && b.kind !== 'ask' && said(blocks[n - 1]); return b.kind === 'steps' ? <li key={b.items[0]!.id} className={opens ? 'opens' : ''}>{opens && <i className="node" />}<Steps items={b.items} folder={folder} waits={waits} /></li>
           : b.kind === 'ask' ? <Branch key={b.item.id} item={b.item} ask={b.ask} me={agent} />
           : <li key={b.item.id} className={mine ? 'mine' : opens ? 'opens' : ''}>{opens && <i className="node" />}{b.item.kind === 'user' ? <><p className="said"><span className="sr">คุณ: </span><Linked text={points(b.item.text)} /></p></> : b.item.kind === 'note' ? <p className="note"><Linked text={b.item.text} /></p> : <Markdown text={b.item.text} />}</li>; })}
         {words && <li className={said(blocks.at(-1)) ? 'opens' : ''}>{said(blocks.at(-1)) && <i className="node" />}<Markdown text={words} /></li>}
-        {thinking && <li className={`live${said(blocks.at(-1)) ? ' opens' : ''}`}><i className="node live" /><p className="note" role="status">กำลังคิด</p></li>}
+        {now && <Now say={now} first={!words && said(blocks.at(-1))} since={live ? items?.findLast((i) => i.kind === 'user')?.at : undefined} mark={`${items?.length}${words.length}`} />}
         {trouble && <li><p className="alert" role="alert"><Linked text={trouble} /></p></li>}
       </ol>
     </div>
     <div className="dock">{away && <button className="down" onClick={down}><ArrowDown aria-hidden="true" />ลงไปล่าสุด</button>}{dock}</div>
   </>;
+}
+
+const NOW: Record<string, string> = { command: 'กำลังรันคำสั่ง', edit: 'กำลังแก้ไฟล์', read: 'กำลังอ่านไฟล์', search: 'กำลังค้น', plan: 'กำลังเขียนแผน', tool: 'กำลังใช้เครื่องมือ' };
+/** Where the work is right now. A light runs down the line to it, over as much of this answer as there is. */
+function Now({ say, first, since, mark }: { say: string; first: boolean; since: number | undefined; mark: string }) {
+  const me = useRef<HTMLLIElement>(null), [way, setWay] = useState(0), [, tick] = useState(0);
+  useLayoutEffect(() => {
+    const li = me.current;
+    let from = li?.previousElementSibling as HTMLElement | null;
+    while (from && !from.classList.contains('opens') && !from.previousElementSibling?.classList.contains('mine') && from.previousElementSibling) from = from.previousElementSibling as HTMLElement;
+    // In steps, so that it does not start over with every word.
+    setWay(first || !li || !from ? 0 : Math.min(320, Math.floor(Math.max(0, li.offsetTop - from.offsetTop - 14) / 40) * 40));
+  }, [first, mark]);
+  useEffect(() => { if (!since) return; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [since]);
+  const gone = since ? Date.now() - since : 0;
+  return <li ref={me} className={`live${first ? ' opens' : ''}`}>
+    {way > 0 && <span className="run" aria-hidden="true" style={{ height: way, '--way': `${way}px`, '--time': `${Math.max(1.2, way / 160)}s` } as CSSProperties}><i /></span>}
+    <i className="node live" /><p className="note"><span role="status">{say}</span>{gone >= 2000 && <span className="gone" aria-hidden="true"> {took(0, gone)}</span>}</p>
+  </li>;
 }
 
 const DOES: Record<string, [LucideIcon, string]> = { command: [Terminal, 'รัน'], edit: [FilePen, 'แก้'], read: [FileText, 'อ่าน'], search: [Search, 'ค้น'], plan: [ListChecks, 'เสนอ'], question: [CircleHelp, 'ถามคุณ'], tool: [Wrench, 'ใช้'] };
@@ -189,7 +210,7 @@ function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent
   const over = !live && (item.state === 'failed' || ask?.status === 'failed' || ask?.status === 'stopped');
   return (
     <li className={`branch-out${live ? ' away' : ''}`}>
-      <span className={`way c-${agent}${live ? ' live' : ''}`} aria-hidden="true"><svg><defs><linearGradient id={`${hue}a`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="home-end" /><stop offset="1" className="away-end" /></linearGradient></defs><path d="M1.5 0C1.5 20 25.5 16 25.5 36" stroke={`url(#${hue}a)`} /></svg><i />{!live && <svg><defs><linearGradient id={`${hue}b`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="away-end" /><stop offset="1" className="home-end" /></linearGradient></defs><path d="M25.5 0C25.5 20 1.5 16 1.5 36" stroke={`url(#${hue}b)`} /></svg>}</span>
+      <span className={`way c-${agent}${live ? ' live' : ''}`} aria-hidden="true"><svg><defs><linearGradient id={`${hue}a`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="home-end" /><stop offset="1" className="away-end" /></linearGradient></defs><path d="M1.5 0C1.5 20 25.5 16 25.5 36" stroke={`url(#${hue}a)`} />{live && <path className="flow" pathLength={100} d="M1.5 0C1.5 20 25.5 16 25.5 36" />}</svg><i />{!live && <svg><defs><linearGradient id={`${hue}b`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="away-end" /><stop offset="1" className="home-end" /></linearGradient></defs><path d="M25.5 0C25.5 20 1.5 16 1.5 36" stroke={`url(#${hue}b)`} /></svg>}</span>
       <i className={`node c-${agent}${live ? ' live' : ' full'}`} />
       <div>
         <p><b>{cliName(agent)}</b> มาช่วย{role && <> ในบทบาท {role}</>}{pass !== null && !live && <> <span className={`status s-${pass ? 'done' : 'failed'}`}>{pass ? 'ผ่าน' : 'ไม่ผ่าน'}</span></>}</p>
@@ -206,7 +227,8 @@ function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent
 }
 
 function Dock({ talk }: { talk: Talk }) {
-  const { fail } = useApp();
+  const { state, fail } = useApp(), goesOn = talk.goOn ?? state.settings.goOn;
+  const goOn = (on: boolean) => api('PUT', `talks/${talk.id}/go-on`, { on }).catch(fail);
   const [text, setText] = useDraft(talk.id);
   const p = talk.pending[0], busy = talk.state !== 'idle';
   const answer = (more: object) => api('POST', `talks/${talk.id}/answer`, { id: p!.id, ...more }).catch(fail);
@@ -221,8 +243,9 @@ function Dock({ talk }: { talk: Talk }) {
     (p ? api('POST', `talks/${talk.id}/answer`, { id: p.id, yes: false, note: outgoing(t) }) : api('POST', `talks/${talk.id}/send`, { text: outgoing(t) })).catch((e) => { setText(t); fail(e); });
   };
   return <>
-    <LimitWarning id={talk.account} />
-    {!busy && talk.needs && talk.needs !== 'look' && <Left why={talk.needs} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />}
+    {talk.full && !busy ? <Quota at={talk.full} on={goesOn} set={goOn} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />
+      : <LimitWarning id={talk.account}>{busy && <> <Action className="quiet inline" run={() => goOn(!goesOn)}>{goesOn ? 'จะทำต่อเองเมื่อรีเซ็ต กดเพื่อยกเลิก' : 'ถ้าหมด ให้ทำต่อเองเมื่อรีเซ็ต'}</Action></>}</LimitWarning>}
+    {!busy && !talk.full && talk.needs && talk.needs !== 'look' && <Left why={talk.needs} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />}
     {p && <Decide key={p.id} p={p} talk={talk} more={talk.pending.length - 1} answer={answer} />}
     <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
       <Words up agent={talk.agent} account={talk.account} folder={talk.folder} guess={!busy && !p ? talk.suggestion : null} value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={p ? (p.kind === 'plan' ? 'บอกว่าอยากให้ปรับแผนตรงไหน' : p.kind === 'question' ? 'หรือไม่ตอบ แล้วบอกอย่างอื่นแทน' : 'ไม่อนุญาต และบอกว่าให้ทำอะไรแทน') : busy ? 'บอกเพิ่มระหว่างที่ทำอยู่' : talk.forkFrom ? 'บอกว่าจะให้ทำอะไรต่อจากบทสนทนานี้' : 'สั่งต่อ'} />
@@ -237,6 +260,14 @@ function Dock({ talk }: { talk: Talk }) {
       </div>
     </form>
   </>;
+}
+/** The quota is used up. The session can go on by itself once it is back, on the same account. */
+function Quota({ at, on, set, done }: { at: number; on: boolean; set: (on: boolean) => Promise<unknown>; done: () => Promise<unknown> }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 30_000); return () => clearInterval(t); }, []);
+  const back = `${clock(at)}${at > Date.now() ? ` (${until(at)})` : ''}`;
+  return <div className="left wraps"><span role="status">{on ? <><b>จะทำต่อเอง</b> หลังโควตารีเซ็ต {back}</> : <><b className="you">โควตาหมด</b> รีเซ็ต {back}</>}</span>
+    <span className="row">{on ? <Action className="quiet" run={() => set(false)}>ยกเลิก</Action> : <><Action className="quiet" run={done}>ไม่ต้องทำต่อแล้ว</Action><Action run={() => set(true)}>ทำต่อเองเมื่อรีเซ็ต</Action></>}</span></div>;
 }
 /** Says that the next move is the person's, and lets them say that there is none. */
 function Left({ why, done }: { why: Needs; done: () => Promise<unknown> }) {

@@ -24,7 +24,7 @@ fn waits(t: &Talk) -> Option<&'static str> {
     if t.away { return None; }
     match (t.state, t.needs) {
         (TalkState::Waiting, _) => Some("รอคำตอบจากคุณ"),
-        (TalkState::Idle, Some(n)) => Some(match n { Needs::Answer => "ถามคุณไว้", Needs::Plan => "เสนอแผนให้ดู", Needs::Error => "หยุดเพราะมีปัญหา", Needs::Cut => "หยุดกลางทาง", Needs::Look => "เสร็จแล้ว ยังไม่ได้ดู" }),
+        (TalkState::Idle, Some(n)) => Some(match n { Needs::Answer => "ถามคุณไว้", Needs::Plan => "เสนอแผนให้ดู", Needs::Quota => "โควตาหมด", Needs::Error => "หยุดเพราะมีปัญหา", Needs::Cut => "หยุดกลางทาง", Needs::Look => "เสร็จแล้ว ยังไม่ได้ดู" }),
         _ => None,
     }
 }

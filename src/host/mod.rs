@@ -13,6 +13,7 @@ use crate::accounts;
 use crate::agents::{Say, writer};
 use crate::bridge::{Bridge, Hosted, new_id, now};
 use crate::error::user;
+use crate::habits;
 use crate::paths::{HOME, at, write_atomic};
 use crate::proc::{self, clip, headline};
 use crate::types::*;
@@ -29,6 +30,9 @@ use tokio::sync::mpsc;
 /// How long a session may sit still before its program is closed.
 const QUIET: Duration = Duration::from_secs(600);
 const ITEMS_KEPT: usize = 600;
+const DAY: u64 = 24 * 3_600_000;
+/// Said for the person, and shown as said, when a session goes on after its quota ran out.
+const GO_ON: &str = "ทำต่อจากที่ค้างไว้ (Interline ส่งให้เองหลังโควตารีเซ็ต)";
 const TALKS_KEPT: usize = 40;
 
 /// What a line from a CLI means for the session.
@@ -57,6 +61,8 @@ pub enum Change {
     Refused(Mode, String),
     /// It would not change to another model: the one it stays with, and why.
     Kept(Option<String>, String),
+    /// The quota is used up until then, in ms. Zero when it was not said. The end of the turn follows.
+    Full(u64),
     Done(Option<String>),
 }
 /// What the person decided about a `Pending`.
@@ -144,7 +150,9 @@ impl Hosts {
         accounts::ready(&account).await?;
         if n.folder.is_empty() { std::fs::create_dir_all(&place)?; }
         let folder = place.canonicalize()?;
+        let helpers = n.helpers.clone();
         let id = self.add(&account, &folder.to_string_lossy(), &n.text, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty()), n.effort.filter(|e| !e.trim().is_empty())), None);
+        if !n.folder.is_empty() { for f in [n.folder.as_str(), &folder.to_string_lossy()] { habits::note(f, account.agent, &account.id, &helpers); } }
         self.send(&id, n.text)?;
         Ok(id)
     }
@@ -156,7 +164,7 @@ impl Hosts {
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, created_at: now(), last_at: now() };
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
         self.all.lock().unwrap().insert(id.clone(), Live { talk, items, words: String::new(), printed: HashMap::new(), halted: false, tx: None });
@@ -186,9 +194,29 @@ impl Hosts {
         self.back(id)?;
         self.read(id)?; // brings the earlier conversation in before the first new line
         self.item(id, Item::user(&text));
-        self.change(id, |t| { t.state = TalkState::Working; t.error = None; t.needs = None; t.suggestion = None; });
+        self.change(id, |t| { t.state = TalkState::Working; t.error = None; t.needs = None; t.suggestion = None; t.full = None; });
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.halted = false; }
         self.hand(id, Do::Send(text))
+    }
+    /// Whether a session goes on by itself when its quota is back. It stays on the same account.
+    pub fn go_on(&self, id: &str, on: bool) -> Result<()> {
+        self.get(id)?;
+        self.change(id, |t| { t.go_on = Some(on); if t.full.is_some() && t.state == TalkState::Idle { t.needs = (!on).then_some(Needs::Quota); } });
+        self.save();
+        Ok(())
+    }
+    /// Starts those whose quota is back again, one at a time.
+    pub async fn wait_for_quota(self: Arc<Self>) {
+        let grace = std::env::var("INTERLINE_GRACE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(60_000u64);
+        loop {
+            tokio::time::sleep(Duration::from_millis(grace.min(10_000))).await;
+            let always = self.bridge.settings().go_on;
+            let due = self.list().into_iter().filter(|t| t.state == TalkState::Idle && !t.away && t.go_on.unwrap_or(always)).filter_map(|t| Some((t.full?, t.id))).filter(|(at, _)| at + grace <= now()).min();
+            let Some((at, id)) = due else { continue };
+            // After days the person may have moved on, so it is theirs to say again.
+            if now() - at > DAY { let _ = self.go_on(&id, false); continue; }
+            if let Err(e) = self.send(&id, GO_ON.into()) { self.over(&id, Some(format!("{e:#}"))); self.change(&id, |t| { t.full = None; t.needs = Some(Needs::Error); }); }
+        }
     }
     pub fn stop(self: &Arc<Self>, id: &str) -> Result<()> {
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.halted = true; }
@@ -196,7 +224,7 @@ impl Hosts {
     }
     /// The person has looked at what it did, or, with `all`, says that nothing is left to do about it.
     pub fn seen(&self, id: &str, all: bool) -> Result<()> {
-        if self.get(id)?.needs.is_some_and(|n| all || n == Needs::Look) { self.change(id, |t| t.needs = None); self.save(); }
+        if self.get(id)?.needs.is_some_and(|n| all || n == Needs::Look) { self.change(id, |t| { t.needs = None; if all { t.full = None; } }); self.save(); }
         Ok(())
     }
     pub fn answer(self: &Arc<Self>, id: &str, a: Answer) -> Result<()> {
@@ -231,7 +259,8 @@ impl Hosts {
         Ok(crate::remote::plain(String::from_utf8_lossy(&b).trim_start_matches('\u{fffd}')))
     }
     pub fn helpers(&self, id: &str, h: Option<Vec<String>>) -> Result<()> {
-        self.get(id)?;
+        let t = self.get(id)?;
+        if !Path::new(&t.folder).starts_with(at(NO_FOLDER)) { habits::note(&t.folder, t.agent, &t.account, &h); }
         self.change(id, |t| t.helpers = h);
         self.save();
         Ok(())
@@ -372,6 +401,7 @@ impl Hosts {
             // One that comes after the next message was sent is about a moment that has passed.
             Change::Suggest(s) => if let Some(s) = guess(&s) && self.get(id).is_ok_and(|t| t.state == TalkState::Idle) { self.change(id, |t| t.suggestion = Some(s)); },
             Change::Kept(m, why) => { self.change(id, |t| t.model = m); self.item(id, Item::note(&new_id(), &format!("เปลี่ยนโมเดลไม่ได้: {why}"))); self.save(); }
+            Change::Full(at) => self.change(id, |t| t.full = Some(if at == 0 { now() + 30 * 60_000 } else { at })),
             Change::Done(why) => { self.over(id, why); self.save(); }
         }
     }
@@ -380,14 +410,15 @@ impl Hosts {
         let open: Vec<Item> = self.all.lock().unwrap().get(id).and_then(|l| Some((l, l.items.as_ref()?))).map(|(l, i)| i.iter().filter(|i| i.state == StepState::Running && !l.talk.jobs.iter().any(|j| j.running() && j.id == i.id)).cloned().collect()).unwrap_or_default();
         for i in open { self.item(id, Item { state: StepState::Failed, ..i }); }
         if let Ok(t) = self.get(id) { self.bridge.spend(&t.account); }
-        let (mut halted, mut asked) = (false, false);
+        let (mut halted, mut asked, always) = (false, false, self.bridge.settings().go_on);
         if let Some(l) = self.all.lock().unwrap().get_mut(id) {
             l.words.clear();
             halted = std::mem::take(&mut l.halted);
             asked = l.items.iter().flatten().rev().take_while(|i| i.kind != ItemKind::User).find(|i| i.kind == ItemKind::Text).is_some_and(|i| asks(&i.text));
         }
         self.change(id, |t| {
-            t.needs = if why.is_some() { Some(Needs::Error) } else if halted { None } else if asked { Some(Needs::Answer) }
+            if why.is_none() { (t.full, t.go_on) = (None, None); }
+            t.needs = if t.full.is_some() { (!t.go_on.unwrap_or(always)).then_some(Needs::Quota) } else if why.is_some() { Some(Needs::Error) } else if halted { None } else if asked { Some(Needs::Answer) }
                 else if t.mode == Mode::Plan && t.agent == Agent::Codex { Some(Needs::Plan) }
                 // With something still running beside it, it comes back by itself.
                 else if t.jobs.iter().any(Job::running) { None } else { Some(Needs::Look) };

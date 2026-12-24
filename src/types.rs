@@ -296,6 +296,10 @@ pub struct Talk {
     #[serde(default)] pub needs: Option<Needs>,
     /// Why the last turn ended early.
     #[serde(default)] pub error: Option<String>,
+    /// The quota ran out in the last turn, and this is when it comes back.
+    #[serde(default)] pub full: Option<u64>,
+    /// Whether it goes on by itself then. None leaves that to the settings.
+    #[serde(default)] pub go_on: Option<bool>,
     pub created_at: u64,
     pub last_at: u64,
 }
@@ -384,6 +388,8 @@ pub struct Settings {
     pub skip_updates: bool,
     /// Do not have a CLI guess the next message after each turn.
     pub skip_suggestions: bool,
+    /// Let every session that ran out of quota go on by itself once it is back.
+    pub go_on: bool,
     /// Keep the Mac app out of the menu bar.
     pub hide_bar: bool,
 }

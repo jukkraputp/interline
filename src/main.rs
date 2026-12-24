@@ -7,6 +7,7 @@ mod errand;
 mod error;
 mod found;
 mod git;
+mod habits;
 mod glance;
 mod host;
 mod improve;
@@ -163,6 +164,7 @@ async fn serve_on(listener: tokio::net::TcpListener, up: impl FnOnce(&str)) -> R
     let all = Arc::new(http::All { errands: errand::Errands::new(bridge.clone(), remotes.clone()), remotes, hosts: host::Hosts::new(bridge.clone()), updates: update::Updates::new(bridge.clone()), limits: limits::Limits::new(bridge.clone()), improve: improve::Improve::new(bridge.clone()), bridge });
     tokio::spawn(all.updates.clone().watch());
     tokio::spawn(all.limits.clone().watch());
+    tokio::spawn(all.hosts.clone().wait_for_quota());
     let url = format!("http://127.0.0.1:{port}");
     let app = http::router(all.clone(), port);
     up(&url);

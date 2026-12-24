@@ -193,6 +193,43 @@ it('AGY helps once it is added: reviews, edits in the folder, and nothing else',
   await api('DELETE', 'accounts/agy', {}, at); assert.deepEqual(await names(), ['claude', 'codex']);
 });
 
+it('out of quota: a session waits, and goes on by itself on the same account when told to', async (t) => {
+  const dir = mkdtempSync(join(base, 'quota-')), day = Date.now() + 9e7, b64 = (x) => Buffer.from(JSON.stringify(x)).toString('base64url');
+  mkdirSync(join(dir, '.claude')); mkdirSync(join(dir, '.codex'));
+  writeFileSync(join(dir, '.claude/.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'sk-ant-oat01-fake', refreshToken: 'x', expiresAt: day, scopes: ['user:inference', 'user:profile'], subscriptionType: 'max' } }));
+  const jwt = `${b64({ alg: 'none' })}.${b64({ email: 'a@b.c', exp: day, 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus', chatgpt_account_id: 'acc', chatgpt_user_id: 'u' } })}.x`;
+  writeFileSync(join(dir, '.codex/auth.json'), JSON.stringify({ auth_mode: 'chatgpt', OPENAI_API_KEY: null, tokens: { id_token: jwt, access_token: jwt, refresh_token: 'r', account_id: 'acc' }, last_refresh: new Date().toISOString() }));
+  writeFileSync(join(dir, '.codex/config.toml'), `chatgpt_base_url = "${models.url}/backend-api/"\nmodel = "mock"\nmodel_provider = "m"\n[model_providers.m]\nname = "m"\nbase_url = "${models.url}/v1"\nwire_api = "responses"\nrequires_openai_auth = true\n`);
+  const [p, at] = await start({ INTERLINE_HOME: join(dir, 'home'), HOME: dir, CLAUDE_CONFIG_DIR: undefined, CODEX_HOME: undefined, ANTHROPIC_API_KEY: undefined, INTERLINE_GRACE_MS: '200' });
+  t.after(() => quit(p));
+  const state = () => api('GET', 'state', undefined, at), one = async (id) => (await state()).talks.find((x) => x.id === id), quiet = (id) => eventually(async () => { const x = await one(id); return x.state === 'idle' && x; }, 'the turn ends');
+  await api('PUT', 'settings', { ...(await state()).settings, skipSuggestions: true }, at);
+  for (const agent of ['claude', 'codex']) {
+    let until = Math.floor(Date.now() / 1000) + 3600;
+    models.calls.length = 0; models.brain = () => (until * 1000 > Date.now() ? { full: until } : { text: 'WENT-ON' });
+    const { id } = await api('POST', 'talks', { agent, folder: repo, text: 'long work', mode: 'ask' }, at);
+    let x = await quiet(id);
+    assert.deepEqual([x.needs, x.full, x.goOn], ['quota', until * 1000, null], `${agent}: ${x.error}`);
+    await api('PUT', `talks/${id}/go-on`, { on: true }, at);
+    x = await one(id); assert.equal(x.needs, null, 'it is no longer the person who is waited for');
+    const asked = models.calls.length; await wait(1200); assert.equal(models.calls.length, asked, 'nothing is tried before the time');
+    // Runs out once more, for a few seconds this time, and goes on after them without another word.
+    until = Math.floor(Date.now() / 1000) + 4;
+    await api('POST', `talks/${id}/send`, { text: 'try now' }, at);
+    x = await quiet(id); assert.deepEqual([x.full, x.goOn, x.needs], [until * 1000, true, null]);
+    x = await eventually(async () => { const y = await one(id); return y.full === null && y.state === 'idle' && y; }, 'it goes on');
+    assert.ok(Date.now() >= until * 1000); assert.deepEqual([x.goOn, x.needs, x.account], [null, 'look', agent]);
+    const { items } = await api('GET', `talks/${id}`, undefined, at);
+    assert.match(items.filter((i) => i.kind === 'user').at(-1).text, /^ทำต่อจากที่ค้างไว้/); assert.match(items.at(-1).text, /WENT-ON/);
+  }
+  // The person says that nothing is left to do about it.
+  models.brain = () => ({ full: Math.floor(Date.now() / 1000) + 3600 });
+  const { id } = await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'more', mode: 'ask', helpers: ['claude'] }, at); await quiet(id);
+  await api('POST', `talks/${id}/seen`, { all: true }, at); const x = await one(id); assert.deepEqual([x.needs, x.full], [null, null]);
+  // What a folder used last is remembered for the next session in it.
+  const { habits } = await state(); assert.deepEqual([habits[realpathSync(repo)].helpers, habits[realpathSync(repo)].accounts], [['claude'], { claude: 'claude', codex: 'codex' }]);
+});
+
 it('the same helper can be asked again', async () => {
   models.brain = () => ({ text: 'fine' });
   const c = client('claude');

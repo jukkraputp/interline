@@ -26,6 +26,10 @@ export function About() {
         <label className="check"><input type="checkbox" checked={!settings.skipUpdates} onChange={(e) => { void api('PUT', 'settings', { ...settings, skipUpdates: !e.target.checked }).catch(fail); }} /><span>เช็กเองวันละครั้ง <small>ถาม GitHub ว่ามีเวอร์ชันใหม่ไหม ไม่ส่งข้อมูลอื่น</small></span></label>
       </section>
       <section className="entry">
+        <div><h2>เมื่อโควตาหมด</h2><p className="muted">session จะหยุดรอ คุณเปิดให้ทำต่อเองทีละ session ได้เหนือช่องพิมพ์ หรือเปิดไว้ทุก session ที่นี่</p></div>
+        <label className="check"><input type="checkbox" checked={settings.goOn} onChange={(e) => { void api('PUT', 'settings', { ...settings, goOn: e.target.checked }).catch(fail); }} /><span>ทำต่อเองทุก session เมื่อโควตารีเซ็ต <small>ใช้บัญชีเดิม ไม่สลับบัญชี Interline ต้องเปิดอยู่ ถ้า Mac หลับจะทำต่อเมื่อตื่น</small></span></label>
+      </section>
+      <section className="entry">
         <div><h2>ข้อความที่แนะนำ</h2><p className="muted">เมื่อทำเสร็จแต่ละรอบ ช่องพิมพ์จะแนะนำสิ่งที่คุณอาจพูดต่อ กด Tab เพื่อใช้</p></div>
         <label className="check"><input type="checkbox" checked={!settings.skipSuggestions} onChange={(e) => { void api('PUT', 'settings', { ...settings, skipSuggestions: !e.target.checked }).catch(fail); }} /><span>แนะนำข้อความถัดไป <small>ให้ CLI คิดเพิ่มหนึ่งครั้งหลังจบแต่ละรอบ จึงใช้โควตาเพิ่ม มีผลเมื่อ session เริ่มโปรแกรมใหม่</small></span></label>
       </section>

@@ -1,5 +1,6 @@
 /** Stands in for the Anthropic and OpenAI APIs, so the real CLIs can be driven without an account.
- *  `brain` decides every reply: { text }, { text, call } for Claude, { json } for a structured answer, or { call: [name, input] }. */
+ *  `brain` decides every reply: { text }, { text, call } for Claude, { json } for a structured answer, or { call: [name, input] }.
+ *  { full: seconds } says that the plan's quota is used up until then. */
 import http from 'node:http';
 
 export async function fakeModels() {
@@ -24,6 +25,7 @@ export async function fakeModels() {
         };
         calls.push(c);
         const a = await me.brain(c, id);
+        if (a.full) { const at = String(a.full); r.writeHead(429, { 'content-type': 'application/json', 'anthropic-ratelimit-unified-status': 'rejected', 'anthropic-ratelimit-unified-reset': at, 'anthropic-ratelimit-unified-representative-claim': 'five_hour', 'anthropic-ratelimit-unified-5h-utilization': '1.0', 'anthropic-ratelimit-unified-5h-reset': at, 'anthropic-ratelimit-unified-5h-status': 'rejected' }); return r.end('{"type":"error","error":{"type":"rate_limit_error","message":"No more"}}'); }
         const block = a.call ? { type: 'tool_use', id: `toolu_${id}`, name: a.call[0], input: a.call[1] } : a.json ? { type: 'tool_use', id: `toolu_${id}`, name: 'StructuredOutput', input: a.json } : { type: 'text', text: a.text };
         const text = block.type === 'text';
         const lead = a.call && a.text ? [{ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: a.text } }, { type: 'content_block_stop', index: 0 }] : [], at = lead.length ? 1 : 0;
@@ -44,11 +46,14 @@ export async function fakeModels() {
         };
         calls.push(c);
         const a = await me.brain(c, id);
+        if (a.full) { r.writeHead(429, { 'content-type': 'application/json', 'x-codex-primary-used-percent': '100', 'x-codex-primary-window-minutes': '300', 'x-codex-primary-reset-at': String(a.full) }); return r.end(JSON.stringify({ error: { type: 'usage_limit_reached', message: 'No more', plan_type: 'plus', resets_at: a.full } })); }
         const item = a.call ? { type: 'function_call', id: `fc_${id}`, call_id: `call_${id}`, name: a.call[0].split('__').pop(), ...(a.call[0].includes('__') ? { namespace: a.call[0].split('__').slice(0, -1).join('__') } : {}), arguments: JSON.stringify(a.call[1]) }
           : { type: 'message', id: `msg_${id}`, role: 'assistant', content: [{ type: 'output_text', text: a.json ? JSON.stringify(a.json) : a.text }] };
         return sse([{ type: 'response.created', response: { id: `resp_${id}` } }, { type: 'response.output_item.done', output_index: 0, item },
           { type: 'response.completed', response: { id: `resp_${id}`, usage: { input_tokens: 11, input_tokens_details: { cached_tokens: 0 }, output_tokens: 5, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 16 } } }]);
       }
+      // Signed in with ChatGPT, Codex also asks after the plan and its apps. There is nothing to say about those.
+      if (q.url.includes('/backend-api/')) { r.writeHead(200, { 'content-type': 'application/json' }); return r.end('{}'); }
       r.writeHead(200, { 'content-type': 'application/json' });
       r.end('{"input_tokens":1,"data":[],"models":[]}');
     });

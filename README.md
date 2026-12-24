@@ -2,7 +2,7 @@
 
 [ภาษาไทย](README.th.md)
 
-A bridge between Claude Code and Codex on your own computer. Run sessions of either one from Interline's page, or keep using their own apps (the Claude app or ChatGPT on your phone, the web, or a terminal). Any of those sessions can call the other one in to help.
+A meta-harness that bridges Claude Code and Codex on your own computer: it has no agent of its own, and runs the official CLIs you already use. Run sessions of either one from Interline's page, or keep using their own apps (the Claude app or ChatGPT on your phone, the web, or a terminal). Any of those sessions can call the other one in to help.
 
 The name comes from airline interline agreements: you keep one carrier's ticket and still connect onto another's flight.
 
@@ -97,7 +97,7 @@ New sessions start in Auto, and Interline remembers the mode you last picked. Au
 
 Type `/` to call a skill, an agent or a command, or press the slash button. The list comes from the CLI itself, for the account and folder of the session, and each is called the way that CLI does it: `/name` and `@agent-name` in Claude Code, `$name` in Codex, which also has `/compact` and `/review` here. `@` lists only the agents.
 
-The people icon next to it sets the accounts for this session: the one it runs on, which stays the same once it has started, and those it may call helpers on. With none picked it does everything itself. A playbook cannot go past this.
+The people icon next to it sets the accounts for this session: the one it runs on, which stays the same once it has started, and those it may call helpers on. With none picked it does everything itself. A playbook cannot go past this. A new session in a folder starts with the accounts that the last one there used.
 
 When a session needs you, the command, the change, the question or the plan appears above the message box. Type instead of pressing a button to say no and what to do instead. "For this session" lasts only that long and is not written to your project's settings. A message sent while it works reaches it at the next step. Esc stops it.
 
@@ -146,6 +146,8 @@ The app uses the account it is signed in to, so the quota is that account's. Cla
 ### Plan limits
 
 The sidebar shows how much of the five-hour and weekly limits is used, for the account of the open session or else the usual one of each CLI. The page บัญชี has every limit with the time it resets, the account menu shows them beside each name, and a line over the message box says when 90% is reached. Interline asks the account's own CLI, which asks its maker. No message is sent, so it costs no quota. It asks every ten minutes while a page is open, and sooner after the account has been used. API keys have no such limits, and an OAuth token may not be allowed to read them. Claude Code calls its part experimental, so it may stop working after an upgrade. Nothing switches accounts by itself when a limit is reached.
+
+When a session runs out of quota it stops, and the bar over the message box says when the quota is back. Press ทำต่อเองเมื่อรีเซ็ต and it goes on a minute after that, on the same account, with a message that says Interline sent it. While it still works you can say so beforehand, and a setting on the page แอพและอัปเดต does it for every session (off by default). Interline has to be running. If the computer sleeps, the session goes on when it wakes, and after a day it asks you instead.
 
 ### Work in the background
 

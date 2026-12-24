@@ -11,6 +11,8 @@ use std::path::Path;
 use tokio::process::Command;
 
 struct Codex {
+    /// When the quota that is used up comes back.
+    full: Option<u64>,
     folder: String, mode: Mode, model: Option<String>, effort: Option<String>, open: (&'static str, Value),
     thread: Option<String>, turn: Option<String>,
     /// Messages that wait for the thread, or for a turn that would not take them.
@@ -42,7 +44,7 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
         (None, Some(n)) => { p["threadId"] = json!(n); "thread/resume" }
         _ => "thread/start",
     };
-    (c, Box::new(Codex { folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None, reviewing: false }))
+    (c, Box::new(Codex { full: None, folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None, reviewing: false }))
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
 fn input(t: &str) -> Value { json!([{ "type": "text", "text": t, "text_elements": [] }]) }
@@ -262,6 +264,11 @@ impl Driver for Codex {
             (Some("error"), _) => { self.last_error = text(&p["error"]["message"]); vec![] }
             // Compacting does not say in its answer which turn it is.
             (Some("turn/started"), _) => { if self.turn.as_deref() == Some("") { self.turn = Some(text(&p["turn"]["id"])); } vec![] }
+            (Some("account/rateLimits/updated"), _) => {
+                // The last of the windows that are used up is the one to wait for.
+                self.full = ["primary", "secondary"].iter().map(|k| &p["rateLimits"][*k]).filter(|w| w["usedPercent"].as_f64().is_some_and(|u| u >= 100.0)).filter_map(|w| w["resetsAt"].as_u64()).max().map(|t| t * 1000);
+                vec![]
+            }
             (Some("turn/completed"), _) => {
                 self.reviewing = false;
                 self.turn = None;
@@ -270,6 +277,7 @@ impl Driver for Codex {
                 let more = !self.queue.is_empty();
                 self.go(say);
                 let mut c = self.left_running();
+                if t["error"]["codexErrorInfo"] == "usageLimitExceeded" { c.push(Change::Full(self.full.unwrap_or(0))); }
                 if !more { c.push(Change::Done(why)); self.wonder(t, say); }
                 c
             }
