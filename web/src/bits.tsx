@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Agent } from './types.ts';
 
 export function ago(t: number): string {
@@ -28,10 +28,30 @@ export const tokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100
 export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return <label className="field"><span className="label">{label}</span>{children}{hint && <span className="hint">{hint}</span>}</label>;
 }
-/** A quiet button with a panel. It closes on a choice, on Escape and on a press anywhere else. */
+/** A quiet button with a panel. It closes on a choice, on Escape and on a press anywhere else.
+ *  The panel stays inside the window: it opens to the side with room, and scrolls when neither has enough. */
 export function Popover({ label, button, title, up, end, children }: { label: string; button: ReactNode; title?: string; up?: boolean; end?: boolean; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null), pop = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState<{ up: boolean; max: number; back: number } | null>(null);
+  useLayoutEffect(() => {
+    const p = pop.current, from = p?.offsetParent;
+    if (!open || !p || !from) { setFit(null); return; }
+    const measure = () => {
+      // Taken out of the page while it is measured, or its own height would bring in a scroll bar and move everything.
+      const max = p.style.maxHeight;
+      p.style.position = 'fixed'; p.style.maxHeight = 'none';
+      const r = from.getBoundingClientRect(), wide = document.documentElement.clientWidth, under = innerHeight - r.bottom - 16, over = r.top - 16, want = p.offsetHeight;
+      p.style.position = ''; p.style.maxHeight = max;
+      const above = up ? want <= over || over >= under : want > under && over > under;
+      setFit((f) => { const n = { up: above, max: Math.max(160, Math.floor(above ? over : under)), back: end ? 0 : Math.max(0, Math.ceil(r.left + p.offsetWidth + 16 - wide)) }; return f?.up === n.up && f.max === n.max && f.back === n.back ? f : n; });
+    };
+    measure();
+    // What is inside may arrive later, such as a list of models.
+    const seen = new MutationObserver(measure); seen.observe(p, { childList: true, subtree: true });
+    addEventListener('resize', measure);
+    return () => { seen.disconnect(); removeEventListener('resize', measure); };
+  }, [open, up, end]);
   const close = () => { setOpen(false); box.current?.querySelector('button')?.focus(); };
   useEffect(() => {
     if (!open) return;
@@ -41,7 +61,7 @@ export function Popover({ label, button, title, up, end, children }: { label: st
   return (
     <div className="picker" ref={box} onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.preventDefault(); close(); } }}>
       <button type="button" className="quiet" aria-expanded={open} aria-haspopup="dialog" aria-label={typeof button === 'string' ? `${label}: ${button}` : undefined} title={title} onClick={() => setOpen(!open)}>{button}</button>
-      {open && <div className={`pop${up ? ' up' : ''}${end ? ' end' : ''}`} role="dialog" aria-label={label}>{children(close)}</div>}
+      {open && <div ref={pop} className={`pop${fit?.up ?? up ? ' up' : ''}${end ? ' end' : ''}`} style={fit ? { maxHeight: fit.max, marginInlineStart: -fit.back } : undefined} role="dialog" aria-label={label}>{children(close)}</div>}
     </div>
   );
 }
