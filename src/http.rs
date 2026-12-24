@@ -6,6 +6,8 @@ use crate::memory::Settings;
 use crate::paths::{HOME, at, user_home, write_atomic};
 use crate::remote::{self, Remotes};
 use crate::app;
+use crate::improve::{self, Improve, NewCase, Start, Taken};
+use crate::instructions;
 use crate::update::{self, Stage, Updates};
 use crate::host::{Answer, Hosts, NewTalk, history, models};
 use crate::types::{Mode, Agent, Billing, Project, Push, Remote, Source};
@@ -55,12 +57,15 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Fork { native: String }
 #[derive(Deserialize)] struct Set { mode: Mode }
 #[derive(Deserialize)] struct Pick { model: String }
+#[derive(Deserialize)] struct Apply { accounts: Vec<String>, on: bool }
+#[derive(Deserialize)] struct Folder { folder: String }
+#[derive(Deserialize)] struct Files { files: Vec<Taken> }
 #[derive(Deserialize)] struct Helpers { helpers: Option<Vec<String>> }
 #[derive(Deserialize)] struct At { path: String }
 #[derive(Deserialize)] struct On { on: bool }
 #[derive(Deserialize)] struct Key { key: String }
 
-pub struct All { pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes>, pub hosts: Arc<Hosts>, pub updates: Arc<Updates> }
+pub struct All { pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes>, pub hosts: Arc<Hosts>, pub updates: Arc<Updates>, pub improve: Arc<Improve> }
 
 pub fn router(all: Arc<All>, port: u16) -> Router {
     Router::new()
@@ -76,7 +81,16 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/asks/{id}/stop", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.stop(&id); done() }))
         .route("/api/asks/{id}/start", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.memory.force(&id)?; done() }))
         // Also what the app asks to learn whether Interline is already running, and whether it may quit without a word.
-        .route("/api/version", get(|State(e): App| async move { ok(json!({ "name": "interline", "version": update::VERSION, "busy": e.hosts.busy() + e.bridge.busy() })) }))
+        .route("/api/version", get(|State(e): App| async move { ok(json!({ "name": "interline", "version": update::VERSION, "busy": e.hosts.busy() + e.bridge.busy() + e.improve.busy() })) }))
+        .route("/api/instructions", get(|| async { ok(json!({ "source": instructions::source(), "places": instructions::places()? })) }).put(|b: Bytes| async move { instructions::save(&body::<Text>(&b)?.source)?; done() }))
+        .route("/api/instructions/apply", post(|b: Bytes| async move { let a: Apply = body(&b)?; instructions::apply(&a.accounts, a.on)?; ok(json!({ "places": instructions::places()? })) }))
+        .route("/api/improve/commits", post(|b: Bytes| async move { ok(improve::commits(&body::<Folder>(&b)?.folder).await?) }))
+        .route("/api/improve/cases", post(|State(e): App, b: Bytes| async move { e.improve.add(body::<NewCase>(&b)?).await?; done() }))
+        .route("/api/improve/cases/{id}", delete(|State(e): App, Seg(id): Seg<String>| async move { e.improve.remove(&id); done() }))
+        .route("/api/improve", post(|State(e): App, b: Bytes| async move { ok(json!({ "id": e.improve.start(&body::<Start>(&b)?)? })) }))
+        .route("/api/improve/stop", post(|State(e): App| async move { e.improve.stop(); done() }))
+        .route("/api/improve/{id}/take", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.improve.take(&id, body::<Files>(&b)?.files)?; e.bridge.push(&Push::Library); done() }))
+        .route("/api/improve/{id}/undo", post(|State(e): App, Seg(id): Seg<String>| async move { e.improve.undo(&id)?; e.bridge.push(&Push::Library); done() }))
         .route("/api/update/check", post(|State(e): App| async move { e.updates.check().await?; done() }))
         .route("/api/update/install", post(|State(e): App| async move { e.updates.install()?; done() }))
         .route("/api/update/restart", post(|State(e): App| async move {
@@ -175,7 +189,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
 
 async fn state(State(e): App) -> Reply {
     let mut v = serde_json::to_value(library::load(None))?;
-    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
+    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
     if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
     Ok(Json(v))
 }

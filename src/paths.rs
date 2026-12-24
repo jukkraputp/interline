@@ -31,7 +31,7 @@ pub fn write_atomic(file: &Path, text: &str) -> Result<()> {
 
 /// Creates ~/.interline on first use. Files that the person has changed are never overwritten.
 pub fn ensure_home() -> Result<()> {
-    for d in ["", "accounts", "runs", "helpers"] { private_dir(&at(d))?; }
+    for d in ["", "accounts", "runs", "helpers", "backups"] { private_dir(&at(d))?; }
     for kind in ["roles", "pipelines"] {
         let dir = at(kind);
         if dir.read_dir().is_ok_and(|mut d| d.next().is_some()) { continue; }
@@ -46,6 +46,7 @@ pub fn ensure_home() -> Result<()> {
     }
     let put = |name: &str, text: &[u8]| -> Result<()> { let p = at(name); if !p.exists() { fs::write(p, text)?; } Ok(()) };
     put("rules.md", DEFAULTS.get_file("rules.md").map_or(b"" as &[u8], |f| f.contents()))?;
+    put("instructions.md", DEFAULTS.get_file("instructions.md").map_or(b"" as &[u8], |f| f.contents()))?;
     put("accounts.yaml", "# บัญชีที่ Interline ใช้ได้ dir: null คือล็อกอินที่เครื่องนี้ใช้อยู่แล้ว
 - { id: claude, agent: claude, label: Claude ในเครื่อง, billing: subscription, dir: null }
 - { id: codex, agent: codex, label: Codex ในเครื่อง, billing: subscription, dir: null }

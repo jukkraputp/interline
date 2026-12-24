@@ -115,3 +115,82 @@ pub async fn snapshot(repo: &Path) -> Result<String> {
     let _ = fs::remove_file(&index);
     r
 }
+
+/// A commit seen as a fix: what it is called and which files it touched.
+#[derive(Debug)]
+pub struct Fix { pub sha: String, pub subject: String, pub at: u64, pub files: Vec<String> }
+fn fixes(out: &str) -> Vec<Fix> {
+    out.split('\u{1}').skip(1).filter_map(|c| {
+        let mut l = c.lines();
+        let mut h = l.next()?.splitn(3, '\t');
+        Some(Fix { sha: h.next()?.into(), at: h.next()?.parse::<u64>().ok()? * 1000, subject: h.next()?.into(), files: l.filter(|f| !f.is_empty()).map(String::from).collect() })
+    }).collect()
+}
+const AS_FIX: &str = "--format=%x01%H%x09%ct%x09%s";
+pub async fn history(repo: &Path, most: usize) -> Result<Vec<Fix>> {
+    Ok(fixes(&raw(repo, &["-c", "core.quotePath=false", "log", "--no-merges", "--name-only", "--no-renames", "-n", &most.to_string(), AS_FIX], Keep::Head(8 << 20)).await?))
+}
+pub async fn fix(repo: &Path, sha: &str) -> Result<Fix> {
+    if !(7..=64).contains(&sha.len()) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(user("commit ต้องเป็นรหัสของ git")); }
+    git(repo, &["rev-parse", "--verify", "-q", &format!("{sha}^")]).await.map_err(|_| user("ไม่พบ commit นี้ หรือเป็น commit แรกซึ่งไม่มีของเดิมให้เทียบ"))?;
+    let out = git(repo, &["-c", "core.quotePath=false", "show", "--first-parent", "--name-only", "--no-renames", AS_FIX, sha]).await?;
+    fixes(&out).pop().ok_or_else(|| user("อ่าน commit นี้ไม่ได้"))
+}
+/// Writes files of one commit into a folder, through an index of its own. No paths means all of them.
+async fn write_out(repo: &Path, commit: &str, to: &Path, paths: &[String]) -> Result<()> {
+    let index = std::env::temp_dir().join(format!("interline-index-{}", crate::bridge::new_id()));
+    let step = async |args: Vec<&str>| {
+        let mut c = proc::command("git", repo, &vec![("GIT_INDEX_FILE".into(), Some(index.to_string_lossy().into_owned())), ("LC_ALL".into(), Some("C".into()))]);
+        c.args(&args);
+        let d = proc::run(c, Keep::Head(4096)).await?;
+        if d.code != 0 { bail!("git {} ไม่สำเร็จ: {}", args[0], d.err.trim()); }
+        Ok(())
+    };
+    let prefix = format!("--prefix={}/", to.display());
+    let r = async {
+        step(vec!["read-tree", commit]).await?;
+        let mut a = vec!["checkout-index", "-f", "-q", &prefix];
+        if paths.is_empty() { a.push("-a"); } else { a.push("--"); a.extend(paths.iter().map(String::as_str)); }
+        step(a).await
+    }.await;
+    let _ = fs::remove_file(&index);
+    r
+}
+/// The files of one commit, without any history.
+pub async fn export(repo: &Path, commit: &str, to: &Path) -> Result<()> { fs::create_dir_all(to)?; write_out(repo, commit, to, &[]).await }
+/// Puts these files as the commit has them, or takes them away when it has none.
+pub async fn place(repo: &Path, commit: &str, files: &[String], to: &Path) -> Result<()> {
+    let has = raw(repo, &["-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", "--full-tree", commit], Keep::Head(16 << 20)).await?;
+    let has: std::collections::HashSet<&str> = has.lines().collect();
+    for f in files {
+        // Whoever worked here may have left a link in the way, which would lead the writing elsewhere.
+        let mut at = to.to_path_buf();
+        for part in Path::new(f).components() {
+            at.push(part);
+            if at.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) { fs::remove_file(&at)?; }
+        }
+        if !has.contains(f.as_str()) && at.is_file() { fs::remove_file(&at)?; }
+    }
+    let there: Vec<String> = files.iter().filter(|f| has.contains(f.as_str())).cloned().collect();
+    if there.is_empty() { Ok(()) } else { write_out(repo, commit, to, &there).await }
+}
+/// Makes a folder a repository of its own, with what is in it as the only commit.
+pub async fn begin(at: &Path) -> Result<()> {
+    git(at, &["init", "-q", "-b", "main"]).await?;
+    git(at, &["add", "-A"]).await?;
+    git(at, &["-c", "user.name=Interline", "-c", "user.email=interline@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "--allow-empty", "-m", "Start"]).await.map(drop)
+}
+/// Copies a folder whole. Where the disk can share the blocks, it does.
+pub async fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    let tries: &[&[&str]] = if cfg!(target_os = "macos") { &[&["-cR"], &["-R"]] } else { &[&["-a", "--reflink=auto"], &["-R"]] };
+    let mut last = String::new();
+    for t in tries {
+        let mut c = proc::command("cp", Path::new("/"), &vec![]);
+        c.args(*t).arg(from).arg(to);
+        let d = proc::run(c, Keep::Tail(2000)).await?;
+        if d.code == 0 { return Ok(()); }
+        last = d.err;
+        let _ = fs::remove_dir_all(to);
+    }
+    bail!("คัดลอกโฟลเดอร์ทดลองไม่ได้: {}", last.trim())
+}

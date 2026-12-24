@@ -42,6 +42,23 @@ If the shell cannot find `interline`, add `~/.cargo/bin` to your PATH. The setti
 | `interline login <id>` | Signs in through the real CLI |
 | `interline remote <id> <path>` | Opens a Claude remote in the terminal, to answer its first-time questions |
 
+## Tell every session about it
+
+Playbook, then คำสั่งกลาง holds a short text about when to use Interline. One button writes it into the CLAUDE.md or AGENTS.md of every account (AGENTS.override.md where that is in use). Only the part between Interline's own marks is touched, the file is copied to `~/.interline/backups` first, and the page shows which accounts have an older text. Sessions read it when they start.
+
+## Playbooks that improve
+
+Playbook, then ปรับปรุง lets an agent rewrite the instructions of a playbook and its roles, one at a time, and keeps a change only when it measurably helps.
+
+1. Pick bugs you have fixed before, from commits that also brought tests. Interline checks that those tests fail before the fix and pass after it, and turns the commit down otherwise.
+2. Start a run. Each try gets a fresh copy of the project as it was before the fix, without its history, and works through the playbook in the usual helper sandbox. Then the fix's own tests are put in place and run.
+3. An agent sees how the tries went and proposes one change. It is tried on every bug, kept if more of them get fixed, and the next round goes on from there. From four bugs on, half of them are never shown to it.
+4. The winner is tried once more from the start. If it still beats the original you see the change, the scores and how likely luck alone would do as well. Nothing is written until you accept, and you can go back.
+
+It can change words only: not the tests, the commands, the models or what a step may do. It uses your quota, up to the number of agent calls you set. A few bugs prove little, and 5 to 10 are a better measure.
+
+Limits: the check command and your project's setup command run outside the sandbox, as when you run them yourself. Steps that wait for you count as a yes. The first step gets its own instruction, not the whole playbook as in a real session. Playbooks with a race cannot be used, and neither can tests that share a file with the code. Helpers can read other folders on this computer, so a determined one could find the fix in your own copy.
+
 ## Updates
 
 Once a day Interline asks GitHub for the list of version tags, and says so in the sidebar when there is a newer one. Press update on the settings page (ตั้งค่า, then แอพและอัปเดต) and it builds that version with your own `cargo`, while you go on working. It changes over when you say so. Sessions and remotes close for a moment and come back. The daily check can be turned off there. Versions before 0.10 have to be updated by hand once, with the install command above.

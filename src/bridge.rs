@@ -79,9 +79,14 @@ pub struct Bridge {
 }
 
 /// What a helper's turn can do to the outside: say what it is doing, and hit a wall.
-pub struct Host { bridge: Arc<Bridge>, id: String, allow: Vec<String>, tell: mpsc::Sender<String> }
+pub struct Host { bridge: Arc<Bridge>, id: String, allow: Vec<String>, tell: mpsc::Sender<String>, own: Arc<Mutex<Own>> }
+/// What is kept of a turn that no session asked for.
+#[derive(Debug, Clone, Default)]
+pub struct Own { pub session: Option<String> }
 impl Host {
-    pub fn session(&self, id: &str) { self.bridge.change(&self.id, |a| a.session = Some(id.into())); }
+    /// For a turn that is not on the list of jobs.
+    pub fn apart(bridge: Arc<Bridge>, allow: String, own: Arc<Mutex<Own>>) -> Host { Host { bridge, id: String::new(), allow: vec![allow], tell: mpsc::channel(1).0, own } }
+    pub fn session(&self, id: &str) { self.own.lock().unwrap().session = Some(id.into()); self.bridge.change(&self.id, |a| a.session = Some(id.into())); }
     pub fn activity(&self, s: &str) {
         let s = clip(s.lines().next().unwrap_or_default(), 200);
         self.bridge.change(&self.id, |a| a.activity.clone_from(&s));
@@ -325,7 +330,7 @@ impl Bridge {
             }
         }
         let watched = match (&j.repo, tree, j.access) { (Some(r), None, Access::Write) => Some((r, git::snapshot(r).await?)), _ => None };
-        let host = Arc::new(Host { bridge: self.clone(), id: j.id.into(), tell, allow: j.project.iter().map(|p| p.test.clone()).collect() });
+        let host = Arc::new(Host { bridge: self.clone(), id: j.id.into(), tell, allow: j.project.iter().map(|p| p.test.clone()).collect(), own: Arc::default() });
         let file = at("runs").join(format!("{}.system.md", j.id));
         let turn = Turn {
             has_bridge: accounts::bridge_installed(&j.account), account: j.account.clone(), cwd: cwd.into(), prompt: j.prompt.clone(), system: j.system.clone(), system_file: file.clone(),
@@ -384,11 +389,11 @@ impl Worktree {
     }
 }
 
-const HELPER: &str = "You are helping another coding agent, which will read your answer. No person is watching, so no one can answer questions or approve anything.
+pub const HELPER: &str = "You are helping another coding agent, which will read your answer. No person is watching, so no one can answer questions or approve anything.
 Stay inside the folder you were started in. There is no network, and you cannot commit. If something needs more than that, finish what you can and say exactly what still has to be done and why.
 If the task is unclear, choose the most reasonable reading and say which one you took. End with a short, factual report: what you found or changed, what you checked and how, and what you are unsure of.";
 
-fn verdict_schema() -> Value {
+pub fn verdict_schema() -> Value {
     let s = |d: &str| json!({ "type": "string", "description": d });
     json!({
         "type": "object", "additionalProperties": false, "required": ["pass", "summary", "findings"],
@@ -401,7 +406,7 @@ fn verdict_schema() -> Value {
         },
     })
 }
-fn verdict_text(v: &Verdict) -> String {
+pub fn verdict_text(v: &Verdict) -> String {
     std::iter::once(format!("Verdict: {}\n{}", if v.pass { "PASS" } else { "FAIL" }, v.summary))
         .chain(v.findings.iter().map(|f| format!("- [{}] {}{} {}\n  Fix: {}", f.severity, f.file, f.line.map_or(String::new(), |l| format!(":{l}")), f.issue, f.fix))).collect::<Vec<_>>().join("\n")
 }

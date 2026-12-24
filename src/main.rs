@@ -7,6 +7,8 @@ mod error;
 mod found;
 mod git;
 mod host;
+mod improve;
+mod instructions;
 mod http;
 mod library;
 mod mcp;
@@ -145,13 +147,13 @@ async fn serve_on(listener: tokio::net::TcpListener, up: impl FnOnce(&str)) -> R
     tokio::spawn(bridge.memory.clone().watch(move |memory| b.push(&Push::Memory { memory })));
     tokio::spawn(sessions::watch(bridge.clone()));
     accounts::read_shell(&accounts::load()?).await; // before the remotes and helpers that need it
-    let all = Arc::new(http::All { remotes: remote::Remotes::new(bridge.clone()), hosts: host::Hosts::new(bridge.clone()), updates: update::Updates::new(bridge.clone()), bridge });
+    let all = Arc::new(http::All { remotes: remote::Remotes::new(bridge.clone()), hosts: host::Hosts::new(bridge.clone()), updates: update::Updates::new(bridge.clone()), improve: improve::Improve::new(bridge.clone()), bridge });
     tokio::spawn(all.updates.clone().watch());
     let url = format!("http://127.0.0.1:{port}");
     let app = http::router(all.clone(), port);
     up(&url);
     tokio::select! { r = axum::serve(listener, app) => r?, () = quit() => {}, () = app::QUIT.notified() => {} }
-    tokio::join!(all.bridge.shutdown(), all.remotes.shutdown(), all.hosts.shutdown());
+    tokio::join!(all.bridge.shutdown(), all.remotes.shutdown(), all.hosts.shutdown(), all.improve.shutdown());
     Ok(())
 }
 async fn quit() {

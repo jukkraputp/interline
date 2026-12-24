@@ -1,0 +1,162 @@
+/**
+ * Playbooks that get better a round at a time. The person picks bugs that were fixed before as the
+ * measure, starts a run, and decides at the end whether its outcome is used.
+ */
+import { useEffect, useMemo, useState } from 'react';
+import YAML from 'yaml';
+import type { Case, Edit, Effort, Pipeline, Score } from './types.ts';
+import { api, useApp } from './api.ts';
+import { Action, Diff, Field, ago, base, took } from './bits.tsx';
+
+const sum = (s: Score) => Object.values(s.cases).reduce(([p, n], [a, b]) => [p + a, n + b], [0, 0]) as [number, number];
+const of = (s: Score) => { const [p, n] = sum(s); return `ผ่าน ${p} จาก ${n}`; };
+
+export function ImprovePage() {
+  const { state } = useApp();
+  const { cases, efforts } = state.improve;
+  const [adding, setAdding] = useState(false);
+  const running = efforts.find((e) => e.stage === 'running'), past = efforts.filter((e) => e.stage !== 'running');
+  return (
+    <main className="page">
+      <div><h1>ปรับปรุง playbook</h1><p className="muted">ให้ agent ปรับคำสั่งของ playbook และบทบาททีละจุด แล้วลองกับ bug ที่คุณเคยแก้ไปแล้ว เก็บเฉพาะแบบที่แก้ได้มากขึ้น มันแก้ได้แค่ข้อความ ไม่แตะเทสต์ สิทธิ์ หรือคำสั่งที่รัน และไฟล์ของคุณเปลี่ยนเมื่อคุณกดรับเท่านั้น</p></div>
+      {running ? <Report e={running} /> : <Begin good={cases.filter((c) => c.fit === 'good').length} />}
+      <section className="entry">
+        <div className="row grow"><div><h2>งานทดสอบ</h2><p className="muted">bug ที่แก้แล้วและมีเทสต์มากับ commit เทสต์นั้นเป็นตัวตัดสิน และ agent จะไม่เห็น</p></div>{!adding && <button className={cases.length ? '' : 'primary'} onClick={() => setAdding(true)}>เพิ่มงานทดสอบ</button>}</div>
+        {adding && <Add done={() => setAdding(false)} />}
+        <ul className="now">{cases.map((c) => <CaseRow key={c.id} c={c} locked={!!running} />)}</ul>
+      </section>
+      {past.length > 0 && <section className="entry"><h2>ที่ผ่านมา</h2>{past.map((e, i) => <details key={e.id} className="route" open={i === 0}><summary><span className="what"><b>{e.name}</b><small>{ago(e.startedAt)}</small></span><span className={`status s-${e.edits.length ? 'done' : e.stage === 'failed' ? 'failed' : 'stopped'}`}>{e.saved.length ? 'รับแล้ว' : e.edits.length ? 'ดีขึ้น' : e.stage === 'failed' ? 'ไม่สำเร็จ' : e.stage === 'stopped' ? 'หยุดก่อนจบ' : 'ไม่ดีขึ้น'}</span></summary><Report e={e} /></details>)}</section>}
+    </main>
+  );
+}
+
+function CaseRow({ c, locked }: { c: Case; locked: boolean }) {
+  const { fail } = useApp();
+  const [tone, say] = c.fit === 'good' ? ['done', 'ใช้ได้'] : c.fit === 'bad' ? ['failed', 'ใช้ไม่ได้'] : ['running', 'กำลังตรวจ'];
+  return <li className="place"><span className="what"><b>{c.name}</b><small>{base(c.folder)}, <code>{c.check}</code></small>{c.detail && <small className={c.fit === 'bad' ? 'bad pre' : ''} role={c.fit === 'checking' ? 'status' : undefined}>{c.detail}</small>}</span><span className={`status s-${tone}`}>{say}</span>{c.fit !== 'checking' && <Action className="quiet" disabled={locked} run={() => api('DELETE', `improve/cases/${c.id}`, {}).catch(fail)}>ลบ</Action>}</li>;
+}
+
+interface Commit { sha: string; subject: string; at: number; tests: string[] }
+function Add({ done }: { done: () => void }) {
+  const { state, fail } = useApp();
+  const [folder, setFolder] = useState(state.projects[0]?.path ?? '');
+  const [found, setFound] = useState<Commit[] | null>(null);
+  const [error, setError] = useState('');
+  const [pick, setPick] = useState<Commit | null>(null);
+  const [prompt, setPrompt] = useState('');
+  const [check, setCheck] = useState('');
+  useEffect(() => {
+    if (!folder) return;
+    let on = true;
+    setFound(null); setPick(null); setError(''); setCheck(state.projects.find((p) => p.path === folder)?.test ?? '');
+    api<Commit[]>('POST', 'improve/commits', { folder }).then((c) => { if (on) setFound(c); }, (e: Error) => { if (on) setError(e.message); });
+    return () => { on = false; };
+  }, [folder]);
+  if (!state.projects.length) return <p className="queued calm"><span>เพิ่มโปรเจกต์ก่อน แล้วเลือก bug จากประวัติของโปรเจกต์นั้น</span><a className="button" href="#/projects">ไปที่โปรเจกต์</a></p>;
+  return (
+    <form className="finder" onSubmit={(e) => e.preventDefault()}>
+      <Field label="โปรเจกต์"><select value={folder} onChange={(e) => setFolder(e.target.value)}>{state.projects.map((p) => <option key={p.path} value={p.path}>{base(p.path)}</option>)}</select></Field>
+      {error && <p className="alert" role="alert">{error}</p>}
+      {!found && !error && <p className="muted" role="status">กำลังอ่านประวัติ</p>}
+      {found && !found.length && <p className="muted">ไม่พบ commit ที่แก้โค้ดและเพิ่มเทสต์พร้อมกันใน 400 commit ล่าสุด เทสต์ต้องอยู่ในไฟล์แยก เช่น <code>client.test.ts</code> หรือในโฟลเดอร์ <code>tests</code></p>}
+      {!!found?.length && !pick && <ul className="fixes">{found.map((c) => <li key={c.sha}><button type="button" className="plain" onClick={() => { setPick(c); setPrompt(''); }}><span className="what"><b>{c.subject}</b><small>{ago(c.at)}, {c.tests.map(base).join(', ')}</small></span></button></li>)}</ul>}
+      {pick && <>
+        <div className="row grow"><span className="what"><b>{pick.subject}</b><small>{pick.tests.join(', ')}</small></span><button type="button" onClick={() => setPick(null)}>เลือก commit อื่น</button></div>
+        <Field label="โจทย์ที่จะให้ agent" hint="เขียนอาการเหมือนตอนที่คุณเจอ bug ถ้าบอกวิธีแก้ไปด้วย จะวัดไม่ได้ว่า playbook ดีขึ้น"><textarea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="กดจ่ายเงินตอน server ตอบ 503 แล้วขึ้น error ทันที ควรจ่ายสำเร็จเมื่อ server กลับมา" /></Field>
+        <Field label="คำสั่งตรวจ" hint="ผ่านเมื่อจบด้วยรหัส 0 รันบนเครื่องคุณนอก sandbox เหมือนรันเทสต์เอง เจาะจงไฟล์เทสต์ของ bug นี้จะเร็วกว่า"><input className="mono" value={check} onChange={(e) => setCheck(e.target.value)} placeholder="npm test -- client.test.ts" /></Field>
+        <div className="row"><Action className="primary" disabled={!prompt.trim() || !check.trim()} run={() => api('POST', 'improve/cases', { folder, commit: pick.sha, prompt, check }).then(done, fail)}>เพิ่มและตรวจว่าใช้ได้</Action><button type="button" onClick={done}>ไม่เพิ่ม</button></div>
+      </>}
+      {!pick && <div className="row"><button type="button" onClick={done}>ปิด</button></div>}
+    </form>
+  );
+}
+
+function Begin({ good }: { good: number }) {
+  const { state, fail } = useApp();
+  const usable = state.pipelines.filter((p) => p.source === 'personal' && !p.steps.some((s) => s.kind === 'race'));
+  const [id, setId] = useState(usable[0]?.id ?? '');
+  const [repeats, setRepeats] = useState(2), [rounds, setRounds] = useState(3), [own, setMax] = useState<number | null>(null);
+  const p = usable.find((x) => x.id === id), agents = p?.steps.filter((s) => s.kind === 'agent').length ?? 0;
+  if (!good) return null;
+  // Before anything, once a round, and once more to confirm. Going back after a review costs more.
+  const about = good * repeats * agents * (rounds + 2) + rounds, max = own ?? Math.min(500, Math.ceil((about * 1.5) / 10) * 10);
+  return (
+    <section className="entry">
+      <h2>เริ่มปรับ</h2>
+      <div className="grid">
+        <Field label="Playbook"><select value={id} onChange={(e) => setId(e.target.value)}>{usable.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
+        <Field label="ลองงานละกี่ครั้ง"><input type="number" min={1} max={5} value={repeats} onChange={(e) => setRepeats(Number(e.target.value))} /></Field>
+        <Field label="ปรับไม่เกินกี่รอบ"><input type="number" min={1} max={10} value={rounds} onChange={(e) => setRounds(Number(e.target.value))} /></Field>
+        <Field label="เรียก agent ไม่เกินกี่ครั้ง"><input type="number" min={1} max={500} value={max} onChange={(e) => setMax(Number(e.target.value))} /></Field>
+      </div>
+      <p className="muted">ถ้าครบทุกรอบจะเรียก agent อย่างน้อยประมาณ {about} ครั้ง ใช้โควตาของบัญชีที่ playbook ตั้งไว้ ถึงเพดานแล้วจะหยุดทันที{about > max && <b className="you"> เพดานตอนนี้น้อยกว่าที่ต้องใช้ อาจหยุดก่อนได้ผล</b>}</p>
+      {good < 5 && <p className="muted">ตอนนี้มี {good} งาน ผลที่ต่างกันอาจเป็นแค่ความบังเอิญ 5 ถึง 10 งานจะเชื่อถือได้มากกว่า</p>}
+      <Action className="primary" disabled={!p} run={() => api('POST', 'improve', { playbook: id, repeats, rounds, maxTurns: max }).catch(fail)}>เริ่มปรับ</Action>
+    </section>
+  );
+}
+
+function Report({ e }: { e: Effort }) {
+  const { state, fail, toast } = useApp();
+  const live = e.stage === 'running';
+  const [, tick] = useState(0);
+  useEffect(() => { if (!live) return; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [live]);
+  const name = (t: string) => { const [kind, id] = t.split(':') as [string, string]; return kind === 'role' ? `บทบาท ${state.roles.find((r) => r.id === id)?.name ?? id}` : `step ${state.pipelines.find((p) => p.id === e.playbook)?.steps.find((s) => s.id === id)?.title ?? id}`; };
+  const take = async () => {
+    try { await api('POST', `improve/${e.id}/take`, { files: await files(e) }); toast(`${e.name} ใช้แบบใหม่แล้ว`); } catch (x) { fail(x); }
+  };
+  // A role may be shared, and the change was only tried in this playbook.
+  const shared = useMemo(() => state.pipelines.filter((p) => p.id !== e.playbook && p.steps.some((s) => s.kind === 'agent' && e.edits.some((x) => x.target === `role:${s.role}`))).map((p) => p.name), [state.pipelines, e]);
+  return (
+    <section className={live ? 'entry effort' : 'effort'}>
+      {live && <div className="row grow"><div><h2>กำลังปรับ {e.name}</h2><p role="status">{e.activity}</p></div><Action run={() => api('POST', 'improve/stop', {}).catch(fail)}>หยุด</Action></div>}
+      <p className="muted">เรียก agent แล้ว {e.turns} จาก {e.maxTurns} ครั้ง ใช้เวลา {took(e.startedAt, e.endedAt ?? Date.now())}</p>
+      {e.base && <ol className="tries">
+        <li><b>แบบเดิม</b><Bar s={e.base} /><span>{of(e.base)}</span></li>
+        {e.attempts.map((a, i) => <li key={i} className={a.kept ? '' : 'dropped'}><b>รอบ {i + 1}</b>{a.score ? <Bar s={a.score} /> : <span />}<span>{a.score ? of(a.score) : 'ไม่ได้ลอง'}{a.kept ? ', เก็บ' : ', ไม่เก็บ'}</span><details className="more"><summary>{name(a.target)}: {a.why}</summary>{a.refused && <p className="bad">{a.refused}</p>}<Diff text={lines(a)} /></details></li>)}
+        {e.last && <li><b>ลองซ้ำ</b><Bar s={e.last} /><span>{of(e.last)}</span></li>}
+      </ol>}
+      {e.note && <p className={e.stage === 'failed' ? 'alert' : 'queued calm'}>{e.note}</p>}
+      {e.edits.length > 0 && <>
+        <p>ลองซ้ำแล้วยังดีกว่าเดิม{e.chance !== null && <> ถ้าไม่มีอะไรดีขึ้นจริง ผลต่างขนาดนี้ก็ยังเกิดเองได้ราว {Math.max(1, Math.round(e.chance * 100))}%{e.chance > 0.1 && <b className="you"> ซึ่งยังสูง เพิ่มงานทดสอบจะมั่นใจกว่านี้</b>}</>}</p>
+        {e.edits.map((x) => <div key={x.target}><h3>{name(x.target)}</h3><Diff text={lines(x)} /></div>)}
+        {shared.length > 0 && !e.saved.length && <p className="queued calm">บทบาทนี้ใช้ใน {shared.join(', ')} ด้วย ซึ่งไม่ได้ลองในรอบนี้</p>}
+        <div className="row">{e.saved.length ? <><span className="status s-done">ใช้อยู่</span><Action run={() => api('POST', `improve/${e.id}/undo`, {}).then(() => toast('กลับไปใช้แบบเดิมแล้ว'), fail)}>ย้อนกลับ</Action></> : <Action className="primary" run={take}>ใช้แบบใหม่</Action>}</div>
+      </>}
+    </section>
+  );
+}
+const Bar = ({ s }: { s: Score }) => { const [p, n] = sum(s); return <span className="score" aria-hidden="true"><i style={{ width: `${n ? (p / n) * 100 : 0}%` }} /></span>; };
+
+/** Whole lines, those that stay in place included. */
+function lines(e: Edit): string {
+  const a = e.before.trim().split('\n'), b = e.after.trim().split('\n');
+  const same = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) same[i]![j] = a[i] === b[j] ? same[i + 1]![j + 1]! + 1 : Math.max(same[i + 1]![j]!, same[i]![j + 1]!);
+  const out: string[] = [];
+  let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { out.push(`  ${a[i]}`); i++; j++; }
+    else if (j >= b.length || (i < a.length && same[i + 1]![j]! >= same[i]![j + 1]!)) out.push(`- ${a[i++]}`);
+    else out.push(`+ ${b[j++]}`);
+  }
+  return out.join('\n');
+}
+/** The files with the tested words in them and all else kept, comments too. */
+async function files(e: Effort) {
+  const out: { kind: 'pipelines' | 'roles'; id: string; source: string }[] = [];
+  const steps = e.edits.filter((x) => x.target.startsWith('step:'));
+  if (steps.length) {
+    const { source } = await api<{ source: string; pipeline: Pipeline | null }>('GET', `pipelines/${e.playbook}`);
+    const doc = YAML.parseDocument(source), all = (doc.toJS() as { steps: { id: string }[] }).steps;
+    const text = (t: string) => { const n = new YAML.Scalar(t); if (t.includes('\n')) n.type = 'BLOCK_LITERAL'; return n; };
+    for (const x of steps) doc.setIn(['steps', all.findIndex((s) => s.id === x.target.slice(5)), 'prompt'], text(x.after));
+    out.push({ kind: 'pipelines', id: e.playbook, source: doc.toString({ lineWidth: 0 }) });
+  }
+  for (const x of e.edits.filter((y) => y.target.startsWith('role:'))) {
+    const id = x.target.slice(5), { source } = await api<{ source: string }>('GET', `roles/${id}`);
+    const head = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(source)?.[0] ?? '';
+    out.push({ kind: 'roles', id, source: `${head}${x.after}\n` });
+  }
+  return out;
+}

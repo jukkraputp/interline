@@ -5,6 +5,8 @@ import { api, useApp, usePlace } from './api.ts';
 import { About } from './About.tsx';
 import { Accounts } from './Accounts.tsx';
 import { Connections } from './Connections.tsx';
+import { ImprovePage } from './Improve.tsx';
+import { Instructions } from './Instructions.tsx';
 import { Home } from './Home.tsx';
 import { Roles, Rules } from './Library.tsx';
 import { Meter, MemoryPage } from './Memory.tsx';
@@ -30,7 +32,7 @@ export function useSessions(): Row[] {
   ];
 }
 
-const BOOKS = [['pipelines', 'Playbook'], ['roles', 'บทบาท'], ['rules', 'กฎของผู้ช่วย']] as const;
+const BOOKS = [['pipelines', 'Playbook'], ['roles', 'บทบาท'], ['rules', 'กฎของผู้ช่วย'], ['instructions', 'คำสั่งกลาง'], ['improve', 'ปรับปรุง']] as const;
 const SETUP = [['projects', 'โปรเจกต์และรีโมต'], ['accounts', 'บัญชี'], ['memory', 'RAM และดิสก์'], ['connections', 'การเชื่อมต่อ'], ['app', 'แอพและอัปเดต']] as const;
 const GROUPS = [['waiting', 'รอคุณ'], ['working', 'กำลังทำ'], ['idle', 'ว่าง']] as const;
 
@@ -66,7 +68,7 @@ export function Shell({ error }: { error: string }) {
       <div className="content">
         {!app.online && error && <p className="alert offline" role="alert">{error}</p>}
         {tabs && <nav className="tabs" aria-label={book ? 'Playbook' : 'ตั้งค่า'}>{tabs.map(([k, t]) => <a key={k} href={`#/${k}`} aria-current={page === k ? 'page' : undefined}>{t}</a>)}</nav>}
-        {page === 's' ? <TalkPage key={id} id={id} /> : page === 'n' ? <NativePage key={id} id={id} /> : page === 'routes' ? <Routes /> : page === 'projects' ? <Projects /> : page === 'pipelines' ? <Pipelines id={id} /> : page === 'roles' ? <Roles id={id} /> : page === 'accounts' ? <Accounts statuses={statuses} check={check} /> : page === 'rules' ? <Rules /> : page === 'memory' ? <MemoryPage /> : page === 'app' ? <About /> : page === 'connections' ? <Connections statuses={statuses} /> : <Home statuses={statuses} />}
+        {page === 's' ? <TalkPage key={id} id={id} /> : page === 'n' ? <NativePage key={id} id={id} /> : page === 'routes' ? <Routes /> : page === 'projects' ? <Projects /> : page === 'pipelines' ? <Pipelines id={id} /> : page === 'roles' ? <Roles id={id} /> : page === 'accounts' ? <Accounts statuses={statuses} check={check} /> : page === 'rules' ? <Rules /> : page === 'instructions' ? <Instructions /> : page === 'improve' ? <ImprovePage /> : page === 'memory' ? <MemoryPage /> : page === 'app' ? <About /> : page === 'connections' ? <Connections statuses={statuses} /> : <Home statuses={statuses} />}
       </div>
     </div>
   );

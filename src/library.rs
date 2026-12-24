@@ -94,7 +94,7 @@ pub fn parse_role(id: &str, source_text: &str, source: Source) -> Result<Role> {
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind { Pipelines, Roles }
 impl Kind {

@@ -486,6 +486,92 @@ it('a second start points to the one that is already running', async () => {
   assert.match(said, new RegExp(`เปิดอยู่แล้วที่ http://127.0.0.1:${port}`));
 });
 
+it('keeps its part of CLAUDE.md and AGENTS.md up to date, and nothing else in them', async () => {
+  const files = [join(claudeHome, 'CLAUDE.md'), join(codexHome, 'AGENTS.md')], states = async () => (await api('GET', 'instructions')).places.map((p) => p.state);
+  writeFileSync(files[0], '# Mine\n\nUse tabs.\n');
+  assert.deepEqual(await states(), ['none', 'none']);
+  await api('POST', 'instructions/apply', { accounts: ['claude', 'codex'], on: true });
+  assert.deepEqual(await states(), ['same', 'same']);
+  assert.match(readFileSync(files[0], 'utf8'), /^# Mine\n\nUse tabs\.\n\n<!-- interline:start[^\n]*\n# Interline/);
+  await api('PUT', 'instructions', { source: 'Say BRIDGEWORD.' });
+  assert.deepEqual(await states(), ['old', 'old'], 'nothing is written until asked');
+  await api('POST', 'instructions/apply', { accounts: ['claude', 'codex'], on: true });
+  // Both CLIs really read it.
+  for (const agent of ['claude', 'codex']) {
+    models.brain = (c) => ({ text: c.body.includes('BRIDGEWORD') ? 'heard' : 'deaf' });
+    const { id } = await api('POST', 'talks', { agent, folder: repo, text: 'hi' }); await settled(id);
+    assert.equal((await items(id)).at(-1).text, 'heard', agent); await api('DELETE', `talks/${id}`, {});
+  }
+  await api('POST', 'instructions/apply', { accounts: ['claude', 'codex'], on: false });
+  assert.equal(readFileSync(files[0], 'utf8'), '# Mine\n\nUse tabs.\n');
+  writeFileSync(files[1], 'half <!-- interline:end -->');
+  await assert.rejects(api('POST', 'instructions/apply', { accounts: ['claude', 'codex'], on: true }), /ไม่ครบคู่/);
+  assert.equal(readFileSync(files[0], 'utf8'), '# Mine\n\nUse tabs.\n', 'all of them or none');
+  for (const f of files) rmSync(f);
+});
+
+it('makes a playbook better on bugs that were fixed before, and changes files only when told to', async () => {
+  const lib = join(base, 'lib'), g = (...a) => execFileSync('git', a, { cwd: lib, encoding: 'utf8' }).trim();
+  mkdirSync(join(lib, 'tests'), { recursive: true });
+  g('init', '-qb', 'main'); g('config', 'user.email', 'a@b.c'); g('config', 'user.name', 'T');
+  const put = (f, t) => writeFileSync(join(lib, f), t), commit = (m) => { g('add', '-A'); g('commit', '-qm', m); return g('rev-parse', 'HEAD'); };
+  put('sum.sh', 'echo $1\n'); commit('start');
+  put('sum.sh', 'echo $(($1 + $2))\n'); put('tests/adding.test.sh', '[ "$(sh sum.sh 2 3)" = 5 ] || { echo "expected 5"; exit 1; }\n'); const fixed = commit('sum adds both numbers');
+  put('README', 'x'); put('tests/other.test.sh', 'true\n'); const idle = commit('docs');
+  const found = await api('POST', 'improve/commits', { folder: lib });
+  assert.deepEqual(found.map((c) => [c.sha, c.tests]), [[idle, ['tests/other.test.sh']], [fixed, ['tests/adding.test.sh']]]);
+
+  const improve = async () => (await api('GET', 'state')).improve;
+  const checked = async (commit, check) => { await api('POST', 'improve/cases', { folder: lib, commit, prompt: 'sum.sh gives the first number only', check }); return eventually(async () => { const c = (await improve()).cases.at(-1); return c.fit !== 'checking' && c; }, 'the case is checked'); };
+  const useless = await checked(idle, 'sh tests/other.test.sh');
+  assert.equal(useless.fit, 'bad'); assert.match(useless.detail, /ตั้งแต่ก่อนแก้/);
+  await api('DELETE', `improve/cases/${useless.id}`, {});
+  assert.equal((await checked(fixed, 'sh tests/adding.test.sh')).detail, '');
+
+  const yaml = '# mine\nname: Loop\nsteps:\n  - { id: code, kind: agent, agent: codex, access: write, prompt: Do the task. } # keep\n  - { id: review, kind: agent, agent: claude, role: code-reviewer, prompt: Review it. }\n';
+  await api('PUT', 'pipelines/loop', { source: yaml });
+  // The coder only gets it right once it is told to look at the callers. The first idea names the test, which is not allowed.
+  const better = 'Do the task. Look at every argument.', seen = { ideas: 0, history: new Set() };
+  models.brain = (c) => {
+    if (c.body.includes('You improve the written instructions')) { seen.ideas++; seen.prompt = c.prompt; return { json: seen.ideas === 1 ? { target: 'step:code', text: 'Make adding.test.sh pass.', why: 'cheat' } : { target: 'step:code', text: better, why: 'it missed an argument' } }; }
+    if (c.cli === 'claude') return { json: { pass: true, summary: 'fine', findings: [] } };
+    if (c.after) { seen.history.add(c.result.split('Output:').at(-1).trim()); return { text: 'done' }; }
+    return { call: ['exec_command', { cmd: `echo 'echo ${c.prompt.includes('every argument') ? '$(($1 + $2))' : '$2'}' > sum.sh; git log --all --oneline | wc -l | tr -d ' '; ls tests 2>/dev/null` }] };
+  };
+  const over = (id) => eventually(async () => { const e = (await improve()).efforts.find((e) => e.id === id); return e.stage !== 'running' && e; }, 'the loop ends', 120_000);
+  const e = await over((await api('POST', 'improve', { playbook: 'loop', repeats: 2, rounds: 3, maxTurns: 60 })).id);
+  assert.equal(e.stage, 'done', e.note);
+  assert.deepEqual(Object.values(e.base.cases), [[0, 2]]); assert.deepEqual(Object.values(e.last.cases), [[2, 2]]);
+  assert.deepEqual(e.attempts.map((a) => [a.kept, !!a.refused, !!a.score]), [[false, true, false], [true, false, true]]);
+  assert.deepEqual(e.edits, [{ target: 'step:code', before: 'Do the task.', after: better }]);
+  assert.ok(e.chance > 0.1 && e.chance < 0.2, `with four tries luck is still likely: ${e.chance}`);
+  assert.deepEqual([...seen.history], ['1'], 'the coder sees neither the fix in the history nor its tests');
+  assert.match(seen.prompt, /passed="0 of 2"/); assert.match(seen.prompt, /expected 5/);
+  assert.equal(g('status', '--porcelain'), ''); assert.equal(g('branch', '--list').includes('interline'), false, 'the project is left alone');
+  assert.deepEqual(readdirSync(join(home, 'helpers')), []);
+
+  const source = async () => (await api('GET', 'pipelines/loop')).source, next = yaml.replace('Do the task.', better);
+  assert.equal(await source(), yaml, 'nothing is written by the loop itself');
+  const take = (source) => api('POST', `improve/${e.id}/take`, { files: [{ kind: 'pipelines', id: 'loop', source }] });
+  await assert.rejects(take(next.replace('access: write', 'access: read')), /ไม่ตรงกับแบบที่ลองไว้/);
+  await take(next); assert.equal(await source(), next);
+  await api('POST', `improve/${e.id}/undo`, {}); assert.equal(await source(), yaml);
+  await take(next); await api('PUT', 'pipelines/loop', { source: next + '# more\n' });
+  await assert.rejects(api('POST', `improve/${e.id}/undo`, {}), /ส่วนที่แก้จะหาย/);
+
+  // The ceiling holds, and a stop is quick.
+  await api('PUT', 'pipelines/loop', { source: yaml });
+  const poor = await over((await api('POST', 'improve', { playbook: 'loop', repeats: 2, rounds: 3, maxTurns: 3 })).id);
+  assert.equal(poor.stage, 'stopped'); assert.equal(poor.turns, 3); assert.match(poor.note, /เพดาน/); assert.deepEqual(poor.edits, []);
+  models.brain = () => new Promise((ok) => setTimeout(() => ok({ text: 'late' }), 20_000));
+  const { id } = await api('POST', 'improve', { playbook: 'loop', repeats: 1, rounds: 1, maxTurns: 9 });
+  await assert.rejects(api('POST', 'improve', { playbook: 'loop', repeats: 1, rounds: 1, maxTurns: 9 }), /กำลังทำอยู่/);
+  await eventually(async () => (await improve()).efforts[0].turns === 1, 'at work');
+  const began = Date.now(); await api('POST', 'improve/stop', {}); assert.equal((await over(id)).stage, 'stopped'); assert.ok(Date.now() - began < 9000);
+  await assert.rejects(api('POST', 'improve', { playbook: 'race', repeats: 1, rounds: 1, maxTurns: 9 }), /แข่ง/);
+  await api('DELETE', 'pipelines/loop', {});
+});
+
 it('bad requests are refused with a reason', async () => {
   const c = client('claude'), plain = mkdtempSync(join(base, 'plain-'));
   for (const [args, want] of [

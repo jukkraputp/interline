@@ -339,5 +339,6 @@ pub enum Push<'a> {
     Remotes { remotes: Vec<RemoteStatus> },
     Memory { memory: crate::memory::Snapshot },
     Update { update: crate::update::Status },
+    Improve { improve: &'a crate::improve::Book },
     Library,
 }

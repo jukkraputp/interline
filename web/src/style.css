@@ -115,6 +115,13 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .now li { border-top: 1px solid var(--rule); } .now a { display: flex; align-items: center; gap: 12px; padding: 12px 0; color: inherit; text-decoration: none; } .now a:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .now .what { flex: 1; } .now small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+.now .place { display: flex; align-items: center; gap: 12px; padding: 12px 0; } .place .what { flex: 1; } .now .place small { white-space: normal; } .now .place small.pre { white-space: pre-wrap; }
+.effort { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); } .route > .effort { padding: 4px 0 20px; } .effort h3 { margin-bottom: 8px; } .effort > .row > .primary { justify-self: start; }
+.tries { display: grid; } .tries li { display: grid; grid-template-columns: 72px minmax(48px, 12rem) minmax(0, 1fr); gap: 4px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--rule); font-size: .9375rem; font-variant-numeric: tabular-nums; }
+.tries .more { grid-column: 2 / -1; } .tries .more[open] { display: grid; gap: 8px; } .dropped > b, .dropped > span { color: var(--soft); font-weight: 400; }
+.score { height: 8px; border-radius: 4px; background: var(--rule); overflow: hidden; } .score i { display: block; height: 100%; background: var(--act); } .dropped .score i { background: var(--edge); }
+.fixes { max-height: 22rem; overflow-y: auto; } .fixes .plain { width: 100%; text-align: start; white-space: normal; }
+
 /* A session. Its line runs beside the conversation, and leaves for a helper and comes back. */
 .session { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; height: 100dvh; position: relative; }
 .head { display: flex; align-items: center; gap: 4px; min-height: 64px; padding: 8px 32px; border-bottom: 1px solid var(--rule); }
@@ -246,5 +253,5 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
   .session { height: calc(100dvh - 52px); } .page { padding: 24px 16px 64px; } .home { padding-top: 32px; } .tabs { padding: 4px 16px 0; } .offline { margin-inline: 16px; }
   .head { padding: 8px 16px; } .head .button-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .head button { width: 44px; padding: 0; } .view { padding: 24px 16px 16px; } .dock { padding: 0 8px 8px; }
 }
-@media (max-width: 40rem) { .when { display: none; } .project .row.grow > :first-child { flex-basis: 100%; } .stop { grid-template-columns: minmax(0, 1fr); gap: 0; } .talk > li { padding-inline-start: 28px; } .branch-out { padding-inline-start: 48px !important; } .shown { margin-inline-start: 8px; } kbd { display: none; } }
+@media (max-width: 40rem) { .tries li { grid-template-columns: 60px minmax(0, 1fr) auto; } .when { display: none; } .project .row.grow > :first-child { flex-basis: 100%; } .stop { grid-template-columns: minmax(0, 1fr); gap: 0; } .talk > li { padding-inline-start: 28px; } .branch-out { padding-inline-start: 48px !important; } .shown { margin-inline-start: 8px; } kbd { display: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }

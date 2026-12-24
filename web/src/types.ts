@@ -122,6 +122,20 @@ export type Mode = 'ask' | 'edit' | 'plan';
 export interface Question { id: string; text: string; many: boolean; secret: boolean; options: { label: string; about: string }[] }
 /** Something a session waits for the person to decide. `always` is what "do not ask again" would cover. */
 export interface Pending { id: string; kind: 'command' | 'edit' | 'helper' | 'plan' | 'question' | 'tool'; title: string; detail: string; why: string; always: string | null; questions: Question[] }
+/** A bug that was fixed before. The tests that came with the fix judge each try. */
+export interface Case { id: string; name: string; folder: string; commit: string; prompt: string; check: string; tests: string[]; fit: 'checking' | 'good' | 'bad'; detail: string }
+/** By case: how many tries passed, of how many. */
+export interface Score { cases: Record<string, [number, number]>; seconds: number }
+/** `target` is `step:<id>` or `role:<id>`. */
+export interface Edit { target: string; before: string; after: string }
+export interface Attempt extends Edit { why: string; score: Score | null; kept: boolean; refused: string }
+export interface Effort {
+  id: string; playbook: string; name: string; stage: 'running' | 'done' | 'stopped' | 'failed'; activity: string; repeats: number; rounds: number; maxTurns: number; turns: number; cases: string[];
+  base: Score | null; attempts: Attempt[]; last: Score | null; chance: number | null; edits: Edit[]; saved: unknown[]; note: string; startedAt: number; endedAt: number | null;
+}
+export interface Improve { cases: Case[]; efforts: Effort[] }
+/** Where the part about Interline stands in one account's own instructions. */
+export interface Place { account: string; file: string; state: 'none' | 'same' | 'old' | 'broken' }
 /** `id` is what the CLI is given, `full` what it then says it uses. */
 export interface Model { id: string; full: string; name: string; about: string }
 /** A session run from this page. */
@@ -146,4 +160,4 @@ export interface Memory {
 }
 export interface DiskEstimate { worktreeMb: number; filesMb: number; ignoredMb: number; claudeWorktreesMb: number }
 
-export type Push = { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
+export type Push = { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'improve'; improve: Improve } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
