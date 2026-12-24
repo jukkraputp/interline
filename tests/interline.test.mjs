@@ -38,7 +38,8 @@ async function start(more = {}) {
   const at = await new Promise((ok, no) => { p.stdout.on('data', (d) => { const m = /127\.0\.0\.1:(\d+)/.exec(d); if (m) ok(Number(m[1])); }); p.once('exit', (c) => no(new Error(`interline exited ${c}`))); });
   return [p, at];
 }
-const quit = (p) => new Promise((ok) => { p.once('exit', ok); p.kill('SIGTERM'); });
+// One that does not go is made to, or the whole test run would never end.
+const quit = (p) => new Promise((ok, no) => { if (p.exitCode !== null || p.signalCode) { ok(); return; } const late = setTimeout(() => { p.kill('SIGKILL'); no(new Error('interline did not quit')); }, 20_000); p.once('exit', () => { clearTimeout(late); ok(); }); p.kill('SIGTERM'); });
 
 before(async () => {
   models = await fakeModels();

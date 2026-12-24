@@ -110,8 +110,8 @@ impl Errands {
         tokio::pin!(over);
         let ok = loop {
             tokio::select! {
-                () = stop.cancelled() => { proc::stop(&mut run.child).await; return; }
-                () = &mut over => { proc::stop(&mut run.child).await; break false; }
+                () = stop.cancelled() => { run.out.close(); proc::stop(&mut run.child).await; return; }
+                () = &mut over => { run.out.close(); proc::stop(&mut run.child).await; break false; }
                 Some(text) = said.recv() => {
                     answered = true;
                     if text.trim().len() > 3 { secrets.push(text.trim().into()); }
@@ -125,7 +125,7 @@ impl Errands {
                         let url = link(&raw);
                         self.change(&id, |e| { e.screen = shown; if url.is_some() { e.url = url; } });
                         // Up and running, so the questions are over. The remote itself is opened anew, and watched, elsewhere.
-                        if first && answered && remote::find_url(&raw).is_some() && !asks(&screen.screen().contents()) { proc::stop_gently(&mut run.child).await; break true; }
+                        if first && answered && remote::find_url(&raw).is_some() && !asks(&screen.screen().contents()) { run.out.close(); proc::stop_gently(&mut run.child).await; break true; }
                     }
                     None => break run.child.wait().await.is_ok_and(|s| s.success()),
                 }
@@ -176,8 +176,9 @@ impl Cli {
         c.args(&p.args).current_dir(&p.cwd).kill_on_drop(true);
         for (k, v) in env_for(&p.account) { match v { Some(v) => c.env(k, v), None => c.env_remove(k) }; }
         let (tx, out) = mpsc::channel(64);
-        // Reads on a thread of its own, since a terminal is not something to wait on otherwise.
-        let read = |mut f: File, tx: mpsc::Sender<Vec<u8>>| { std::thread::spawn(move || { let mut b = [0u8; 8192]; while let Ok(n @ 1..) = f.read(&mut b) { if tx.blocking_send(b[..n].to_vec()).is_err() { return; } } }); };
+        // Reads on a thread of its own, since a terminal is not something to wait on otherwise. It reads to the very end
+        // even when nobody listens: on a Mac a program cannot exit while its terminal still holds words.
+        let read = |mut f: File, tx: mpsc::Sender<Vec<u8>>| { std::thread::spawn(move || { let mut b = [0u8; 8192]; while let Ok(n @ 1..) = f.read(&mut b) { let _ = tx.blocking_send(b[..n].to_vec()); } }); };
         let own = |fd: i32| -> File { // SAFETY: each descriptor was just made here and has no other owner.
             unsafe { File::from(OwnedFd::from_raw_fd(fd)) } };
         let input = if p.terminal {

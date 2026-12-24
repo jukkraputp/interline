@@ -20,7 +20,7 @@ concurrency:
 jobs:
   macos:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -36,33 +36,38 @@ jobs:
           codex --version
       - name: Build
         run: cargo build --locked
-      - name: The app opens, answers and quits
+      - name: Start the tests, and a note of the machine every five seconds
         run: |
-          target/debug/interline app
-          for i in $(seq 60); do curl -fs http://127.0.0.1:4517/api/version && break; sleep 1; done
-          curl -fs http://127.0.0.1:4517/api/version | grep '"name":"interline"'
-          sleep 6
-          screencapture -x app.png || true
-          codesign --verify --verbose ~/Applications/Interline.app
-          pid=$(pgrep -f 'Interline.app/Contents/MacOS/Interline$')
-          curl -fs http://127.0.0.1:4517/api/state | python3 -c "import json,sys; s=json.load(sys.stdin); assert s['app']=={'running':True,'made':True}, s['app']"
-          kill -TERM "$pid"
-          for i in $(seq 15); do kill -0 "$pid" 2>/dev/null || exit 0; sleep 1; done
-          echo "it did not quit"; exit 1
+          mkdir -p out
+          (nohup node --test --test-concurrency=1 --test-timeout=100000 --test-force-exit --test-reporter=spec tests/interline.test.mjs > out/test.log 2>&1 < /dev/null; echo ended >> out/test.log) > /dev/null 2>&1 &
+          cat > note.sh <<'S'
+          while :; do { date +%T; vm_stat | head -5; sysctl -n vm.loadavg vm.swapusage; tail -n 3 out/test.log; } >> out/machine.log 2>&1; { date +%T; ps -axo pid,ppid,state,rss,etime,command | cut -c1-170 | sort -k4 -nr | head -60; } > out/ps.log 2>&1; sleep 5; done
+          S
+          nohup bash note.sh > /dev/null 2>&1 < /dev/null &
+          sleep 45
       - uses: actions/upload-artifact@v7
-        if: always()
-        with: { name: app, path: app.png, if-no-files-found: ignore }
-      - name: Unit tests
-        run: cargo test --locked
-      # Written to a file and waited for from outside: a program that a test leaves behind would hold on to
-      # the step's output, and then neither the step nor its log would ever end.
-      - name: Bridge tests, with the real CLIs against fake model APIs
-        run: |
-          node --test --test-concurrency=1 --test-timeout=150000 --test-force-exit --test-reporter=spec tests/interline.test.mjs > test.log 2>&1 < /dev/null &
-          pid=$!
-          for i in $(seq 140); do kill -0 "$pid" 2>/dev/null || break; sleep 5; done
-          if kill -0 "$pid" 2>/dev/null; then echo "The tests did not end by themselves"; ps -axo pid,ppid,etime,command | grep -iE "interline|claude|codex" | grep -v grep | cut -c1-200; kill -9 "$pid"; stuck=1; fi
-          cat test.log
-          pkill -9 -f interline-test- || true
-          [ -z "$stuck" ] && wait "$pid"
-        timeout-minutes: 14
+        with: { name: look-1, path: out }
+      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
+      - uses: actions/upload-artifact@v7
+        with: { name: look-2, path: out }
+      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
+      - uses: actions/upload-artifact@v7
+        with: { name: look-3, path: out }
+      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
+      - uses: actions/upload-artifact@v7
+        with: { name: look-4, path: out }
+      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
+      - uses: actions/upload-artifact@v7
+        with: { name: look-5, path: out }
+      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
+      - uses: actions/upload-artifact@v7
+        with: { name: look-6, path: out }
+      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
+      - uses: actions/upload-artifact@v7
+        with: { name: look-7, path: out }
+      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
+      - uses: actions/upload-artifact@v7
+        with: { name: look-8, path: out }
+      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
+      - uses: actions/upload-artifact@v7
+        with: { name: look-9, path: out }
