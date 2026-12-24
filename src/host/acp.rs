@@ -74,6 +74,8 @@ impl Told {
             if let Some(c) = self.calls.get_mut(&id) { c.over = true; }
             // What was read, or written, is not worth telling a second time.
             let said = if matches!(c.kind.as_str(), "read" | "edit") && s == "completed" { String::new() } else { c.out };
+            let media = crate::files::pictures(&u["content"]);
+            if !media.is_empty() { out.push(Change::Shown(id.clone(), media)); }
             out.push(Change::Ended(id, said, s == "completed"));
         }
         out
@@ -355,6 +357,7 @@ pub async fn recall(a: &Account, native: &str, folder: &str) -> Result<Vec<Item>
         for c in all { match c {
             Change::Item(i) => match items.iter_mut().find(|x| x.id == i.id) { Some(x) => *x = i, None => items.push(i) },
             Change::Ended(id, out, ok) => if let Some(x) = items.iter_mut().find(|x| x.id == id) { x.output = clip(out.trim_end(), 12_000); x.state = if ok { StepState::Done } else { StepState::Failed }; },
+            Change::Shown(id, m) => if let Some(x) = items.iter_mut().find(|x| x.id == id) { x.media = m; },
             _ => {}
         } }
         for i in items.iter_mut().filter(|i| i.state == StepState::Running) { i.state = StepState::Failed; }

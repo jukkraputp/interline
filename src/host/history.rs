@@ -18,6 +18,7 @@ pub fn read(a: &Account, native: &str, folder: &str) -> Option<Vec<Item>> {
         match c {
             Change::Item(i) => match items.iter_mut().find(|x| x.id == i.id) { Some(x) => *x = i, None => items.push(i) },
             Change::Ended(id, out, ok) => if let Some(x) = items.iter_mut().find(|x| x.id == id) { x.output = clip(out.trim_end(), 12_000); x.state = if ok { StepState::Done } else { StepState::Failed }; },
+            Change::Shown(id, m) => if let Some(x) = items.iter_mut().find(|x| x.id == id) { x.media = m; },
             _ => {}
         }
     }
@@ -73,6 +74,8 @@ pub fn claude_message(m: &Value, with_person: bool) -> Vec<Change> {
             (Some("user"), Some("tool_result")) => {
                 let t = c["content"].as_str().map(String::from).unwrap_or_else(|| c["content"].as_array().into_iter().flatten().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join("\n"));
                 out.push(Change::Ended(c["tool_use_id"].as_str().unwrap_or_default().into(), t, c["is_error"] != true));
+                let media = crate::files::pictures(&c["content"]);
+                if !media.is_empty() { out.push(Change::Shown(c["tool_use_id"].as_str().unwrap_or_default().into(), media)); }
             }
             _ => {}
         }
@@ -138,7 +141,10 @@ fn codex_row(r: &Value) -> Vec<Change> {
             let ok = o["success"] != false && !t.lines().take(6).any(|l| l.starts_with("Process exited with code ") && !l.ends_with("code 0"));
             // What follows this line is what the command printed. The rest is Codex's own notes.
             let t = t.split_once("\nOutput:\n").map_or(t.clone(), |(_, x)| x.to_string());
-            return vec![Change::Ended(call.into(), t, ok)];
+            let media = crate::files::pictures(o);
+            let mut c = vec![Change::Ended(call.into(), t, ok)];
+            if !media.is_empty() { c.push(Change::Shown(call.into(), media)); }
+            return c;
         }
         _ => return vec![],
     };

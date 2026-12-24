@@ -16,6 +16,7 @@ import { fakeOauth } from './fake-oauth.mjs';
 import { quoteMarks } from '../web/src/marks.ts';
 import { split } from '../web/src/families.ts';
 import { pieces } from '../web/src/links.ts';
+import * as paths from '../web/src/paths.ts';
 import { contrast, parse, readable } from '../web/src/tones.ts';
 import { back, level, newLine, outgoing, shown, space, toggle } from '../web/src/list.ts';
 
@@ -362,6 +363,40 @@ it('a session elsewhere sends a message to one that is open on the page, and it 
   await api('PUT', `talks/${id}/title`, { text: '  ห้องคิว\n' }); assert.equal((await api('GET', 'state')).talks.find((x) => x.id === id).title, 'ห้องคิว');
   await assert.rejects(api('PUT', `talks/${id}/title`, { text: '  ' }), /ชื่อว่างไม่ได้/);
   mac.close(); for (const s of [id, b]) await api('DELETE', `talks/${s}`, {});
+});
+
+it('files, pictures and videos that a session names can be opened, and nothing beyond them', async () => {
+  const media = (p) => `http://127.0.0.1:${port}/api/files/media?path=${encodeURIComponent(p)}`, there = join(repo, 'shot.png'), png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  writeFileSync(there, png); writeFileSync(join(repo, 'clip.mp4'), '0123456789'); writeFileSync(join(repo, 'ห้อง คิว.md'), '# hi\n');
+  models.brain = (c) => (c.after ? { text: 'see `shot.png`' } : c.cli === 'claude' ? { call: ['Read', { file_path: there }] } : { call: ['view_image', { path: there }] });
+  for (const agent of ['claude', 'codex']) {
+    const { id } = await api('POST', 'talks', { agent, folder: repo, text: 'look', mode: 'edit' });
+    await settled(id);
+    const got = (await api('GET', `talks/${id}`)).items.find((i) => i.media);
+    assert.equal(got?.media.length, 1, `${agent} brought the picture back`);
+    const r = await fetch(media(got.media[0]));
+    assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/png'); assert.match(r.headers.get('content-security-policy'), /sandbox/);
+    await api('DELETE', `talks/${id}`, {});
+  }
+  models.brain = () => ({ text: 'ok' }); const { id: open } = await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'hi', mode: 'edit' });
+  const look = (names) => api('POST', 'files/look', { folder: repo, names });
+  const found = await look(['shot.png', './clip.mp4', there, 'ห้อง คิว.md', 'nothing.rs', '/etc/passwd']);
+  assert.deepEqual(Object.fromEntries(Object.entries(found).map(([k, v]) => [k, v.kind])), { 'shot.png': 'image', './clip.mp4': 'video', [there]: 'image', 'ห้อง คิว.md': 'text' });
+  assert.deepEqual(await api('GET', `files/text?path=${encodeURIComponent(found['ห้อง คิว.md'].path)}`), { text: '# hi\n', cut: false });
+  const part = await fetch(media(found['./clip.mp4'].path), { headers: { range: 'bytes=2-4' } });
+  assert.equal(part.status, 206); assert.equal(part.headers.get('content-range'), 'bytes 2-4/10'); assert.equal(await part.text(), '234');
+  for (const p of ['/etc/passwd', '/etc/hostname']) { await assert.rejects(api('GET', `files/text?path=${encodeURIComponent(p)}`)); await assert.rejects(api('POST', 'files/open', { path: p, with: 'app' })); assert.notEqual((await fetch(media(p))).status, 200); }
+  assert.equal((await fetch(media(there), { headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
+  assert.deepEqual(await api('POST', 'files/open', { path: there, with: 'app' }), { opened: false }); // no windows in the tests
+  await api('DELETE', `talks/${open}`, {});
+});
+
+test('paths: what may be a file in the words of an agent', () => {
+  assert.deepEqual(paths.spot('src/main.rs:12:3'), { name: 'src/main.rs', line: 12 }); assert.deepEqual(paths.spot('/a/b.ts#L7-L9'), { name: '/a/b.ts', line: 7 }); assert.deepEqual(paths.spot('/a/my%20file.png'), { name: '/a/my file.png', line: null });
+  for (const s of ['src/main.rs', 'README.md', '~/x', './run', '/tmp/a b.png', 'src/host/']) assert.ok(paths.likely(s), s);
+  for (const s of ['npm run build', '--flag', 'foo()', 'https://a.b/c.png', 'a && b.sh', 'true', 'x.y()']) assert.ok(!paths.likely(s), s);
+  assert.deepEqual(paths.bare('แก้ src/a.ts:4แล้ว ดู README.md. e.g. v1.2.3 and/or example.com'), ['แก้ ', { file: 'src/a.ts:4' }, 'แล้ว ดู ', { file: 'README.md' }, '. e.g. v1.2.3 and/or example.com']);
+  assert.deepEqual(paths.mediaIn('`a.png` [clip](out/b.mp4) ![x](c.png) c.png /tmp/d.webp https://x.y/e.png a.png\n```\nf.png\n```'), ['a.png', 'out/b.mp4', '/tmp/d.webp']);
 });
 
 it('out of quota: a session waits, and goes on by itself on the same account when told to', async (t) => {

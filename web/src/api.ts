@@ -4,7 +4,7 @@ import type { Habit, Account, Agent, Ask, Errand, Improve, Item, Memory, Native,
 
 export interface AppState {
   /** By folder: the accounts work there used last. */ habits: Record<string, Habit>;
-  home: string; userHome: string; mac: boolean; version: string; update: Update; improve: Improve; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; /** Sessions kept at the top, by the id in their address. */ pins: string[]; /** By account, once read. */ limits: Record<string, Reading>; talks: Talk[]; remotes: RemoteStatus[]; errands: Errand[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
+  home: string; userHome: string; /** Editors on this computer: the start of their links, and their names. */ editors: [string, string][]; mac: boolean; version: string; update: Update; improve: Improve; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; /** Sessions kept at the top, by the id in their address. */ pins: string[]; /** By account, once read. */ limits: Record<string, Reading>; talks: Talk[]; remotes: RemoteStatus[]; errands: Errand[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
   broken: { kind: string; id: string; source: string; error: string }[];
 }
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {

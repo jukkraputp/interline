@@ -227,6 +227,12 @@ Interline never writes a key or token to disk or shows one. It reads the variabl
 
 Installing the bridge changes that CLI's settings: through `claude mcp add --scope user` for Claude, and by adding `[mcp_servers.interline]` to `config.toml` for Codex, whose earlier file is kept as `config.toml.before-interline`. The remove button undoes both.
 
+### Pictures, videos and files
+
+Pictures and videos that an agent makes or names appear in the conversation, and so do pictures that a tool hands back. A picture opens large, a video plays in place. A path in an answer becomes a link once the file is there: it opens inside Interline at the line it names, with buttons for Cursor, VS Code, Windsurf or Zed when you have them, and for Finder.
+
+The page can only read files in the folders your sessions work in and in the folders for temporary files, plus pictures and videos elsewhere in your home folder that are not hidden. It never runs a file. Pictures from the internet are shown as links, since loading one tells its owner that you read the answer.
+
 ### Messages between open sessions
 
 A session that is open anywhere can write to one on Interline's page: `ask` with that session's id in `session`. The CLI's own id and the page's address work too. This is for a session that is more than a helper, such as one that keeps a queue of work.

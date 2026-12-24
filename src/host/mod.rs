@@ -43,6 +43,8 @@ pub enum Change {
     Item(Item),
     /// How a tool call ended: its id, what it printed and whether it worked.
     Ended(String, String, bool),
+    /// Pictures that a step brought back.
+    Shown(String, Vec<String>),
     /// More of the answer that is being written.
     Words(String),
     Ask(Pending),
@@ -416,6 +418,7 @@ impl Hosts {
                 let new = self.get(id).is_ok_and(|t| t.native.as_ref() != Some(&n) || t.fork_from.is_some()); if new { self.change(id, |t| { t.native = Some(n); t.fork_from = None; }); self.save(); } }
             Change::Item(i) => self.item(id, i),
             Change::Ended(tool, out, ok) => self.ended(id, &tool, &out, ok),
+            Change::Shown(tool, media) => { let found = self.all.lock().unwrap().get(id).and_then(|l| l.items.as_ref()?.iter().find(|i| i.id == tool).cloned()); if let Some(i) = found { self.item(id, Item { media, ..i }); } }
             Change::Words(w) => { if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.words.push_str(&w); } self.bridge.push(&Push::Words { talk: id, text: &w }); }
             Change::Ask(p) => self.change(id, |t| { t.pending.retain(|x| x.id != p.id); t.pending.push(p); t.state = TalkState::Waiting; }),
             Change::Unask(p) => self.change(id, |t| { t.pending.retain(|x| x.id != p); if t.pending.is_empty() && t.state == TalkState::Waiting { t.state = TalkState::Working; } }),

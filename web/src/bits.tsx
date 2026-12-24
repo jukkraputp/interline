@@ -1,5 +1,7 @@
 import { pieces, safe } from './links.ts';
-import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { Folder, Inline, Mentioned, Place } from './Files.tsx';
+import { bare, likely } from './paths.ts';
+import { Suspense, lazy, useContext, useEffect, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import type { Agent } from './types.ts';
 
 export function ago(t: number): string {
@@ -86,23 +88,32 @@ const Out = ({ url, children }: { url: string; children: ReactNode }) => <a href
 /** Text as it is, with the addresses in it to press. */
 export const Linked = ({ text }: { text: string }) => <>{pieces(text).map((p, i) => (typeof p === 'string' ? p : <Out key={i} url={p.url}>{p.url}</Out>))}</>;
 
-// Code, then a link with words of its own, bold, and an address in angle brackets.
-const MARKS = /(`[^`]+`|\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)|\*\*.+?\*\*|<https?:\/\/[^\s<>]+>)/gi;
+/** Plain words of an agent, where a file it names can be pressed too. */
+const Words = ({ text }: { text: string }) => <>{pieces(text).map((p, i) => (typeof p !== 'string' ? <Out key={i} url={p.url}>{p.url}</Out> : bare(p).map((b, k) => (typeof b === 'string' ? b : <Place key={`${i}.${k}`} name={b.file}>{b.file}</Place>))))}</>;
+
+// A picture, code, then a link with words of its own, bold, and an address in angle brackets.
+const MARKS = /(!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))+\)|`[^`]+`|\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)|\*\*.+?\*\*|<https?:\/\/[^\s<>]+>)/gi;
 function inline(s: string): ReactNode[] {
   return s.split(MARKS).map((p, i) => {
-    if (p.length > 2 && p.startsWith('`') && p.endsWith('`')) { const c = p.slice(1, -1), [only, more] = pieces(c); return <code key={i}>{only && !more && typeof only !== 'string' ? <Linked text={c} /> : c}</code>; }
+    if (p.length > 2 && p.startsWith('`') && p.endsWith('`')) { const c = p.slice(1, -1), [only, more] = pieces(c); return <code key={i}>{only && !more && typeof only !== 'string' ? <Linked text={c} /> : likely(c) ? <Place name={c}>{c}</Place> : c}</code>; }
+    const art = /^!\[([^\]]*)\]\((.+?)(?:\s+"[^"]*")?\)$/.exec(p);
+    // One from the internet is only fetched when the person opens it, since loading it already tells its owner something.
+    if (art) { const url = safe(art[2]!); return url ? <Out key={i} url={url}>{art[1] || url}</Out> : <Inline key={i} name={art[2]!} alt={art[1]!} />; }
     if (p.length > 4 && p.startsWith('**') && p.endsWith('**')) return <strong key={i}>{inline(p.slice(2, -2))}</strong>;
     const m = /^\[([^\]]+)\]\((\S+?)(?:\s+"[^"]*")?\)$/.exec(p);
     // One that leads to a file, or anywhere a browser should not go, says where in words.
-    if (m) { const url = safe(m[2]!); return url ? <Out key={i} url={url}>{/* One address dressed up as another shows the real one. */ /^(https?:|www\.)/i.test(m[1]!) ? url : inline(m[1]!)}</Out> : <Fragment key={i}>{!m[2]!.includes(m[1]!.replace(/`/g, '')) && <>{m[1]} </>}<code>{m[2]}</code></Fragment>; }
-    return <Linked key={i} text={/^<https?:/i.test(p) ? p.slice(1, -1) : p} />;
+    if (m) { const url = safe(m[2]!); return url ? <Out key={i} url={url}>{/* One address dressed up as another shows the real one. */ /^(https?:|www\.)/i.test(m[1]!) ? url : inline(m[1]!)}</Out> : <Leads key={i} words={m[1]!} to={m[2]!} />; }
+    return <Words key={i} text={/^<https?:/i.test(p) ? p.slice(1, -1) : p} />;
   });
 }
+/** A link of an agent to a file. When it is not there, the words say where it was meant to lead. */
+const Leads = ({ words, to }: { words: string; to: string }) => { const plain = words.replace(/`/g, ''), same = to.includes(plain); return <Place name={to} otherwise={<>{!same && <>{words} </>}<code>{to}</code></>}>{same && words.startsWith('`') ? <code>{plain}</code> : plain}</Place>; };
 /** The cells of one row of a table. A bar after a backslash belongs to the words. */
 const cells = (l: string) => l.replace(/\\\|/g, '\0').trim().replace(/^\||\|$/g, '').split('|').map((c) => c.replace(/\0/g, '|').trim());
 const RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 /** Enough markdown for what agents write. Text is only ever rendered as text. */
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, files }: { text: string; /** It is finished, so what it names can be shown. */ files?: boolean }) {
+  const folder = useContext(Folder);
   const out: ReactNode[] = [];
   const src = text.split('\n');
   for (let i = 0; i < src.length; i++) {
@@ -124,5 +135,5 @@ export function Markdown({ text }: { text: string }) {
       if (m) out.push(<p key={i} className="li" style={{ marginInlineStart: `${Math.min(m[1]!.length, 8) * 0.5}rem` }}><span>{/\d/.test(m[2]!) ? m[2] : '•'}</span><span>{inline(m[3]!)}</span></p>);
     } else if (l.trim()) out.push(<p key={i}>{inline(l)}</p>);
   }
-  return <div className="md">{out}</div>;
+  return <Folder.Provider value={files ? folder : null}><div className="md">{out}{files && <Mentioned text={text} />}</div></Folder.Provider>;
 }

@@ -3,11 +3,12 @@ import '@fontsource-variable/anuphan';
 import '@fontsource/jetbrains-mono/latin-400.css';
 import './style.css';
 import { AppContext, useAppState } from './api.ts';
+import { FileView } from './Files.tsx';
 import { Shell } from './Shell.tsx';
 
 function Root() {
   const { app, error, notice } = useAppState();
   if (!app) return <main className="page"><p className="empty">{error || 'กำลังเปิด Interline'}</p></main>;
-  return <AppContext.Provider value={app}><Shell error={error} />{notice && <div className={`toast${notice.bad ? ' bad' : ''}`} role={notice.bad ? 'alert' : 'status'}>{notice.text}</div>}</AppContext.Provider>;
+  return <AppContext.Provider value={app}><Shell error={error} /><FileView />{notice && <div className={`toast${notice.bad ? ' bad' : ''}`} role={notice.bad ? 'alert' : 'status'}>{notice.text}</div>}</AppContext.Provider>;
 }
 createRoot(document.getElementById('root')!).render(<Root />);

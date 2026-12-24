@@ -207,6 +207,8 @@ impl Codex {
             "fileChange" => step("edit", paths(i, &self.folder), diffs(i)),
             "mcpToolCall" if i["server"] == "interline" && i["tool"] == "ask" => step("ask", text(&i["arguments"]["task"]), text(&i["arguments"]["agent"])),
             "mcpToolCall" => step("tool", format!("{} {}", text(&i["server"]), text(&i["tool"])), super::history::arguments(&i["arguments"])),
+            "imageGeneration" => Item { media: i["savedPath"].as_str().map(String::from).into_iter().collect(), ..step("image", text(&i["revisedPrompt"]), String::new()) },
+            "imageView" => { let p = text(&i["path"]); Item { media: vec![p.clone()], ..step("read", p, String::new()) } }
             "webSearch" => step("tool", format!("ค้นเว็บ {}", text(&i["query"])), String::new()),
             "contextCompaction" if ended => return vec![Change::Item(Item::note(&id, "ย่อบทสนทนาก่อนหน้าแล้ว เพื่อให้มีที่ทำงานต่อ"))],
             _ => return vec![],
@@ -216,6 +218,8 @@ impl Codex {
             .unwrap_or_else(|| i["result"]["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n"));
         let ok = !matches!(i["status"].as_str(), Some("failed" | "declined")) && i["exitCode"].as_i64().unwrap_or(0) == 0;
         // Its first line may have been missed, when it was over at once.
+        let media = [&i["result"]["content"], &i["contentItems"]].into_iter().flat_map(crate::files::pictures).collect::<Vec<_>>();
+        let begun = if media.is_empty() { begun } else { Item { media, ..begun } };
         vec![Change::Item(begun), Change::Ended(id, out, ok)]
     }
     fn asked(&mut self, m: &Value, say: &Say) -> Vec<Change> {

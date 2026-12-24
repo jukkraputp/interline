@@ -2,6 +2,7 @@
 use crate::limits::Limits;
 use crate::bridge::Bridge;
 use crate::errand::{Errands, What};
+use crate::files as named;
 use crate::error::{UserError, user};
 use crate::library::{self, Kind};
 use crate::memory::Settings;
@@ -57,6 +58,8 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct NewAccount { agent: Agent, label: String, billing: Billing }
 #[derive(Deserialize)] struct Auth { billing: Billing, #[serde(default)] var: Option<String> }
 #[derive(Deserialize)] struct Say { text: String }
+#[derive(Deserialize)] struct LookUp { folder: String, names: Vec<String> }
+#[derive(Deserialize)] struct OpenIt { path: String, with: String, #[serde(default)] line: Option<u32> }
 #[derive(Deserialize)] struct Fork { native: String }
 #[derive(Deserialize)] struct Set { mode: Mode }
 #[derive(Deserialize)] struct Fresh { #[serde(default)] fresh: bool }
@@ -136,6 +139,11 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/app", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { if body::<Fresh>(&b)?.fresh { e.hosts.new_in_app(&id)?; } else { e.hosts.to_app(&id).await?; } done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.back(&id)?; done() }))
         .route("/api/talks/{id}/seen", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.seen(&id, body::<Look>(&b)?.all)?; done() }))
         .route("/api/sessions/{id}/seen", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.settle(&id); done() }))
+        // Files that a conversation names.
+        .route("/api/files/look", post(|State(e): App, b: Bytes| async move { let w: LookUp = body(&b)?; let all = at_work(&e); ok(tokio::task::spawn_blocking(move || w.names.into_iter().take(200).filter_map(|n| named::look(&w.folder, &n, &all).map(|f| (n, f))).collect::<HashMap<_, _>>()).await?) }))
+        .route("/api/files/text", get(|State(e): App, Query(q): Q| async move { let (text, cut) = named::read(want(&q, "path")?, &at_work(&e))?; ok(json!({ "text": text, "cut": cut })) }))
+        .route("/api/files/media", get(media))
+        .route("/api/files/open", post(|State(e): App, b: Bytes| async move { let w: OpenIt = body(&b)?; ok(json!({ "opened": named::open(&w.path, &w.with, w.line, &at_work(&e))? })) }))
         // A session run from here by its id in Interline, one open elsewhere by its CLI's.
         .route("/api/pins/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.pin(&id, body::<Pin>(&b)?.on); done() }))
         .route("/api/sessions/{id}", get(|State(e): App, Seg(id): Seg<String>| async move {
@@ -221,6 +229,26 @@ async fn disk_report() -> Reply {
     ok(json!({ "accounts": all.iter().zip(homes).map(|(a, mb)| (a.id.clone(), mb)).collect::<HashMap<_, _>>(), "interlineMb": own[..3].iter().sum::<u64>(), "oldMb": if old.exists() { own[3] } else { 0 }, "oldPath": old }))
 }
 
+/// Where sessions and helpers work, with the repository around each.
+fn at_work(e: &All) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = e.hosts.list().into_iter().map(|t| t.folder).chain(e.bridge.sessions().into_iter().map(|n| n.folder)).chain(e.bridge.asks().into_iter().map(|a| a.folder)).map(PathBuf::from).collect();
+    all.sort(); all.dedup();
+    all.into_iter().map(|p| p.ancestors().find(|a| a.join(".git").exists()).map_or(p.clone(), Path::to_path_buf)).collect()
+}
+async fn media(State(e): App, Query(q): Q, h: HeaderMap) -> Result<Response, Fail> {
+    // Another website could not read it, but it could show it.
+    if h.get("sec-fetch-site").is_some_and(|s| s != "same-origin" && s != "none") { return Ok(StatusCode::FORBIDDEN.into_response()); }
+    let (path, range) = (want(&q, "path")?.to_string(), h.get(header::RANGE).and_then(|r| r.to_str().ok()).map(String::from));
+    let all = at_work(&e);
+    let p = tokio::task::spawn_blocking(move || named::part(&path, range.as_deref(), &all)).await??;
+    let to = p.from + p.bytes.len() as u64;
+    let mut r = (if p.part { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK }, [(header::CONTENT_TYPE, p.kind), (header::ACCEPT_RANGES, "bytes"), (header::CACHE_CONTROL, "no-cache"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        // A drawing can hold a script. Opened by itself it gets nothing to work with.
+        (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:")], p.bytes).into_response();
+    if p.part { r.headers_mut().insert(header::CONTENT_RANGE, format!("bytes {}-{}/{}", p.from, to.saturating_sub(1), p.all).parse()?); }
+    Ok(r)
+}
+
 /// This server can run commands, so another website must not be able to reach it through the browser.
 async fn guard(port: u16, req: Request, next: Next) -> Response {
     let refuse = |code, msg: &str| (code, Json(json!({ "error": msg }))).into_response();
@@ -235,7 +263,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
 
 async fn state(State(e): App) -> Reply {
     let mut v = serde_json::to_value(library::load(None))?;
-    let more = json!({ "home": *HOME, "userHome": user_home(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "habits": crate::habits::all(), "pins": e.bridge.pins(), "limits": e.limits.all(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
+    let more = json!({ "home": *HOME, "userHome": user_home(), "editors": named::editors(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "habits": crate::habits::all(), "pins": e.bridge.pins(), "limits": e.limits.all(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
     if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
     Ok(Json(v))
 }

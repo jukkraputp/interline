@@ -1,0 +1,193 @@
+//! Files that a conversation names: whether they are there, what is in them, and opening them on this computer.
+//! Only what lies where agents work can be read from the page, and nothing is ever run by opening it.
+use crate::error::user;
+use crate::paths::{at, user_home};
+use anyhow::Result;
+use serde::Serialize;
+use serde_json::Value;
+use std::fs::{self, File};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const MOST_TEXT: u64 = 1 << 20;
+/// Pictures from tools are copies, so they may go after a while.
+const KEPT: Duration = Duration::from_secs(14 * 24 * 3600);
+const KEPT_BYTES: u64 = 300 << 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind { Image, Video, Text, Folder, Other }
+#[derive(Debug, Serialize)]
+pub struct Found { pub path: String, pub kind: Kind, pub size: u64 }
+
+/// The type a browser is told, for what it can show.
+pub fn media(p: &Path) -> Option<&'static str> {
+    Some(match p.extension()?.to_str()?.to_lowercase().as_str() {
+        "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", "avif" => "image/avif", "bmp" => "image/bmp", "ico" => "image/x-icon", "svg" => "image/svg+xml",
+        "mp4" | "m4v" => "video/mp4", "webm" => "video/webm", "mov" => "video/quicktime", "ogv" => "video/ogg",
+        _ => return None,
+    })
+}
+fn real(p: &Path) -> Option<PathBuf> { p.canonicalize().ok() }
+/// Where agents put things besides the project: what is only there for a while, and what tools handed over.
+fn shared() -> Vec<PathBuf> { [std::env::temp_dir(), "/tmp".into(), at("media")].iter().filter_map(|p| real(p)).collect() }
+/// The file itself, when the page may show it. `folders` are the ones that sessions work in.
+fn open_to(p: &Path, folders: &[PathBuf]) -> Option<PathBuf> {
+    let p = real(p)?;
+    let within = |d: &PathBuf| p.starts_with(d);
+    if folders.iter().filter_map(|f| real(f)).any(|f| within(&f)) || shared().iter().any(within) { return Some(p); }
+    let own = p.strip_prefix(real(&user_home())?).is_ok_and(personal);
+    own.then_some(p)
+}
+/// A picture may also lie elsewhere in the person's own folder, such as on the desktop, but not among what programs hide there.
+/// What Codex draws is the exception.
+fn personal(p: &Path) -> bool {
+    let has = |f: fn(&str) -> bool| p.components().any(|c| f(&c.as_os_str().to_string_lossy()));
+    media(p).is_some() && (!has(|c| c.starts_with('.')) || has(|c| c == "generated_images"))
+}
+fn kind(p: &Path) -> Option<(Kind, u64)> {
+    let m = p.metadata().ok()?;
+    if m.is_dir() { return Some((Kind::Folder, 0)); }
+    if !m.is_file() { return None; }
+    let k = match media(p) { Some(t) if t.starts_with("image/") => Kind::Image, Some(_) => Kind::Video, None => {
+        let mut b = vec![0; 4096];
+        let n = File::open(p).ok()?.read(&mut b).ok()?;
+        if b[..n].contains(&0) { Kind::Other } else { Kind::Text }
+    } };
+    Some((k, m.len()))
+}
+/// Looks up one name out of a conversation. A short one is meant from the session's folder.
+pub fn look(folder: &str, name: &str, folders: &[PathBuf]) -> Option<Found> {
+    let name = name.strip_prefix("file://").unwrap_or(name);
+    if name.is_empty() || name.len() > 1000 { return None; }
+    let p = match name.strip_prefix("~/") { Some(r) => user_home().join(r), None => Path::new(folder).join(name) };
+    if !p.is_absolute() { return None; }
+    let p = open_to(&p, folders)?;
+    let (kind, size) = kind(&p)?;
+    Some(Found { path: p.to_string_lossy().into_owned(), kind, size })
+}
+fn allowed(path: &str, folders: &[PathBuf]) -> Result<PathBuf> { open_to(Path::new(path), folders).ok_or_else(|| user("ไม่พบไฟล์นี้แล้ว หรืออยู่นอกโฟลเดอร์ของ session")) }
+/// What is in a text file, and whether the rest was left out.
+pub fn read(path: &str, folders: &[PathBuf]) -> Result<(String, bool)> {
+    let p = allowed(path, folders)?;
+    if !matches!(kind(&p), Some((Kind::Text, _))) { return Err(user("ไฟล์นี้ไม่ใช่ข้อความ")); }
+    let mut b = vec![];
+    File::open(&p)?.take(MOST_TEXT).read_to_end(&mut b)?;
+    Ok((String::from_utf8_lossy(&b).into_owned(), p.metadata()?.len() > MOST_TEXT))
+}
+
+/// A part of a picture or video. A player asks for one piece after the other.
+pub struct Part { pub kind: &'static str, pub from: u64, pub all: u64, pub bytes: Vec<u8>, /** Whether a piece was asked for. */ pub part: bool }
+pub fn part(path: &str, range: Option<&str>, folders: &[PathBuf]) -> Result<Part> {
+    const PIECE: u64 = 4 << 20;
+    const WHOLE: u64 = 200 << 20;
+    let p = allowed(path, folders)?;
+    let kind = media(&p).ok_or_else(|| user("ไฟล์นี้ไม่ใช่ภาพหรือวิดีโอ"))?;
+    let mut f = File::open(&p)?;
+    let all = f.metadata()?.len();
+    // "bytes=0-", "bytes=100-199", or the last so many as "bytes=-500".
+    let asked = range.and_then(|r| r.strip_prefix("bytes=")).and_then(|r| r.split_once('-')).and_then(|(a, b)| if a.is_empty() { Some((all.saturating_sub(b.parse().ok()?), all)) } else { Some((a.parse().ok()?, b.parse::<u64>().map_or(all, |b| b.saturating_add(1)))) });
+    let (from, to) = match asked { Some((a, b)) if a < all => (a, b.min(all).clamp(a + 1, a + PIECE)), Some(_) => return Err(user("ช่วงของไฟล์ไม่ถูกต้อง")), None if all > WHOLE => return Err(user("ไฟล์ใหญ่เกินไป เปิดในแอพแทน")), None => (0, all) };
+    f.seek(SeekFrom::Start(from))?;
+    let mut bytes = Vec::with_capacity(usize::try_from(to - from).unwrap_or(0));
+    f.take(to - from).read_to_end(&mut bytes)?;
+    Ok(Part { kind, from, all, bytes, part: asked.is_some() })
+}
+
+/// Editors that take a file and a line as a link: how the link begins, and the name of the app.
+const EDITORS: [(&str, &str); 5] = [("cursor", "Cursor"), ("vscode", "Visual Studio Code"), ("windsurf", "Windsurf"), ("zed", "Zed"), ("vscode-insiders", "Visual Studio Code - Insiders")];
+pub fn editors() -> Vec<(&'static str, &'static str)> {
+    if !cfg!(target_os = "macos") { return vec![]; }
+    EDITORS.into_iter().filter(|(_, name)| [PathBuf::from("/Applications"), user_home().join("Applications")].iter().any(|d| d.join(format!("{name}.app")).exists())).collect()
+}
+/// Opens a file for the person. What could run when it is opened goes to an editor as text, or is only shown in its folder.
+pub fn open(path: &str, with: &str, line: Option<u32>, folders: &[PathBuf]) -> Result<bool> {
+    let p = allowed(path, folders)?;
+    let (kind, _) = kind(&p).ok_or_else(|| user("ไม่พบไฟล์นี้แล้ว"))?;
+    if let Some((scheme, _)) = EDITORS.iter().find(|(s, _)| *s == with) {
+        let place: String = p.to_string_lossy().split('/').map(crate::accounts::escaped).collect::<Vec<_>>().join("/");
+        return crate::accounts::open_link(&format!("{scheme}://file{place}{}", line.map(|l| format!(":{l}")).unwrap_or_default()));
+    }
+    if std::env::var_os("INTERLINE_NO_WINDOWS").is_some() { return Ok(false); } // the tests set this
+    let folder = p.parent().unwrap_or(&p).to_path_buf();
+    let mut c = if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("open");
+        match (with, kind) { ("app", Kind::Image | Kind::Video) => c.arg(&p), ("app", Kind::Text) => c.arg("-t").arg(&p), _ => c.arg("-R").arg(&p) };
+        c
+    } else if cfg!(windows) { let mut c = std::process::Command::new("explorer"); c.arg(format!("/select,{}", p.display())); c }
+    else { let mut c = std::process::Command::new("xdg-open"); c.arg(if with == "app" && matches!(kind, Kind::Image | Kind::Video) { &p } else { &folder }); c };
+    use std::process::Stdio;
+    let mut child = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(true)
+}
+
+/// Pictures that a tool handed over inside its answer, put into files so that the page can show them.
+pub fn pictures(answer: &Value) -> Vec<String> {
+    let one = |c: &Value| {
+        let c = if c["content"].is_object() { &c["content"] } else { c };
+        let url = c["image_url"].as_str().or(c["imageUrl"].as_str()).and_then(|u| u.strip_prefix("data:")?.split_once(";base64,"));
+        let (kind, data) = url.or_else(|| Some((c["source"]["media_type"].as_str()?, c["source"]["data"].as_str()?))).or_else(|| Some((c["mimeType"].as_str()?, c["data"].as_str()?)))?;
+        keep(kind, data)
+    };
+    answer.as_array().into_iter().flatten().take(20).filter_map(one).collect()
+}
+fn keep(kind: &str, data: &str) -> Option<String> {
+    let end = match kind { "image/png" => "png", "image/jpeg" => "jpg", "image/gif" => "gif", "image/webp" => "webp", _ => return None };
+    let mut h = DefaultHasher::new();
+    data.hash(&mut h);
+    let f = at("media").join(format!("{:016x}.{end}", h.finish()));
+    if !f.exists() { fs::create_dir_all(at("media")).ok()?; fs::write(&f, decode(data)?).ok()?; }
+    Some(f.to_string_lossy().into_owned())
+}
+fn decode(s: &str) -> Option<Vec<u8>> {
+    let (mut out, mut bits, mut n) = (Vec::with_capacity(s.len() / 4 * 3), 0u32, 0);
+    for c in s.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
+        let v = match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' | b'-' => 62, b'/' | b'_' => 63, _ => return None };
+        bits = bits << 6 | u32::from(v); n += 6;
+        if n >= 8 { n -= 8; out.push(u8::try_from(bits >> n & 0xff).ok()?); }
+    }
+    Some(out)
+}
+/// Lets go of the old copies, and of the oldest when they take too much room.
+pub fn tidy() {
+    let mut all: Vec<_> = fs::read_dir(at("media")).into_iter().flatten().flatten().filter_map(|d| { let m = d.metadata().ok()?; Some((m.modified().ok()?, m.len(), d.path())) }).collect();
+    all.sort_by_key(|x| std::cmp::Reverse(x.0));
+    let mut size = 0;
+    for (t, n, p) in all { size += n; if size > KEPT_BYTES || t.elapsed().is_ok_and(|e| e > KEPT) { let _ = fs::remove_file(p); } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn decodes() { assert_eq!(decode("aGk=").unwrap(), b"hi"); assert_eq!(decode("aGkh\n").unwrap(), b"hi!"); assert_eq!(decode("a*"), None); }
+    #[test]
+    fn shows_only_what_lies_where_sessions_work() {
+        let d = std::env::current_dir().unwrap(); // not in the folder for temporary files, which is always open
+        let folders = [d.join("src")];
+        assert!(look(&d.to_string_lossy(), "src/files.rs", &folders).is_some_and(|f| f.kind == Kind::Text));
+        assert!(look(&d.join("src").to_string_lossy(), "../Cargo.toml", &folders).is_none(), "one step out of the folder");
+        assert!(look(&d.to_string_lossy(), "/etc/passwd", &folders).is_none());
+        assert!(look(&d.to_string_lossy(), "src/nothing.rs", &folders).is_none());
+        assert_eq!(look(&d.to_string_lossy(), "src/host", &folders).unwrap().kind, Kind::Folder);
+        assert!(open("/etc/passwd", "app", None, &folders).is_err() && read("/etc/passwd", &folders).is_err() && part("/etc/passwd", None, &folders).is_err());
+    }
+    #[test]
+    fn shows_pictures_of_the_person_but_nothing_hidden() {
+        let p = |p: &str| personal(Path::new(p));
+        assert!(p("Desktop/a.png") && p("Movies/b.MOV") && p(".codex/generated_images/x/c.png"));
+        assert!(!p("Desktop/a.txt") && !p(".ssh/key.png") && !p("Library/.cache/a.png") && !p("Desktop"));
+    }
+    #[test]
+    fn hands_a_video_over_in_pieces() {
+        let f = std::env::temp_dir().join(format!("interline-{}.mp4", std::process::id()));
+        fs::write(&f, b"0123456789").unwrap();
+        let p = |r| part(&f.to_string_lossy(), r, &[]).map(|p| (String::from_utf8(p.bytes).unwrap(), p.from, p.part));
+        assert_eq!(p(None).unwrap(), ("0123456789".into(), 0, false)); assert_eq!(p(Some("bytes=2-4")).unwrap(), ("234".into(), 2, true));
+        assert_eq!(p(Some("bytes=8-")).unwrap(), ("89".into(), 8, true)); assert_eq!(p(Some("bytes=-3")).unwrap(), ("789".into(), 7, true)); assert!(p(Some("bytes=10-")).is_err());
+        fs::remove_file(f).unwrap();
+    }
+}

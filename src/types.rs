@@ -342,9 +342,11 @@ pub struct Item {
     /// What was said, or what a step does.
     pub text: String,
     pub tool: String, pub detail: String, pub output: String, pub state: StepState,
+    /// Pictures that came with it, as files.
+    #[serde(skip_serializing_if = "Vec::is_empty")] pub media: Vec<String>,
 }
 impl Item {
-    fn new(id: &str, kind: ItemKind, text: &str) -> Item { Item { id: id.into(), at: crate::bridge::now(), kind, text: text.into(), tool: String::new(), detail: String::new(), output: String::new(), state: StepState::Done } }
+    fn new(id: &str, kind: ItemKind, text: &str) -> Item { Item { id: id.into(), at: crate::bridge::now(), kind, text: text.into(), tool: String::new(), detail: String::new(), output: String::new(), state: StepState::Done, media: vec![] } }
     /// What was said to the session. `detail` is who said it when that was not the person.
     pub fn user(t: &str) -> Item {
         let (from, text) = crate::host::letters::unwrap(t).unwrap_or_else(|| (String::new(), t.into()));

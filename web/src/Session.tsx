@@ -2,8 +2,8 @@
  * One conversation, with its line beside it. The line belongs to the session's own CLI. When a job goes
  * to a helper it leaves the line in the helper's colour and comes back, where it happened in the talk.
  */
-import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, ExternalLink, Eye, FilePen, FileText, List, ListChecks, Pencil, Pin, PinOff, Plus, Search, Slash, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, ExternalLink, Eye, FilePen, FileText, Image, List, ListChecks, Pencil, Pin, PinOff, Plus, Search, Slash, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { matches, token, useCalls } from './calls.ts';
 import type { Agent, Ask, Call, Item, Mode, Native, Needs, Pending, Talk } from './types.ts';
 import { AccountPick } from './AccountPick.tsx';
@@ -15,7 +15,8 @@ import { api, useApp, useTalk, usePlace } from './api.ts';
 import { NEEDS, clock, standing } from './turn.ts';
 import { keepDraft, useDraft } from './draft.ts';
 import { back, level, newLine, outgoing, shown as points, space, toggle, type Edit } from './list.ts';
-import { Action, Diff, Linked, Markdown, Popover, cliName, gist, ram, took } from './bits.tsx';
+import { Folder, Place, Shots, picture } from './Files.tsx';
+import { Action, Diff, Linked, Markdown, Popover, base, cliName, gist, ram, took } from './bits.tsx';
 
 /** As wide as the words it shows. A bare select is as wide as its longest option in Safari, and in the app. */
 export const ModePick = ({ value, onPick }: { value: Mode; onPick: (m: Mode) => void }) => <span className="fit"><span aria-hidden="true">{MODES.find(([k]) => k === value)?.[1]}</span><ChevronDown aria-hidden="true" className="chev" /><select aria-label="ทำได้แค่ไหนโดยไม่ต้องถาม" value={value} onChange={(e) => onPick(e.target.value as Mode)}>{MODES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></span>;
@@ -155,25 +156,27 @@ function Conversation({ agent, account, folder, items, words, error, busy, waits
   const at = items?.at(-1), step = at?.kind === 'step' && at.state === 'running' ? at : null;
   // A helper at work moves on its own line, so the talk has nothing of its own to show then.
   const now = !busy || step?.tool === 'ask' ? null : words ? 'กำลังเขียนคำตอบ' : step ? NOW[step.tool] ?? NOW.tool! : 'กำลังคิด';
-  return <>
-    <div className="view" ref={view} tabIndex={0} role="log" aria-label="บทสนทนา" onScroll={(e) => { const v = e.currentTarget; stuck.current = v.scrollHeight - v.scrollTop - v.clientHeight < 80; setAway(!stuck.current); }}>
+  // A picture takes its room only once it is there.
+  const grew = () => { if (stuck.current) down(); };
+  return <Folder.Provider value={folder}>
+    <div className="view" onLoadCapture={grew} onLoadedMetadataCapture={grew} ref={view} tabIndex={0} role="log" aria-label="บทสนทนา" onScroll={(e) => { const v = e.currentTarget; stuck.current = v.scrollHeight - v.scrollTop - v.clientHeight < 80; setAway(!stuck.current); }}>
       {error && <p className="alert" role="alert">{error}</p>}
       {!items && !error && <p className="empty">กำลังเปิดบทสนทนา</p>}
       {items && !items.length && !busy && !trouble && <p className="empty">ยังไม่มีบทสนทนาที่อ่านได้</p>}
       <ol className={`talk c-${agent}${busy ? ' on' : ''}`}>
         {blocks.map((b, n) => { const mine = b.kind === 'one' && b.item.kind === 'user', opens = !mine && b.kind !== 'ask' && said(blocks[n - 1]); return b.kind === 'steps' ? <li key={b.items[0]!.id} className={opens ? 'opens' : ''}>{opens && <i className="node" />}<Steps items={b.items} folder={folder} waits={waits} /></li>
           : b.kind === 'ask' ? <Branch key={b.item.id} item={b.item} ask={b.ask} me={agent} />
-          : <li key={b.item.id} className={mine ? 'mine' : opens ? 'opens' : ''}>{opens && <i className="node" />}{b.item.kind === 'user' ? <>{b.item.detail && <p className="sent-by">จาก {b.item.detail.replace(' in ', ' ใน ')} ไม่ใช่คุณ</p>}<p className={b.item.detail ? 'said theirs' : 'said'}>{!b.item.detail && <span className="sr">คุณ: </span>}<Linked text={points(b.item.text)} /></p></> : b.item.kind === 'note' ? <p className="note"><Linked text={b.item.text} /></p> : <Markdown text={b.item.text} />}</li>; })}
+          : <li key={b.item.id} className={mine ? 'mine' : opens ? 'opens' : ''}>{opens && <i className="node" />}{b.item.kind === 'user' ? <>{b.item.detail && <p className="sent-by">จาก {b.item.detail.replace(' in ', ' ใน ')} ไม่ใช่คุณ</p>}<p className={b.item.detail ? 'said theirs' : 'said'}>{!b.item.detail && <span className="sr">คุณ: </span>}<Linked text={points(b.item.text)} /></p></> : b.item.kind === 'note' ? <p className="note"><Linked text={b.item.text} /></p> : <Markdown text={b.item.text} files />}</li>; })}
         {words && <li className={said(blocks.at(-1)) ? 'opens' : ''}>{said(blocks.at(-1)) && <i className="node" />}<Markdown text={words} /></li>}
         {now && <Now say={now} first={!words && said(blocks.at(-1))} since={live ? items?.findLast((i) => i.kind === 'user')?.at : undefined} mark={`${items?.length}${words.length}`} />}
         {trouble && <li><p className="alert" role="alert"><Linked text={trouble} /></p></li>}
       </ol>
     </div>
     <div className="dock">{away && <button className="down" onClick={down}><ArrowDown aria-hidden="true" />ลงไปล่าสุด</button>}{dock}</div>
-  </>;
+  </Folder.Provider>;
 }
 
-const NOW: Record<string, string> = { command: 'กำลังรันคำสั่ง', edit: 'กำลังแก้ไฟล์', read: 'กำลังอ่านไฟล์', search: 'กำลังค้น', plan: 'กำลังเขียนแผน', tool: 'กำลังใช้เครื่องมือ' };
+const NOW: Record<string, string> = { command: 'กำลังรันคำสั่ง', edit: 'กำลังแก้ไฟล์', read: 'กำลังอ่านไฟล์', search: 'กำลังค้น', plan: 'กำลังเขียนแผน', image: 'กำลังวาดภาพ', tool: 'กำลังใช้เครื่องมือ' };
 /** Where the work is right now. A light runs down the line to it, over as much of this answer as there is. */
 function Now({ say, first, since, mark }: { say: string; first: boolean; since: number | undefined; mark: string }) {
   const me = useRef<HTMLLIElement>(null), [way, setWay] = useState(0), [, tick] = useState(0);
@@ -192,7 +195,7 @@ function Now({ say, first, since, mark }: { say: string; first: boolean; since: 
   </li>;
 }
 
-const DOES: Record<string, [LucideIcon, string]> = { command: [Terminal, 'รัน'], edit: [FilePen, 'แก้'], read: [FileText, 'อ่าน'], search: [Search, 'ค้น'], plan: [ListChecks, 'เสนอ'], question: [CircleHelp, 'ถามคุณ'], tool: [Wrench, 'ใช้'] };
+const DOES: Record<string, [LucideIcon, string]> = { command: [Terminal, 'รัน'], edit: [FilePen, 'แก้'], read: [FileText, 'อ่าน'], search: [Search, 'ค้น'], plan: [ListChecks, 'เสนอ'], question: [CircleHelp, 'ถามคุณ'], image: [Image, 'วาด'], tool: [Wrench, 'ใช้'] };
 const KEEP = 4;
 /** What it did between two things it said. A long run of steps shows its end, and the rest on request. */
 function Steps({ items, folder, waits }: { items: Item[]; folder: string; waits: boolean }) {
@@ -204,9 +207,11 @@ function Step({ i, folder, waits }: { i: Item; folder: string; waits: boolean })
   const [Icon, verb] = DOES[i.tool] ?? DOES.tool!;
   const add = i.tool === 'edit' ? i.detail.split('\n').filter((l) => l.startsWith('+')).length : 0, del = i.tool === 'edit' ? i.detail.split('\n').filter((l) => l.startsWith('-')).length : 0;
   const long = i.tool === 'command' && (i.text.includes('\n') || i.text.length > 80);
-  const row = <><Icon aria-hidden="true" /><span>{verb}</span>{i.tool === 'question' || i.tool === 'plan' ? <span className="words">{i.text}</span> : <code>{i.text.split(`${folder}/`).join('').split('\n')[0]}</code>}<span className="end">{i.state === 'running' ? (waits ? 'รอคุณ' : 'กำลังทำ') : i.state === 'failed' ? <span className="bad">ไม่สำเร็จ</span> : add + del > 0 ? `+${add} −${del}` : ''}</span></>;
-  if (!i.detail && !i.output && !long) return <div className="flat">{row}</div>;
-  return <details><summary>{row}</summary><div className="shown">{long && <pre className="box">{i.text}</pre>}{i.tool === 'edit' ? <Diff text={i.detail} /> : i.tool === 'plan' ? <div className="box"><Markdown text={i.detail} /></div> : i.detail && <pre className="box"><Linked text={i.detail} /></pre>}{i.output && i.tool !== 'plan' && (i.tool !== 'edit' || i.state === 'failed') && <pre className="box"><Linked text={i.output} /></pre>}</div></details>;
+  const row = <><Icon aria-hidden="true" /><span>{verb}</span>{i.tool === 'question' || i.tool === 'plan' ? <span className="words">{i.text}</span> : <code>{(i.tool === 'read' || i.tool === 'edit') && i.state !== 'running' && !i.text.includes('\n') ? i.text.split(', ').map((f, n) => <Fragment key={n}>{n > 0 && ', '}<Place name={f}>{f.replace(`${folder}/`, '')}</Place></Fragment>) : i.text.split(`${folder}/`).join('').split('\n')[0]}</code>}<span className="end">{i.state === 'running' ? (waits ? 'รอคุณ' : 'กำลังทำ') : i.state === 'failed' ? <span className="bad">ไม่สำเร็จ</span> : add + del > 0 ? `+${add} −${del}` : ''}</span></>;
+  const shots = i.media?.length ? <Shots files={i.media.map((p) => picture(p, i.tool === 'read' ? base(i.text) : i.tool === 'image' ? 'ภาพที่วาด' : `ภาพจาก ${i.text.split('\n')[0]!.slice(0, 60)}`))} /> : null;
+  if (!i.detail && !i.output && !long) return <div><div className="flat">{row}</div>{shots}</div>;
+  const more = <details><summary>{row}</summary><div className="shown">{long && <pre className="box">{i.text}</pre>}{i.tool === 'edit' ? <Diff text={i.detail} /> : i.tool === 'plan' ? <div className="box"><Markdown text={i.detail} files /></div> : i.detail && <pre className="box"><Linked text={i.detail} /></pre>}{i.output && i.tool !== 'plan' && (i.tool !== 'edit' || i.state === 'failed') && <pre className="box"><Linked text={i.output} /></pre>}</div></details>;
+  return shots ? <div>{more}{shots}</div> : more;
 }
 
 /** A job on the helper's line, drawn from where it left to where it came back. */
@@ -228,7 +233,7 @@ function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent
         {live ? <><small role="status">{ask ? `${ask.activity || 'กำลังเริ่ม'}` : 'รอให้เริ่ม'}</small>{ask && <div className="row"><small>{[took(ask.startedAt, Date.now()), now && ram(now.currentMb)].filter(Boolean).join(', ')}</small><Action className="quiet" run={() => api('POST', `asks/${ask.id}/stop`, {}).catch(fail)}>{ask.to ? 'เลิกรอ' : 'หยุดผู้ช่วย'}</Action></div>}</>
           : <>
             {over && <p className="bad">{ask?.status === 'stopped' ? 'ถูกหยุดกลางทาง' : 'ทำไม่สำเร็จ'}</p>}
-            {report && <details className="more"><summary>{said || 'อ่านรายงาน'}</summary><div className="paper"><Markdown text={report} />{files > 0 && <pre>{ask!.changed.trim()}</pre>}</div></details>}
+            {report && <details className="more"><summary>{said || 'อ่านรายงาน'}</summary><div className="paper"><Markdown text={report} files />{files > 0 && <pre>{ask!.changed.trim()}</pre>}</div></details>}
             {ask?.endedAt && <small>{[took(ask.startedAt, ask.endedAt), files > 0 && `แก้ ${files} ไฟล์`, ask.branch && `อยู่ที่ branch ${ask.branch}`].filter(Boolean).join(', ')}</small>}
           </>}
       </div>
@@ -353,7 +358,7 @@ function Decide({ p, talk, more, answer }: { p: Pending; talk: Talk; more: numbe
   if (p.kind === 'plan') return (
     <section className="decide" aria-label="แผนรอคุณ">
       <h2>{who} เสนอแผน{rest}</h2>
-      <div className="box"><Markdown text={p.detail} /></div>
+      <div className="box"><Markdown text={p.detail} files /></div>
       <div className="row"><Action className="primary" run={() => answer({ yes: true, mode: 'edit' })}>เริ่มทำ แก้ไฟล์ได้เลย</Action><Action run={() => answer({ yes: true, mode: 'auto' })}>เริ่มทำแบบ Auto</Action><Action run={() => answer({ yes: true, mode: 'ask' })}>เริ่มทำ แต่ถามก่อน</Action></div>
     </section>
   );
