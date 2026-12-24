@@ -34,7 +34,7 @@ struct Acp {
     calls: HashMap<String, Call>, usage: Option<Usage>,
 }
 
-pub fn start(t: &Turn, host: Arc<Host>) -> (Command, Box<dyn Talk>) {
+pub(super) fn start(t: &Turn, host: Arc<Host>) -> (Command, Box<dyn Talk>) {
     let mut c = proc::command(bin(t.account.agent), &t.cwd, &env_for(&t.account));
     c.env("INTERLINE_HELPER", "1").args(["acp", "--sandbox"]);
     // The protocol has no place for instructions that this CLI says it reads, so they lead the request.
@@ -49,17 +49,17 @@ pub fn start(t: &Turn, host: Arc<Host>) -> (Command, Box<dyn Talk>) {
 
 /// Names of the argument that holds a command, in the words of different agents.
 const COMMAND_KEYS: [&str; 4] = ["command", "CommandLine", "commandLine", "cmd"];
-fn command_of(input: &Value) -> Option<&str> { COMMAND_KEYS.iter().find_map(|k| input[*k].as_str()) }
+pub fn command_of(input: &Value) -> Option<&str> { COMMAND_KEYS.iter().find_map(|k| input[*k].as_str()) }
 fn inside(path: &str, cwd: &Path) -> bool { let p = Path::new(path); p.starts_with(cwd) && !p.components().any(|c| c == Component::ParentDir) }
-fn paths_of(call: &Value) -> Vec<String> {
+pub fn paths_of(call: &Value) -> Vec<String> {
     ["locations", "content"].iter().flat_map(|k| call[*k].as_array().into_iter().flatten()).filter_map(|x| x["path"].as_str()).map(String::from).collect()
 }
 /// The choices of one setting. They may come in groups.
-fn choices(option: &Value) -> Vec<&Value> {
+pub fn choices(option: &Value) -> Vec<&Value> {
     option["options"].as_array().into_iter().flatten().flat_map(|o| match o["options"].as_array() { Some(g) => g.iter().collect::<Vec<_>>(), None => vec![o] }).collect()
 }
 /// The choice a person or another agent means by a word. Each CLI has its own name for the levels above high.
-fn pick<'a>(option: &'a Value, want: &str) -> Option<&'a str> {
+pub fn pick<'a>(option: &'a Value, want: &str) -> Option<&'a str> {
     let low = |s: &str| s.trim().to_lowercase().replace([' ', '_'], "-");
     let want = low(want);
     let same: &[&str] = match want.as_str() { "xhigh" | "extra" | "extra-high" => &["xhigh", "extra", "extra-high"], w => &[w] };

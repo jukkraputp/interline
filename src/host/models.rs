@@ -1,6 +1,7 @@
 //! The models an account can use, as its own CLI lists them. Nothing is kept here that could go out of date.
 use crate::error::user;
 use super::line;
+use crate::agents::acp::choices;
 use crate::types::*;
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -14,9 +15,10 @@ type Known = HashMap<String, (Instant, Vec<Model>)>;
 static KNOWN: LazyLock<Mutex<Known>> = LazyLock::new(Mutex::default);
 
 /// After an account signs in another way it may have other models.
-pub fn forget(account: &str) { KNOWN.lock().unwrap().remove(account); }
+pub fn forget(account: &str) { KNOWN.lock().unwrap().remove(account); if account == Agent::Agy.id() { *AGY.lock().unwrap() = Heard::default(); } }
 
 pub async fn list(a: &Account) -> Result<Vec<Model>> {
+    if a.agent == Agent::Agy { return agy(a).await; }
     if let Some((at, m)) = KNOWN.lock().unwrap().get(&a.id) && at.elapsed() < FRESH { return Ok(m.clone()); }
     let found = ask(a).await?;
     if found.is_empty() { return Err(user(format!("{} ไม่ได้บอกว่ามีโมเดลอะไรบ้าง", a.agent.name()))); }
@@ -27,8 +29,36 @@ async fn ask(a: &Account) -> Result<Vec<Model>> {
     line::with(a, false, Duration::from_secs(20), async |l| Ok(match a.agent {
         Agent::Claude => claude(&l.hello["models"]),
         Agent::Codex => codex(&l.ask("model/list", json!({ "limit": 100 })).await?["data"]),
-        Agent::Agy => return Err(crate::accounts::helps_only()),
+        Agent::Agy => return Err(crate::accounts::not_for_agy()),
     })).await
+}
+/// AGY tells the levels of a model only once it is on it, so they are remembered as they come by.
+#[derive(Default)]
+struct Heard { at: Option<Instant>, models: Vec<Model> }
+static AGY: LazyLock<Mutex<Heard>> = LazyLock::new(Mutex::default);
+/// Takes note of what a session says it can be set to.
+pub fn learn(options: &Value) {
+    let find = |k: &str| options.as_array().into_iter().flatten().find(|o| o["category"] == k || o["id"] == k);
+    let Some(o) = find("model") else { return };
+    let mut h = AGY.lock().unwrap();
+    let before = std::mem::take(&mut h.models);
+    h.models = choices(o).into_iter().filter(|c| c["value"].is_string()).map(|c| {
+        let id = text(&c["value"]);
+        let known = before.iter().find(|m| m.id == id);
+        Model { full: id.clone(), name: c["name"].as_str().map_or_else(|| id.clone(), String::from), about: text(&c["description"]).trim_end_matches('.').into(), effort: known.and_then(|m| m.effort.clone()), efforts: known.map(|m| m.efforts.clone()).unwrap_or_default(), id }
+    }).collect();
+    if let Some(m) = h.models.iter_mut().find(|m| o["currentValue"] == m.id.as_str()) {
+        let t = find("thought_level");
+        m.efforts = t.map(choices).unwrap_or_default().into_iter().filter_map(|c| Some(Effort { id: c["value"].as_str()?.into(), about: text(&c["description"]) })).collect();
+        if m.effort.is_none() { m.effort = t.and_then(|t| t["currentValue"].as_str()).map(String::from); }
+    }
+    h.at = Some(Instant::now());
+}
+async fn agy(a: &Account) -> Result<Vec<Model>> {
+    let known = || { let h = AGY.lock().unwrap(); h.at.filter(|at| at.elapsed() < FRESH).map(|_| h.models.clone()) };
+    if let Some(m) = known().filter(|m| !m.is_empty()) { return Ok(m); }
+    super::acp::look(a, &crate::paths::HOME).await?;
+    known().filter(|m| !m.is_empty()).ok_or_else(|| user("AGY ไม่ได้บอกว่ามีโมเดลอะไรบ้าง"))
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
 fn claude(all: &Value) -> Vec<Model> {

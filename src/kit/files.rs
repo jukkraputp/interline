@@ -94,7 +94,7 @@ fn folder(kind: Kind, a: &Account) -> PathBuf { home(a).join(match kind { Kind::
 
 pub async fn list(kind: Kind, a: &Account) -> Result<Vec<Entry>> {
     let mut all = match (kind, a.agent) {
-        (_, Agent::Agy) => return Err(crate::accounts::helps_only()),
+        (_, Agent::Agy) => return Err(crate::accounts::not_for_agy()),
         (Kind::Skills, Agent::Codex) => codex_skills(a).await?,
         (_, Agent::Codex) => agents_in(&folder(kind, a), a.agent, From::Own, None, 0),
         (_, Agent::Claude) => {
@@ -193,7 +193,7 @@ pub async fn save(kind: Kind, a: &Account, path: &Path, source: &str) -> Result<
 pub fn create(kind: Kind, a: &Account, name: &str, source: &str) -> Result<PathBuf> {
     check(kind, a.agent, source)?;
     let dir = folder(kind, a);
-    let file = match (kind, a.agent) { (_, Agent::Agy) => return Err(crate::accounts::helps_only()), (Kind::Skills, _) => dir.join(name_ok(name)?).join("SKILL.md"), (_, Agent::Claude) => dir.join(format!("{}.md", name_ok(name)?)), (_, Agent::Codex) => dir.join(format!("{}.toml", name_ok(name)?)) };
+    let file = match (kind, a.agent) { (_, Agent::Agy) => return Err(crate::accounts::not_for_agy()), (Kind::Skills, _) => dir.join(name_ok(name)?).join("SKILL.md"), (_, Agent::Claude) => dir.join(format!("{}.md", name_ok(name)?)), (_, Agent::Codex) => dir.join(format!("{}.toml", name_ok(name)?)) };
     if file.exists() || kind == Kind::Skills && file.parent().is_some_and(Path::exists) { return Err(user(format!("มี {} ชื่อ {name} อยู่แล้ว", kind.word()))); }
     if let Some(d) = file.parent() { fs::create_dir_all(d)?; }
     write_atomic(&file, source)?;

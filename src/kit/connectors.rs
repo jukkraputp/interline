@@ -104,7 +104,7 @@ pub async fn list(a: &Account) -> Result<Vec<Connector>> {
                 all.push(c);
             }
         }
-        Agent::Agy => return Err(accounts::helps_only()),
+        Agent::Agy => return Err(accounts::not_for_agy()),
     }
     sort(&mut all);
     Ok(all)
@@ -130,7 +130,7 @@ pub async fn check(a: &Account) -> Result<Vec<Connector>> {
             if let Ok(apps) = l.ask("app/list", json!({ "limit": 200 })).await { v.extend(apps["data"].as_array().into_iter().flatten().filter(|x| x["isAccessible"] == true).map(|x| json!({ "app": x }))); }
             Ok(v)
         }
-        Agent::Agy => Err(accounts::helps_only()),
+        Agent::Agy => Err(accounts::not_for_agy()),
     }).await?;
     for s in &found {
         if !s["app"].is_null() {
@@ -208,7 +208,7 @@ pub async fn add(a: &Account, n: &New) -> Result<()> {
             }
             Ok(())
         }),
-        Agent::Agy => Err(accounts::helps_only()),
+        Agent::Agy => Err(accounts::not_for_agy()),
     }
 }
 async fn own(a: &Account, name: &str) -> Result<Connector> {
@@ -219,7 +219,7 @@ pub async fn switch(a: &Account, name: &str, on: bool) -> Result<()> {
     match a.agent {
         Agent::Claude => change_claude(a, |v| in_list(v, &["deniedMcpServers"], json!({ "serverName": name }), !on, |x| x["serverName"] == name)),
         Agent::Codex => change_codex(a, |d| { let t = codex_table(d, "mcp_servers", name)?; if on { t.remove("enabled"); } else { t.insert("enabled", toml_edit::value(false)); } Ok(()) }),
-        Agent::Agy => Err(accounts::helps_only()),
+        Agent::Agy => Err(accounts::not_for_agy()),
     }
 }
 pub async fn remove(a: &Account, name: &str) -> Result<()> {
@@ -228,7 +228,7 @@ pub async fn remove(a: &Account, name: &str) -> Result<()> {
     match a.agent {
         Agent::Claude => { cli(a, &["mcp", "remove", "--scope", "user", name]).await?; change_claude(a, |v| in_list(v, &["deniedMcpServers"], Value::Null, false, |x| x["serverName"] == name)) }
         Agent::Codex => cli(a, &["mcp", "remove", name]).await.map(|_| ()),
-        Agent::Agy => Err(accounts::helps_only()),
+        Agent::Agy => Err(accounts::not_for_agy()),
     }
 }
 

@@ -2,7 +2,7 @@
 
 [ภาษาไทย](README.th.md)
 
-A meta-harness that bridges Claude Code and Codex on your own computer: it has no agent of its own, and runs the official CLIs you already use. Run sessions of either one from Interline's page, or keep using their own apps (the Claude app or ChatGPT on your phone, the web, or a terminal). Any of those sessions can call the other one in to help.
+A meta-harness that bridges Claude Code and Codex on your own computer: it has no agent of its own, and runs the official CLIs you already use. Run sessions of either one from Interline's page, or keep using their own apps (the Claude app or ChatGPT on your phone, the web, or a terminal). Any of those sessions can call the other one in to help. Google's Antigravity can join as a third, over the Agent Client Protocol.
 
 The name comes from airline interline agreements: you keep one carrier's ticket and still connect onto another's flight.
 
@@ -84,7 +84,7 @@ Both remotes need a subscription sign-in, not an API key, and a Mac that stays a
 
 ## Run sessions
 
-Press session ใหม่, pick Claude Code or Codex, a folder and how freely it may act, then type. The folder menu can also make a new folder, with git in it if you like, or use none: the session then gets an empty folder of its own under `~/.interline/no-folder`, which goes when you close the session unless files were made in it. Each session is the real CLI with your own settings, skills, MCP servers and CLAUDE.md or AGENTS.md. The model list comes from the CLI itself, for the account you picked. You can change the model later in the same session: Claude Code switches at its next step, Codex with your next message. If you pick none, the CLI's own setting applies, as it always does for effort. The same menu sets the effort, with the levels that model offers, such as low to max. Both can be changed in the middle of a session: Claude Code follows at once, Codex from the next message. More effort takes longer and uses more quota.
+Press session ใหม่, pick Claude Code, Codex or Antigravity, a folder and how freely it may act, then type. The folder menu can also make a new folder, with git in it if you like, or use none: the session then gets an empty folder of its own under `~/.interline/no-folder`, which goes when you close the session unless files were made in it. Each session is the real CLI with your own settings, skills, MCP servers and CLAUDE.md or AGENTS.md. The model list comes from the CLI itself, for the account you picked. You can change the model later in the same session: Claude Code switches at its next step, Codex with your next message. If you pick none, the CLI's own setting applies, as it always does for effort. The same menu sets the effort, with the levels that model offers, such as low to max. Both can be changed in the middle of a session: Claude Code follows at once, Codex from the next message. More effort takes longer and uses more quota.
 
 | Setting | Claude Code | Codex |
 |---|---|---|
@@ -225,13 +225,19 @@ Interline never writes a key or token to disk or shows one. It reads the variabl
 
 Installing the bridge changes that CLI's settings: through `claude mcp add --scope user` for Claude, and by adding `[mcp_servers.interline]` to `config.toml` for Codex, whose earlier file is kept as `config.toml.before-interline`. The remove button undoes both.
 
-### AGY (Google's Antigravity) as a helper
+### AGY (Google's Antigravity)
 
-Install [agy](https://antigravity.google/docs/cli/install) 1.5.0 or later, sign in with `agy login`, then add Antigravity on the accounts page. After that any session can use it: "ask AGY to review this". Playbooks can name it with `agent: agy` in every step but the first.
+Install [agy](https://antigravity.google/docs/cli/install) 1.5.0 or later, sign in with `agy login`, then add Antigravity on the accounts page. After that you can open sessions of it here, and any session can call it in: "ask AGY to review this". Playbooks can name it with `agent: agy`.
 
-It only helps: it cannot be opened as a session here, and it does not call the others. Interline runs the official `agy acp` over the [Agent Client Protocol](https://agentclientprotocol.com) with its sandbox on, never touches its login, and leaves its automatic mode, which also works outside the folder. A helper reads, or edits files in the folder it was given. The one command it may run is the project's test command, and only when agy says in full what it would run. Whatever else it asks for goes back to your session. Rules you put under `permissions.allow` in agy's own settings still apply without a question, and with `toolPermission: always-proceed` Interline will not start it. There is one AGY account per computer, and its quota is not shown.
+Interline runs the official `agy acp` over the [Agent Client Protocol](https://agentclientprotocol.com) and never touches its login. With `toolPermission: always-proceed` in agy's own settings Interline will not start it, because then it would never ask. There is one AGY account per computer.
 
-This part is tested with a stand-in written from Google's documentation and with Gemini CLI over the same protocol, not yet with agy itself.
+**A session** works like the others: approve, answer, stop, add a word while it works, change the mode, model and effort, and call Claude Code or Codex in. Its bridge comes with each session, so there is nothing to install. The four modes are agy's own: `default`, `accept-edits`, `auto` and `plan`. Its automatic mode decides by itself what is safe and can also work outside the folder. "For this session" is not offered, because agy keeps that kind of answer in your settings. The levels of effort of a model show once you have used that model, which is when agy tells them. A session can move to a terminal, but not to the Antigravity app. Its remote, skills and connectors are managed in agy.
+
+**A helper** has the sandbox on and never the automatic mode. It reads, or edits files in the folder it was given. The one command it may run is the project's test command, and only when agy says in full what it would run. Whatever else it asks for goes back to your session. Rules you put under `permissions.allow` in agy's own settings still apply without a question.
+
+**Its quota** comes from `agy usage` (1.5.22 or later), which asks no model. Google has a pair of limits for Gemini and one for Claude and GPT, and the sidebar shows the pair of the model in use. Google allows checking your own usage this way as long as it is not done excessively, so Interline asks once after it starts, then only after AGY has been used and at most every ten minutes, or when you press the button. When a session runs out, that is also where the time it comes back is from.
+
+This part is tested with a stand-in written from Google's documentation and from what people have posted of agy's own output. The way Interline talks to it is also tested with Gemini CLI over the same protocol. None of it has been tried with agy itself yet.
 
 ## Skills, agents, plugins and connectors
 
@@ -269,4 +275,4 @@ cd web && npm install && npm run build                # after changing the page,
 
 Run these after upgrading either CLI. These may change without notice: Claude Code's `--permission-prompt-tool stdio` and the control messages that go with it, which its documentation does not explain, the form of both CLIs' session files, and Codex's `remoteControl/*`, which is still an experimental API.
 
-[MIT](LICENSE). A personal project, not affiliated with Anthropic or OpenAI. The fonts and libraries in the page keep their own licenses: see `web/THIRD_PARTY_LICENSES.txt`.
+[MIT](LICENSE). A personal project, not affiliated with Anthropic, OpenAI or Google. The fonts and libraries in the page keep their own licenses: see `web/THIRD_PARTY_LICENSES.txt`.

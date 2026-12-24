@@ -36,10 +36,11 @@ pub async fn list(a: &Account, folder: &str) -> Result<Vec<Call>> {
     let place = if place.is_absolute() && place.is_dir() { place } else { &HOME };
     let key = (a.id.clone(), place.to_path_buf());
     if let Some((at, c)) = KNOWN.lock().unwrap().get(&key) && at.elapsed() < FRESH { return Ok(c.clone()); }
+    if a.agent == Agent::Agy { super::acp::look(a, place).await?; return Ok(KNOWN.lock().unwrap().get(&key).map(|(_, c)| c.clone()).unwrap_or_default()); }
     let mut all = line::within(a, place, false, Duration::from_secs(25), async |l| Ok(match a.agent {
         Agent::Claude => claude(&l.hello),
         Agent::Codex => codex(&l.ask("skills/list", json!({ "cwds": [place], "forceReload": true })).await?["data"]),
-        Agent::Agy => return Err(crate::accounts::helps_only()),
+        Agent::Agy => return Err(crate::accounts::not_for_agy()),
     })).await?;
     if a.agent == Agent::Codex {
         // Codex knows its agents by what their files say, and is asked for one in plain words.
@@ -49,6 +50,15 @@ pub async fn list(a: &Account, folder: &str) -> Result<Vec<Call>> {
     }
     KNOWN.lock().unwrap().insert(key, (Instant::now(), all.clone()));
     Ok(all)
+}
+/// AGY tells its commands and skills by itself, whenever a session is opened in a folder.
+pub fn learn(a: &Account, folder: &str, commands: &Value) {
+    let all = commands.as_array().into_iter().flatten().filter_map(|c| {
+        let name = Some(text(&c["name"])).filter(|n| !n.is_empty() && !ELSEWHERE.contains(&n.as_str()))?;
+        // It does not say which of them are skills.
+        Some(Call { kind: CallKind::Command, write: format!("/{name}"), name, about: text(&c["description"]), hint: text(&c["input"]["hint"]) })
+    }).collect();
+    KNOWN.lock().unwrap().insert((a.id.clone(), PathBuf::from(folder)), (Instant::now(), all));
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().trim().to_string() }
 

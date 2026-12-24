@@ -109,7 +109,7 @@ it('a Claude session hands work to Codex and reads the report', async () => {
   assert.match(helper.prompt, /WRITE-THE-FILE/);
   assert.doesNotMatch(JSON.stringify(helper), /SECRET-CHAT/);
   assert.ok(!helper.tools.some((t) => t.includes('interline')), 'a helper cannot start helpers');
-  assert.match(models.calls.find((c) => !c.helper).system, /Bridge between Claude Code and Codex/);
+  assert.match(models.calls.find((c) => !c.helper).system, /Bridge between the coding agents/);
   const [ask] = (await api('GET', 'state')).asks;
   assert.deepEqual([ask.from, ask.agent, ask.status, ask.access], ['claude', 'codex', 'done', 'write']);
 });
@@ -136,14 +136,14 @@ it('AGY helps once it is added: reviews, edits in the folder, and nothing else',
   const log = () => readFileSync(join(own, 'log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)), sent = (method) => log().filter((m) => m.method === method);
   const last = async () => (await api('GET', 'state', undefined, at)).asks[0];
 
-  // Not there until the person adds it, and then as a helper only.
+  // Not there until the person adds it.
   assert.deepEqual(await names(), ['claude', 'codex']);
   let r = await ask('Hello.'); assert.ok(r.bad); assert.match(r.text, /has not added AGY/);
   const a = await api('POST', 'accounts', { agent: 'agy', label: 'AGY', billing: 'subscription' }, at);
   assert.equal((await api('GET', 'state', undefined, at)).accounts.at(-1).id, 'agy', JSON.stringify(a));
   await assert.rejects(api('POST', 'accounts', { agent: 'agy', label: 'Two', billing: 'subscription' }, at), /บัญชีเดียว/);
   assert.deepEqual(await names(), ['claude', 'codex', 'agy']);
-  for (const [method, path, body] of [['PUT', 'accounts/agy/bridge', { on: true }], ['GET', 'accounts/agy/models'], ['GET', 'accounts/agy/kit/skills'], ['GET', 'accounts/agy/kit/plugins'], ['GET', 'accounts/agy/kit/connectors'], ['PUT', 'remotes', { agent: 'agy', account: 'agy' }], ['POST', 'talks', { agent: 'agy', account: 'agy', folder: repo, mode: 'ask', text: 'hi' }]]) await assert.rejects(api(method, path, body, at), /เป็นผู้ช่วยเท่านั้น/, path);
+  for (const [method, path, body] of [['PUT', 'accounts/agy/bridge', { on: true }], ['GET', 'accounts/agy/kit/skills'], ['GET', 'accounts/agy/kit/plugins'], ['GET', 'accounts/agy/kit/connectors'], ['PUT', 'remotes', { agent: 'agy', account: 'agy' }]]) await assert.rejects(api(method, path, body, at), /ยังไม่รองรับ AGY/, path);
   assert.ok(!(await api('GET', 'instructions', undefined, at)).places?.some((x) => x.account === 'agy'));
 
   // Its own automatic mode is left before anything is asked of it.
@@ -174,7 +174,7 @@ it('AGY helps once it is added: reviews, edits in the folder, and nothing else',
   await api('PUT', 'projects', { path: realpathSync(repo), setup: '', test: 'npm test', copy: [] }, at);
   const out = join(dir, 'outside.txt');
   r = await ask(`WRITE:made.txt WRITE:${out}\nRUN:npm test -- --all\nRUN:curl example.com\nRUN:npm test; rm -rf x`, { access: 'write' });
-  assert.match(r.text, /AGY-REPORT done, refused, npm test -- --all done, curl example\.com refused, npm test; rm -rf x refused \[gemini-3\.5-pro medium accept-edits\]/);
+  assert.match(r.text, /AGY-REPORT done, refused, npm test -- --all out of npm test -- --all, curl example\.com refused, npm test; rm -rf x refused \[gemini-3\.5-pro medium accept-edits\]/);
   assert.match(r.text, /Files changed:\nA\tmade\.txt/); assert.ok(!existsSync(out));
   assert.deepEqual((await last()).blocked, [`Write ${out}`, 'curl example.com', 'npm test; rm -rf x']);
   assert.ok(!log().some((m) => m.result?.outcome?.optionId === 'always'), 'nothing is allowed for good');
@@ -191,6 +191,74 @@ it('AGY helps once it is added: reviews, edits in the folder, and nothing else',
   const s = await api('GET', 'accounts/agy/status', undefined, at); assert.equal(s.loggedIn, false); assert.match(s.problem, /always-proceed/);
   r = await ask('x'); assert.ok(r.bad); assert.match(r.text, /always-proceed/);
   await api('DELETE', 'accounts/agy', {}, at); assert.deepEqual(await names(), ['claude', 'codex']);
+});
+
+it('a session of AGY: asks, edits, stops, calls a helper, waits for its quota, and is read back', async (t) => {
+  const own = join(base, 'agy-talk'), dir = mkdtempSync(join(base, 'agy-talk-home-')); mkdirSync(own);
+  const env = { INTERLINE_HOME: join(dir, 'home'), HOME: dir, INTERLINE_AGY_BIN: join(import.meta.dirname, 'fake-agy.mjs'), FAKE_AGY: own, INTERLINE_GRACE_MS: '200' };
+  let [p, at] = await start(env); t.after(() => quit(p));
+  const log = () => readFileSync(join(own, 'log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)), sent = (method) => log().filter((m) => m.method === method);
+  await assert.rejects(api('POST', 'talks', { agent: 'agy', account: 'agy', folder: repo, text: 'x' }, at));
+  await api('POST', 'accounts', { agent: 'agy', label: 'AGY', billing: 'subscription' }, at);
+
+  // What can be picked and called, before there is a session.
+  assert.deepEqual((await api('GET', 'accounts/agy/models', undefined, at)).map((m) => [m.id, m.name, m.efforts.length, m.effort]), [['gemini-3.5-pro', 'Gemini 3.5 Pro', 4, 'medium'], ['gemini-3.5-flash', 'Gemini 3.5 Flash', 0, null]]);
+  assert.deepEqual((await api('GET', `accounts/agy/calls?folder=${encodeURIComponent(realpathSync(repo))}`, undefined, at)).map((c) => [c.write, c.hint]), [['/usage', ''], ['/ship', 'where to']]);
+  assert.equal(sent('session/prompt').length, 0, 'nothing is said to find that out');
+
+  const { id } = await api('POST', 'talks', { agent: 'agy', account: 'agy', folder: repo, text: 'WRITE:agy.txt\nRUN:ls', mode: 'ask', model: 'gemini-3.5-flash', effort: 'high' }, at);
+  const one = async () => (await api('GET', 'state', undefined, at)).talks.find((x) => x.id === id), items = async () => (await api('GET', `talks/${id}`, undefined, at)).items;
+  const asks = () => eventually(async () => (await one()).pending[0], 'it asks'), quiet = () => eventually(async () => { const x = await one(); return x.state === 'idle' && x; }, 'the turn ends');
+  const say = (text) => api('POST', `talks/${id}/send`, { text }, at), answer = (a) => api('POST', `talks/${id}/answer`, a, at);
+  let q = await asks(); assert.deepEqual([q.kind, q.title, q.detail, q.always], ['edit', 'agy.txt', '+by agy\n', null]); assert.ok(!existsSync(join(repo, 'agy.txt')));
+  await answer({ id: q.id, yes: true });
+  q = await eventually(async () => (await one()).pending.find((x) => x.kind === 'command'), 'it asks for the command'); assert.deepEqual([q.title, q.why], ['ls', 'Run it']);
+  await answer({ id: q.id, yes: false });
+  let x = await quiet(); assert.deepEqual([x.needs, x.error, x.using, x.usingEffort, x.mode], ['look', null, 'gemini-3.5-flash', 'high', 'ask']);
+  assert.deepEqual((await items()).map((i) => [i.kind, i.tool, i.text, i.state]), [['user', '', 'WRITE:agy.txt\nRUN:ls', 'done'], ['step', 'edit', 'agy.txt', 'done'], ['step', 'command', 'ls', 'failed'], ['text', '', 'AGY-REPORT done, ls refused [gemini-3.5-flash high default]', 'done']]);
+  const first = log().find((m) => m.args?.[0] === 'acp' && m.cwd === realpathSync(repo) && !m.helper); assert.deepEqual(first.args, ['acp']);
+  assert.ok(!log().some((m) => m.ran) && !log().some((m) => m.result?.outcome?.optionId === 'always'));
+
+  // The mode, the model and the level can change on the way. A no can say what to do instead.
+  await api('PUT', `talks/${id}/mode`, { mode: 'edit' }, at); await api('PUT', `talks/${id}/model`, { model: 'gemini-3.5-pro' }, at); await api('PUT', `talks/${id}/effort`, { effort: 'extra' }, at);
+  await say('RUN:rm x\nWRITE:two.txt'); assert.equal((await asks()).kind, 'command', 'edits in the folder are not asked for'); assert.ok(existsSync(join(repo, 'two.txt')));
+  await answer({ id: (await asks()).id, yes: false, note: 'leave it' }); await quiet();
+  await eventually(async () => (await items()).at(-1).text.includes('[gemini-3.5-pro extra accept-edits]'), 'all three hold'); await quiet();
+  assert.ok(sent('session/prompt').some((m) => m.params.prompt[0].text === 'leave it'));
+  await api('PUT', `talks/${id}/model`, { model: 'gpt-6' }, at); await eventually(async () => /AGY ไม่มี gpt-6/.test((await items()).at(-1).text) && (await one()).model === 'gemini-3.5-pro', 'it stays with the one it has');
+  await api('PUT', `talks/${id}/mode`, { mode: 'auto' }, at); await say('RUN:make'); await quiet(); assert.deepEqual(log().filter((m) => m.ran).map((m) => m.ran), ['make']);
+  assert.equal((await items()).findLast((i) => i.tool === 'command').output, 'out of make');
+
+  // One more word while it works, and stopping it.
+  await say('HANG'); await eventually(() => sent('session/prompt').some((m) => m.params.prompt[0].text === 'HANG'), 'it hangs'); await say('also this'); await quiet(); assert.match((await items()).at(-1).text, /HEARD also this/);
+  await say('HANG'); await wait(300); await api('POST', `talks/${id}/stop`, {}, at); x = await quiet(); assert.deepEqual([x.needs, x.error], [null, null]);
+
+  // It can call another agent in, like the others can, and the call is known to be from this session.
+  models.brain = () => ({ text: 'CODEX-SAYS fine' });
+  await api('PUT', `talks/${id}/mode`, { mode: 'edit' }, at); await say('CALL-CODEX:look at it'); q = await asks(); assert.deepEqual([q.kind, q.title, q.detail], ['helper', 'codex', 'look at it']);
+  await answer({ id: q.id, yes: true }); await quiet();
+  const step = (await items()).findLast((i) => i.tool === 'ask'); assert.deepEqual([step.text, step.detail, step.state], ['look at it', 'codex', 'done']); assert.match(step.output, /CODEX-SAYS fine/);
+  assert.equal((await api('GET', 'state', undefined, at)).asks[0].from, 'agy');
+
+  // Its quota, from its own command, and what happens when there is none left.
+  await api('POST', 'accounts/agy/limits', {}, at);
+  assert.deepEqual((await api('GET', 'state', undefined, at)).limits.agy.windows.map((w) => [w.scope, w.minutes, w.used]), [['Gemini', 10080, 56], ['Gemini', 300, 7], ['Claude / GPT', 10080, 100]]);
+  await say('QUOTA'); x = await quiet(); assert.deepEqual([x.needs, x.full], ['error', null], 'without a time nothing is made up'); assert.match(x.error, /exhausted your quota/);
+  const back = Math.floor(Date.now() / 1000) * 1000 + 5000; writeFileSync(join(own, 'usage'), `Gemini Models\tFive Hour Limit Remaining\t0%\t${new Date(back).toISOString().replace('.000', '')}\n`);
+  await say('QUOTA'); x = await quiet(); assert.deepEqual([x.needs, x.full], ['quota', back]); await api('PUT', `talks/${id}/go-on`, { on: true }, at);
+  x = await eventually(async () => { const y = await one(); return y.full === null && y.state === 'idle' && y; }, 'it goes on'); assert.ok(Date.now() >= back); assert.equal(x.needs, 'look');
+
+  // After a restart the CLI tells the conversation again, and it goes on from there.
+  const before = (await items()).filter((i) => i.kind !== 'note').map((i) => `${i.kind} ${i.text}`).sort();
+  await quit(p); [p, at] = await start(env);
+  assert.deepEqual((await items()).map((i) => `${i.kind} ${i.text}`).sort(), before); assert.equal(sent('session/load').length, 1);
+  await say('and now'); await quiet(); assert.equal(sent('session/resume').at(-1).params.sessionId, x.native); assert.match((await items()).at(-1).text, /AGY-REPORT/);
+  await api('PUT', `talks/${id}/mode`, { mode: 'plan' }, at); await say('plan it'); x = await quiet(); assert.equal(x.needs, 'plan'); assert.match((await items()).at(-1).text, /plan\]$/);
+
+  await assert.rejects(api('POST', `talks/${id}/app`, { fresh: false }, at), /AGY/);
+  writeFileSync(join(own, 'out'), ''); const out = await api('POST', 'talks', { agent: 'agy', account: 'agy', folder: repo, text: 'x' }, at);
+  await eventually(async () => /ล็อกอิน/.test((await api('GET', 'state', undefined, at)).talks.find((y) => y.id === out.id).error ?? ''), 'it says that it is signed out');
+  rmSync(join(own, 'out')); await api('POST', `talks/${out.id}/send`, { text: 'again' }, at); await eventually(async () => (await api('GET', 'state', undefined, at)).talks.find((y) => y.id === out.id).needs === 'look', 'and works once signed in');
 });
 
 it('out of quota: a session waits, and goes on by itself on the same account when told to', async (t) => {

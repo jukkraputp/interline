@@ -15,6 +15,8 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 pub struct Line { agent: Agent, child: Child, input: ChildStdin, out: Lines<BufReader<ChildStdout>>, asked: u64,
     /// What the CLI said about itself at the start.
     pub hello: Value,
+    /// What it told by itself meanwhile, over ACP.
+    pub heard: Vec<Value>,
 }
 impl Line {
     async fn send(&mut self, v: Value) -> Result<()> { Ok(self.input.write_all(format!("{v}\n").as_bytes()).await?) }
@@ -24,10 +26,15 @@ impl Line {
         self.send(match self.agent {
             Agent::Claude => { let mut r = with; r["subtype"] = what.into(); json!({ "type": "control_request", "request_id": name, "request": r }) }
             Agent::Codex => json!({ "id": id, "method": what, "params": with }),
-            Agent::Agy => return Err(crate::accounts::helps_only()),
+            Agent::Agy => json!({ "jsonrpc": "2.0", "id": id, "method": what, "params": with }),
         }).await?;
         while let Some(l) = self.out.next_line().await? {
             let Ok(mut m) = serde_json::from_str::<Value>(&l) else { continue };
+            if self.agent == Agent::Agy {
+                if m["method"] == "session/update" { self.heard.push(m["params"].take()); continue; }
+                if m["id"] != id || !m["method"].is_null() { continue; }
+                return if m["error"].is_null() { Ok(m["result"].take()) } else { Err(user(super::acp::failure(&m["error"]))) };
+            }
             let (answer, error) = match self.agent {
                 Agent::Claude if m["type"] == "control_response" && m["response"]["request_id"] == name.as_str() => (m["response"]["response"].take(), m["response"]["error"].take()),
                 Agent::Codex if m["id"] == id && m.get("method").is_none() => (m["result"].take(), m["error"]["message"].take()),
@@ -36,6 +43,12 @@ impl Line {
             return error.as_str().map_or(Ok(answer), |e| Err(user(format!("{}: {}", self.agent.name(), proc::headline(e, 300)))));
         }
         bail!("{} left without an answer to {what}", self.agent.id())
+    }
+    /// Hears one more thing over ACP, or nothing for that long.
+    pub async fn listen(&mut self, limit: Duration) -> Result<()> {
+        let Ok(l) = tokio::time::timeout(limit, self.out.next_line()).await else { return Ok(()) };
+        if let Some(mut m) = l?.and_then(|l| serde_json::from_str::<Value>(&l).ok()) && m["method"] == "session/update" { self.heard.push(m["params"].take()); }
+        Ok(())
     }
 }
 
@@ -48,16 +61,16 @@ pub async fn within<T>(a: &Account, place: &Path, servers: bool, limit: Duration
     match a.agent {
         Agent::Claude => { c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--settings", r#"{"disableAllHooks":true}"#]); if !servers { c.arg("--strict-mcp-config"); } }
         Agent::Codex => { c.arg("app-server"); }
-        Agent::Agy => return Err(crate::accounts::helps_only()),
+        Agent::Agy => { c.arg("acp"); }
     }
     let mut child = c.stderr(Stdio::null()).spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", a.agent.id())) } else { e.into() })?;
     let (input, out) = (child.stdin.take().context("stdin")?, BufReader::new(child.stdout.take().context("stdout")?).lines());
-    let mut line = Line { agent: a.agent, child, input, out, asked: 0, hello: Value::Null };
+    let mut line = Line { agent: a.agent, child, input, out, asked: 0, hello: Value::Null, heard: vec![] };
     let got = tokio::time::timeout(limit, async {
         line.hello = match a.agent {
             Agent::Claude => line.ask("initialize", json!({})).await?,
             Agent::Codex => line.ask("initialize", json!({ "clientInfo": { "name": "interline", "title": "Interline", "version": env!("CARGO_PKG_VERSION") } })).await?,
-            Agent::Agy => Value::Null,
+            Agent::Agy => line.ask("initialize", super::acp::hello()).await?,
         };
         if a.agent == Agent::Codex { line.send(json!({ "method": "initialized" })).await?; }
         work(&mut line).await

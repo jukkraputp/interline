@@ -1,5 +1,5 @@
 //! One turn of one agent. Every CLI is spoken to in its own machine protocol, never by reading a terminal.
-mod acp;
+pub mod acp;
 mod claude;
 mod codex;
 

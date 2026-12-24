@@ -1,6 +1,7 @@
 //! Sessions the person runs from Interline's own page. Each one is the vendor's CLI, spoken to in its
 //! machine protocol, with the person's settings, tools and bridge. The program behind a quiet session
 //! is closed after a while to give its memory back, and picks up again with the next message.
+mod acp;
 pub mod calls;
 mod claude;
 mod codex;
@@ -91,6 +92,10 @@ trait Driver: Send {
     /// Stops one job and leaves the rest of the session alone.
     fn stop_job(&mut self, id: &str, say: &Say);
     fn line(&mut self, m: Value, say: &Say) -> Vec<Change>;
+    /// What came of the last thing the person did, where that is known at once.
+    fn late(&mut self) -> Vec<Change> { vec![] }
+    /// The program is no use any more, and the next message needs a new one.
+    fn gone(&self) -> bool { false }
 }
 
 enum Do { Send(String), Stop, Answer(Answer), Mode(Mode), Model(String), Effort(Option<String>), StopJob(String), Close }
@@ -136,6 +141,18 @@ impl Hosts {
         let l = all.get_mut(id).ok_or_else(|| user("ไม่พบ session นี้"))?;
         Ok((l.items.get_or_insert_with(|| items.into()).iter().cloned().collect(), l.words.clone()))
     }
+    /// Brings an earlier conversation in where only the CLI itself can tell it, which takes a moment.
+    pub async fn bring(&self, id: &str) -> Result<()> {
+        static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let t = self.get(id)?;
+        if t.agent != Agent::Agy { return Ok(()); }
+        let _one = ONE.lock().await;
+        let empty = || self.all.lock().unwrap().get(id).is_some_and(|l| l.items.is_none() && l.tx.is_none());
+        let Some(n) = t.native.as_ref().filter(|_| empty()) else { return Ok(()) };
+        let items = acp::recall(&accounts::get(&t.account)?, n, &t.folder).await.unwrap_or_else(|e| vec![Item::note(&new_id(), &format!("อ่านบทสนทนาก่อนหน้าจาก AGY ไม่ได้: {e:#}"))]);
+        if empty() && let Some(l) = self.all.lock().unwrap().get_mut(id) { l.items = Some(items.into()); }
+        Ok(())
+    }
     fn recall(&self, t: &Talk) -> Vec<Item> {
         t.fork_from.as_ref().or(t.native.as_ref()).and_then(|n| history::read(&accounts::get(&t.account).ok()?, n, &t.folder)).unwrap_or_default()
     }
@@ -146,7 +163,6 @@ impl Hosts {
         let place = if n.folder.is_empty() { at(NO_FOLDER).join(new_id()) } else { PathBuf::from(&n.folder) };
         if !n.folder.is_empty() && !place.is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", n.folder))); }
         let account = accounts::get_for(n.account.as_deref().unwrap_or(n.agent.id()), n.agent)?;
-        if n.agent.only_helps() { return Err(accounts::helps_only()); }
         accounts::ready(&account).await?;
         if n.folder.is_empty() { std::fs::create_dir_all(&place)?; }
         let folder = place.canonicalize()?;
@@ -215,6 +231,7 @@ impl Hosts {
             let Some((at, id)) = due else { continue };
             // After days the person may have moved on, so it is theirs to say again.
             if now() - at > DAY { let _ = self.go_on(&id, false); continue; }
+            let _ = self.bring(&id).await;
             if let Err(e) = self.send(&id, GO_ON.into()) { self.over(&id, Some(format!("{e:#}"))); self.change(&id, |t| { t.full = None; t.needs = Some(Needs::Error); }); }
         }
     }
@@ -322,7 +339,7 @@ impl Hosts {
                 if !ok { return Err(user(format!("Claude Code ยังย้ายไปแอพไม่ได้\n{}", if said.is_empty() { "ไม่ได้บอกเหตุผล" } else { proc::tail(&said, 600) }))); }
             }
             Agent::Codex => { accounts::open_link(&format!("codex://threads/{n}"))?; }
-            Agent::Agy => return Err(accounts::helps_only()),
+            Agent::Agy => return Err(user("AGY ยังไม่มีทางเปิด session จากที่นี่ในแอพ")),
         }
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.items = None; }
         self.change(id, |t| { t.away = true; t.needs = None; t.suggestion = None; });
@@ -334,7 +351,7 @@ impl Hosts {
         let (t, n) = self.movable(id)?;
         let record = crate::sessions::find_record(&accounts::get(&t.account)?, &n, &t.folder).ok_or_else(|| user("ไม่พบบันทึกของ session นี้"))?;
         let (folder, words) = (accounts::escaped(&t.folder), accounts::escaped(&format!("Go on from a session that was started elsewhere. Read the end of its transcript first, then say in a few lines where it stands and wait for me: {}", record.display())));
-        accounts::open_link(&match t.agent { Agent::Claude => format!("claude://code/new?folder={folder}&q={words}"), Agent::Codex => format!("codex://threads/new?path={folder}&prompt={words}"), Agent::Agy => return Err(accounts::helps_only()) })?;
+        accounts::open_link(&match t.agent { Agent::Claude => format!("claude://code/new?folder={folder}&q={words}"), Agent::Codex => format!("codex://threads/new?path={folder}&prompt={words}"), Agent::Agy => return Err(user("AGY ยังไม่มีทางเปิด session จากที่นี่ในแอพ")) })?;
         Ok(())
     }
     /// Takes a session back from the app, with whatever was said there.
@@ -419,7 +436,7 @@ impl Hosts {
         self.change(id, |t| {
             if why.is_none() { (t.full, t.go_on) = (None, None); }
             t.needs = if t.full.is_some() { (!t.go_on.unwrap_or(always)).then_some(Needs::Quota) } else if why.is_some() { Some(Needs::Error) } else if halted { None } else if asked { Some(Needs::Answer) }
-                else if t.mode == Mode::Plan && t.agent == Agent::Codex { Some(Needs::Plan) }
+                else if t.mode == Mode::Plan && t.agent != Agent::Claude { Some(Needs::Plan) }
                 // With something still running beside it, it comes back by itself.
                 else if t.jobs.iter().any(Job::running) { None } else { Some(Needs::Look) };
             t.state = TalkState::Idle; t.doing = None; t.pending.clear(); t.error = why; t.last_at = now();
@@ -447,7 +464,7 @@ impl Hosts {
         accounts::ready(&account).await?;
         if !Path::new(&talk.folder).is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", talk.folder))); }
         let suggest = !self.bridge.settings().skip_suggestions;
-        let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest), Agent::Agy => return Err(accounts::helps_only()) };
+        let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest), Agent::Agy => acp::open(&account, talk) };
         cmd.env("INTERLINE_TALK", id);
         let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", talk.agent.id())) } else { e.into() })?;
         self.bridge.memory.host(id, &format!("{} ใน {}", talk.agent.name(), crate::library::base_name(&talk.folder)), child.id());
@@ -467,6 +484,8 @@ impl Hosts {
         let mut buf = Vec::new();
         let r = loop {
             if buf.capacity() > 1 << 20 { buf = Vec::new(); }
+            for c in driver.late() { self.apply(id, c); }
+            if driver.gone() { break Ok(()); }
             tokio::select! {
                 d = rx.recv() => match d {
                     Some(Do::Send(t)) => driver.send(&t, &say),
@@ -484,7 +503,14 @@ impl Hosts {
                         let err = tokio::time::timeout(Duration::from_secs(1), errors).await.ok().and_then(Result::ok).unwrap_or_default();
                         break Err(user(format!("{} ปิดตัวไป (exit {})\n{}", talk.agent.name(), code.map_or("?".into(), |c| c.to_string()), err.trim()).trim().to_string()));
                     }
-                    Ok(_) => { if let Ok(m) = serde_json::from_slice::<Value>(&buf) { for c in driver.line(m, &say) { self.apply(id, c); } } buf.clear(); }
+                    Ok(_) => { if let Ok(m) = serde_json::from_slice::<Value>(&buf) { for c in driver.line(m, &say) {
+                        // AGY does not say when, so its own usage command is asked. Where that does not know either, it is an ordinary error.
+                        let c = if matches!(c, Change::Full(0)) && talk.agent == Agent::Agy {
+                            let using = self.get(id).ok().and_then(|t| t.using.or(t.model));
+                            match crate::limits::agy_back(&account, using.as_deref()).await { Some(at) => Change::Full(at), None => continue }
+                        } else { c };
+                        self.apply(id, c);
+                    } } buf.clear(); }
                 },
                 () = tokio::time::sleep(QUIET), if self.get(id).is_ok_and(|t| t.state == TalkState::Idle && !t.jobs.iter().any(Job::running)) => break Ok(()),
             }

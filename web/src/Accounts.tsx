@@ -7,7 +7,7 @@ import { ErrandBox, startErrand } from './Errand.tsx';
 import { agentName } from './LineMap.tsx';
 import { REMOTE } from './Connections.tsx';
 
-const AGY = 'เป็นผู้ช่วยอย่างเดียว อ่านและแก้ไฟล์ในโฟลเดอร์ของงานได้ ส่วนคำสั่งรันได้แค่คำสั่งเทสต์ของโปรเจกต์';
+const AGY = 'เปิด session และเรียกมาเป็นผู้ช่วยได้ เมื่อเป็นผู้ช่วยจะรันได้แค่คำสั่งเทสต์ของโปรเจกต์';
 
 export function Accounts({ statuses, check }: { statuses: Record<string, AccountStatus>; check: (id: string) => Promise<unknown> }) {
   const { state, fail } = useApp();
@@ -60,7 +60,7 @@ function AccountRow({ account: a, s, check }: { account: Account; s: AccountStat
       <p className="muted">{isFull(a) ? agentName(a.agent) : 'Antigravity'}{a.agent === 'codex' && a.billing === 'api' && ' แบบ API key'}{s?.detail && `, ${s.detail}`}</p>
       {!isFull(a) && <p className="hint">{AGY}</p>}
       {s && !s.installed && !isFull(a) && <p className="queued">ติดตั้ง agy ก่อน แล้วกดเช็กสถานะ <a className="button" href="https://antigravity.google/docs/cli/install" target="_blank" rel="noreferrer">วิธีติดตั้ง</a></p>}
-      {s?.loggedIn && isFull(a) && <LimitList r={state.limits[a.id]} />}
+      {s?.loggedIn && <LimitList r={state.limits[a.id]} />}
       {a.agent === 'claude' && <Auth a={a} s={s} check={check} />}
       {s?.problem && <p className="queued pre">{s.problem}</p>}
       {remote && remote.state !== 'starting' && remote.detail && <p className={remote.state === 'on' ? 'hint' : 'queued pre'}>{remote.detail}</p>}
@@ -71,7 +71,7 @@ function AccountRow({ account: a, s, check }: { account: Account; s: AccountStat
         {remote?.state === 'on' && <Action run={() => api<{ code: string }>('POST', `accounts/${a.id}/pair`, {}).then((r) => setCode(r.code), fail)}>จับคู่มือถือ</Action>}
         {remote && (remote.state === 'you' || remote.state === 'retrying') && <Action run={() => api('POST', 'remotes/retry', { key: remote.key }).catch(fail)}>ลองใหม่</Action>}
         {remote && <Action run={() => api('DELETE', 'remotes', { key: remote.key }).catch(fail)}>ปิดรีโมต</Action>}
-        <Action run={() => Promise.all([check(), a.billing !== 'api' && s?.loggedIn ? api('POST', `accounts/${a.id}/limits`, {}).catch(fail) : null])}>เช็กสถานะ{a.billing !== 'api' && isFull(a) && s?.loggedIn && 'และโควตา'}</Action>
+        <Action run={() => Promise.all([check(), a.billing !== 'api' && s?.loggedIn ? api('POST', `accounts/${a.id}/limits`, {}).catch(fail) : null])}>เช็กสถานะ{a.billing !== 'api' && s?.loggedIn && 'และโควตา'}</Action>
         {(a.dir || !isFull(a)) && <Action run={() => api('DELETE', `accounts/${a.id}`, {}).then(() => toast(isFull(a) ? 'เอาออกจากรายการแล้ว โฟลเดอร์ล็อกอินยังอยู่' : 'เอาออกจากรายการแล้ว ล็อกอินใน agy ยังอยู่'), fail)}>เอาออกจากรายการ</Action>}
       </div>
       {code && <p className="code">ในแอพ ChatGPT เปิดหน้า Remote แล้วใส่รหัสนี้ <b>{code}</b> รหัสใช้ได้ไม่นาน และให้สิทธิ์สั่ง Codex บนเครื่องนี้ อย่าส่งต่อ</p>}

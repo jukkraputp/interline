@@ -84,7 +84,7 @@ export function Shell({ error }: { error: string }) {
           <li><a href="#/skills" aria-current={kit ? 'page' : undefined}><Blocks aria-hidden="true" />เครื่องมือ</a></li>
           <li><a href="#/projects" aria-current={setup ? 'page' : undefined}><Gear aria-hidden="true" />ตั้งค่า</a></li>
         </ul>
-        <LimitMeter account={page === 's' ? app.state.talks.find((t) => t.id === id)?.account : page === 'n' ? app.state.sessions.find((n) => n.id === id)?.account : undefined} />
+        <LimitMeter model={page === 's' ? app.state.talks.find((t) => t.id === id)?.using : null} account={page === 's' ? app.state.talks.find((t) => t.id === id)?.account : page === 'n' ? app.state.sessions.find((n) => n.id === id)?.account : undefined} />
         <Meter />
       </nav>
       <div className="content">

@@ -22,7 +22,7 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
   const { state, fail } = useApp();
   const was = useRef(last()).current;
   const [text, setText] = useDraft('new');
-  const [agent, setAgent] = useState<Agent>(was.agent ?? 'claude');
+  const [agent, setAgent] = useState<Agent>(was.agent && state.accounts.some((a) => a.agent === was.agent) ? was.agent : 'claude');
   const [folder, setFolder] = useState(was.folder || (state.projects[0]?.path ?? state.sessions[0]?.folder ?? NONE));
   const [mode, setMode] = useState<Mode>(was.how ?? 'auto');
   const [models, setModels] = useState<Last['models']>(was.models ?? {});
@@ -56,15 +56,15 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
         <Words agent={agent} account={used?.id} folder={folder === NONE ? '' : folder} value={text} onChange={setText} onSend={() => void go()} rows={3} label="งานที่จะให้ทำ" placeholder={`ให้ ${cliName(agent)} ทำอะไร`} />
         <div className="row">
           <div className="row tools">
-          <span className="pair" role="radiogroup" aria-label="ใช้อะไร">{(['claude', 'codex'] as Agent[]).map((a) => <label key={a}><input type="radio" name="agent" checked={agent === a} onChange={() => { setAgent(a); setAccount(''); }} /><i className={`bead c-${a}`} />{cliName(a)}</label>)}</span>
+          <span className="pair" role="radiogroup" aria-label="ใช้อะไร">{(['claude', 'codex', ...(state.accounts.some((a) => a.agent === 'agy') ? ['agy'] : [])] as Agent[]).map((a) => <label key={a}><input type="radio" name="agent" checked={agent === a} onChange={() => { setAgent(a); setAccount(''); }} /><i className={`bead c-${a}`} />{cliName(a)}</label>)}</span>
           <ModelPick key={used?.id} account={used?.id} value={model} effort={effort} onPick={(m, e) => { setModels({ ...models, [agent]: m }); setEfforts({ ...efforts, [agent]: e }); }} onEffort={(e) => setEfforts({ ...efforts, [agent]: e })} />
           <ModePick value={mode} onPick={setMode} />
           </div>
           <button className="primary send" disabled={!text.trim() || busy} aria-label="เริ่ม session"><ArrowUp aria-hidden="true" /></button>
         </div>
       </form>
-      {used && <LimitWarning id={used.id} />}
-      {mode === 'auto' && <p className="hint">Auto ทำต่อเองโดยไม่ถาม และให้ตัวตรวจของ {cliName(agent)} กันสิ่งที่เสี่ยง ตัวตรวจพลาดได้{folder !== NONE && ' ใช้กับโปรเจกต์ที่ย้อนกลับด้วย git ได้'}</p>}
+      {used && <LimitWarning id={used.id} model={model} />}
+      {mode === 'auto' && <p className="hint">Auto ทำต่อเองโดยไม่ถาม {agent === 'agy' ? 'AGY ตัดสินเองว่าอะไรปลอดภัย และอ่านเขียนนอกโฟลเดอร์ได้ด้วย' : <>และให้ตัวตรวจของ {cliName(agent)} กันสิ่งที่เสี่ยง ตัวตรวจพลาดได้</>}{folder !== NONE && ' ใช้กับโปรเจกต์ที่ย้อนกลับด้วย git ได้'}</p>}
       {folder === NONE && <p className="hint">session นี้ได้โฟลเดอร์ว่างของตัวเองใน ~/.interline/no-folder ปิด session แล้วโฟลเดอร์ที่ยังว่างจะถูกลบ ถ้ามีไฟล์จะเก็บไว้</p>}
       {out && <p className="queued"><span>{used.label} {s.installed ? 'ยังใช้ไม่ได้ เพราะยังไม่ได้ล็อกอิน' : `ยังใช้ไม่ได้ เพราะไม่พบ ${cliName(agent)} ในเครื่อง`}</span><a className="button" href="#/accounts">ไปที่บัญชี</a></p>}
       {bare.length > 0 && !out && <p className="queued"><span>{bare.map(cliName).join(' กับ ')} ยังไม่ติดสะพาน จึงเรียกอีกฝั่งมาช่วยไม่ได้</span><a className="button" href="#/accounts">ไปติดสะพาน</a></p>}

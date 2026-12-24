@@ -79,11 +79,11 @@ function Elsewhere({ talk, busy, onTerminal }: { talk: Talk; busy: boolean; onTe
     <Popover label="เปิดต่อที่อื่น" end button={<><ExternalLink aria-hidden="true" /><span className="button-text">{going ? 'กำลังเปิด' : 'เปิดต่อใน'}</span></>}>{(close) => <>
       {busy && <p className="muted">รอให้ทำเสร็จหรือหยุดก่อน จึงย้ายได้</p>}
       <ul>
-        {!key && <li><button type="button" disabled={busy || going} onClick={() => go(close, () => api('POST', `talks/${talk.id}/app`, {}).then(() => toast(`ย้ายไป${app}แล้ว`)))}><AppWindow aria-hidden="true" /><span>{app}<small>{talk.agent === 'claude' ? 'ทำบทสนทนานี้ต่อ มีเบราว์เซอร์และ iOS Simulator ในตัว' : 'ทำบทสนทนานี้ต่อ มีเบราว์เซอร์ในตัว'}{apart && ' แต่บัญชีนี้เก็บไฟล์แยกโฟลเดอร์ แอพอาจหาไม่เจอ'}</small></span></button></li>}
-        <li><button type="button" disabled={busy || going} onClick={() => go(close, () => api('POST', `talks/${talk.id}/app`, { fresh: true }))}><Plus aria-hidden="true" /><span>session ใหม่ใน{app}<small>เปิดโฟลเดอร์นี้ พร้อมข้อความให้อ่านบทสนทนาเดิมก่อน คุณเป็นคนกดส่ง</small></span></button></li>
+        {!key && talk.agent !== 'agy' && <li><button type="button" disabled={busy || going} onClick={() => go(close, () => api('POST', `talks/${talk.id}/app`, {}).then(() => toast(`ย้ายไป${app}แล้ว`)))}><AppWindow aria-hidden="true" /><span>{app}<small>{talk.agent === 'claude' ? 'ทำบทสนทนานี้ต่อ มีเบราว์เซอร์และ iOS Simulator ในตัว' : 'ทำบทสนทนานี้ต่อ มีเบราว์เซอร์ในตัว'}{apart && ' แต่บัญชีนี้เก็บไฟล์แยกโฟลเดอร์ แอพอาจหาไม่เจอ'}</small></span></button></li>}
+        {talk.agent !== 'agy' && <li><button type="button" disabled={busy || going} onClick={() => go(close, () => api('POST', `talks/${talk.id}/app`, { fresh: true }))}><Plus aria-hidden="true" /><span>session ใหม่ใน{app}<small>เปิดโฟลเดอร์นี้ พร้อมข้อความให้อ่านบทสนทนาเดิมก่อน คุณเป็นคนกดส่ง</small></span></button></li>}
         <li><button type="button" disabled={busy || going} onClick={() => go(close, () => api<{ opened: boolean; command: string }>('POST', `talks/${talk.id}/terminal`, {}).then((r) => onTerminal(r.command)))}><SquareTerminal aria-hidden="true" /><span>Terminal<small>ย้ายออกจาก Interline ไปทำต่อใน {cliName(talk.agent)}</small></span></button></li>
       </ul>
-      <p className="muted">แอพใช้บัญชีที่ล็อกอินไว้ในแอพเอง โควตาจึงมาจากบัญชีนั้น</p>
+      {talk.agent !== 'agy' && <p className="muted">แอพใช้บัญชีที่ล็อกอินไว้ในแอพเอง โควตาจึงมาจากบัญชีนั้น</p>}
     </>}</Popover>
   );
 }
@@ -244,7 +244,7 @@ function Dock({ talk }: { talk: Talk }) {
   };
   return <>
     {talk.full && !busy ? <Quota at={talk.full} on={goesOn} set={goOn} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />
-      : <LimitWarning id={talk.account}>{busy && <> <Action className="quiet inline" run={() => goOn(!goesOn)}>{goesOn ? 'จะทำต่อเองเมื่อรีเซ็ต กดเพื่อยกเลิก' : 'ถ้าหมด ให้ทำต่อเองเมื่อรีเซ็ต'}</Action></>}</LimitWarning>}
+      : <LimitWarning id={talk.account} model={talk.model ?? talk.using}>{busy && <> <Action className="quiet inline" run={() => goOn(!goesOn)}>{goesOn ? 'จะทำต่อเองเมื่อรีเซ็ต กดเพื่อยกเลิก' : 'ถ้าหมด ให้ทำต่อเองเมื่อรีเซ็ต'}</Action></>}</LimitWarning>}
     {!busy && !talk.full && talk.needs && talk.needs !== 'look' && <Left why={talk.needs} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />}
     {p && <Decide key={p.id} p={p} talk={talk} more={talk.pending.length - 1} answer={answer} />}
     <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>

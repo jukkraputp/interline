@@ -64,7 +64,6 @@ pub fn parse_pipeline(id: &str, source_text: &str, source: Source) -> Result<Pip
         });
     }
     match &steps[0] {
-        Step::Agent(s) if s.worker.agent.only_helps() => return Err(user(format!("{}: step แรกเป็น orchestrator จึงใช้ claude หรือ codex เท่านั้น ส่วน agy เป็นผู้ช่วยใน step อื่นได้", s.id))),
         Step::Agent(s) if s.output != Some(OutputKind::Verdict) => {}
         Step::Agent(s) => return Err(user(format!("{}: step แรกเป็น orchestrator จึงให้ output เป็น verdict ไม่ได้", s.id))),
         _ => return Err(user("step แรกต้องเป็น kind: agent เพราะจะเป็น orchestrator ของทั้ง run")),
@@ -178,7 +177,6 @@ mod tests {
         bad("steps: []", "อย่างน้อย 1");
         bad("steps: [{id: a, kind: shell, run: ls}]", "orchestrator");
         bad("steps: [{id: a, kind: agent, agent: gemini}]", "claude, codex หรือ agy");
-        bad("steps: [{id: a, kind: agent, agent: agy}]", "เป็นผู้ช่วยใน step อื่น");
         bad("steps: [{id: a, kind: agent, agent: claude, output: verdict}]", "verdict ไม่ได้");
         bad("steps: [{id: a, kind: agent, agent: claude}, {id: b, kind: agent, agent: codex, inputs: [c]}]", "ไม่พบ \"c\"");
         bad("steps: [{id: a, kind: agent, agent: claude}, {id: b, kind: shell, run: ls, onFail: {goto: b}}]", "ก่อนหน้า");

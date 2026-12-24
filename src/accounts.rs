@@ -25,9 +25,9 @@ pub fn load() -> Result<Vec<Account>> {
 fn save(list: &[Account]) -> Result<()> { write_atomic(&at("accounts.yaml"), &serde_yaml_ng::to_string(list)?) }
 
 pub fn get(id: &str) -> Result<Account> { load()?.into_iter().find(|a| a.id == id).ok_or_else(|| user(format!("ไม่พบบัญชี \"{id}\""))) }
-/// An account that can hold sessions, remotes and add-ons, and not only help.
-pub fn full(id: &str) -> Result<Account> { let a = get(id)?; if a.agent.only_helps() { Err(helps_only()) } else { Ok(a) } }
-pub fn helps_only() -> anyhow::Error { user("AGY ใช้ใน Interline เป็นผู้ช่วยเท่านั้น ถ้าจะคุยกับมันโดยตรง ใช้ agy ใน terminal") }
+/// An account whose add-ons, remote and bridge can be managed here.
+pub fn full(id: &str) -> Result<Account> { let a = get(id)?; if a.agent.own_ways() { Err(not_for_agy()) } else { Ok(a) } }
+pub fn not_for_agy() -> anyhow::Error { user("ส่วนนี้ยังไม่รองรับ AGY ตั้งค่าใน agy เอง") }
 pub fn get_for(id: &str, agent: Agent) -> Result<Account> {
     let a = get(id)?;
     if a.agent == agent { Ok(a) } else { Err(user(format!("บัญชี \"{}\" เป็นของ {} ใช้กับ {} ไม่ได้", a.label, a.agent.name(), agent.name()))) }
@@ -195,7 +195,7 @@ pub async fn status(a: &Account) -> Status {
 fn agy_problem(a: &Account) -> Option<String> { agy_asks(&fs::read_to_string(home(a).join("settings.json")).unwrap_or_default()) }
 fn agy_asks(settings: &str) -> Option<String> {
     let v: Value = serde_json::from_str(settings).ok()?;
-    (v["toolPermission"] == "always-proceed").then(|| "AGY ตั้ง toolPermission เป็น always-proceed ไว้ จึงรันทุกคำสั่งโดยไม่ถาม เปลี่ยนเป็นค่าอื่นด้วย /config ใน agy ก่อน ถึงจะใช้เป็นผู้ช่วยได้".into())
+    (v["toolPermission"] == "always-proceed").then(|| "AGY ตั้ง toolPermission เป็น always-proceed ไว้ จึงรันทุกคำสั่งโดยไม่ถาม เปลี่ยนเป็นค่าอื่นด้วย /config ใน agy ก่อน ถึงจะใช้กับ Interline ได้".into())
 }
 
 /// Why the way Claude Code signs in is not the way the person chose. It would go on without a word,
@@ -293,7 +293,7 @@ pub fn claude_config(a: &Account) -> PathBuf {
 pub fn codex_config(a: &Account) -> PathBuf { home(a).join("config.toml") }
 
 /// The command each CLI starts to reach the bridge.
-fn bridge_command(a: &Account) -> Vec<String> {
+pub fn bridge_command(a: &Account) -> Vec<String> {
     let mut c = vec![env::current_exe().map_or_else(|_| "interline".into(), |p| p.to_string_lossy().into_owned())];
     if let Ok(h) = env::var("INTERLINE_HOME") { c.extend(["--home".into(), h]); }
     c.extend(["mcp".into(), "--from".into(), a.id.clone()]);
@@ -359,7 +359,7 @@ pub async fn set_bridge(a: &Account, on: bool) -> Result<()> {
             if !before.is_empty() { fs::copy(&real, real.with_extension("toml.before-interline"))?; }
             write_atomic(&real, &after)?;
         }
-        Agent::Agy => return Err(helps_only()),
+        Agent::Agy => return Err(not_for_agy()),
     }
     if bridge_installed(a) == on { Ok(()) } else { Err(user("CLI บันทึกแล้ว แต่ยังอ่านไม่เจอสะพานในการตั้งค่า")) }
 }

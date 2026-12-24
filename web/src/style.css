@@ -349,7 +349,7 @@ section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.q
   .side .brand { padding: 0 8px; min-height: 44px; } .side .menu { display: inline-flex; }
   .side > :not(.brand, .menu) { display: none; } .side.open { position: fixed; inset: 0; z-index: 8; height: 100dvh; flex-wrap: nowrap; display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto minmax(0, 1fr) auto auto; align-items: start; }
   .side.open > :not(.brand, .menu) { display: block; grid-column: 1 / -1; margin-inline: 0; } .side.open > .start { display: flex; } .side.open > :is(.meter, .links) { display: grid; } .side.open > .newer { display: flex; } .limits li { grid-template-columns: 6rem minmax(0, 1fr); } .limits li > :last-child { grid-column: 1 / -1; }
-  button, .button, .links a, .tabs a, .fit, .pair label { min-height: 44px; } .composer .send { width: 44px; } .tabs a { padding-block: 10px; }
+  button, .button, .links a, .tabs a, .fit, .pair label { min-height: 44px; } .tools .pair label { padding: 0 8px; gap: 6px; white-space: nowrap; } .composer .send { width: 44px; } .tabs a { padding-block: 10px; }
   .does summary, .switch, .jobs > summary { min-height: 44px; } .place > .picker > button { width: 44px; }
   /* The panel takes the width of the message box, wherever its button is. */
   .pop .option { min-height: 44px; }

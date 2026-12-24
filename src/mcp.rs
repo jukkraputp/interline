@@ -119,12 +119,12 @@ fn tools(peer: &str, agy: bool) -> Value {
         },
     ])
 }
-const ABOUT: &str = "Bridge between Claude Code and Codex on the person's own computer. `ask` hands a job to a helper in the other CLI. `playbook` holds the person's own multi-step workflows. You stay in charge: helpers report to you, and only you can talk to the person.";
+const ABOUT: &str = "Bridge between the coding agents on the person's own computer. `ask` hands a job to a helper in the other CLI. `playbook` holds the person's own multi-step workflows. You stay in charge: helpers report to you, and only you can talk to the person.";
 
 /// Speaks MCP on standard input and output until the CLI closes it.
 pub async fn serve(from: String) -> Result<()> {
     let agent = accounts::get(&from).map(|a| a.agent).ok();
-    let peer = match agent { Some(crate::types::Agent::Codex) => "Claude Code", _ => "Codex" };
+    let peer = match agent { Some(crate::types::Agent::Codex | crate::types::Agent::Agy) => "Claude Code", _ => "Codex" };
     // A helper that was itself started by the bridge gets no tools, so jobs cannot go round in circles.
     let helper = std::env::var_os("INTERLINE_HELPER").is_some();
     let me = Caller { run: crate::bridge::new_id(), cwd: std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(), native: std::env::var("CLAUDE_CODE_SESSION_ID").ok().filter(|_| agent == Some(crate::types::Agent::Claude)), pid: parent(), talk: std::env::var("INTERLINE_TALK").ok() };
