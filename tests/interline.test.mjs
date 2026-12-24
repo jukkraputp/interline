@@ -205,10 +205,10 @@ it('playbooks tell the orchestrator who does what', async () => {
 
 it('the route: which session asked, for which step, and where it stands', async () => {
   models.brain = () => ({ text: 'done' });
-  const c = client('claude'), d = client('claude');
   const runs = async () => (await api('GET', 'state')).runs;
+  const known = new Set((await runs()).map((r) => r.id)); // before either says hello, or a quick one counts as known
+  const c = client('claude'), d = client('claude');
   for (const x of [c, d]) { await x.send('initialize', {}); x.note('notifications/initialized'); }
-  const known = new Set((await runs()).map((r) => r.id));
   const both = await eventually(async () => { const n = (await runs()).filter((r) => !known.has(r.id)); return n.length === 2 && n; }, 'two sessions of one account are told apart');
   assert.ok(both.every((r) => r.from === 'claude' && !r.closedAt && !r.used));
   await c.tool('playbook', { name: 'feature', folder: repo });
