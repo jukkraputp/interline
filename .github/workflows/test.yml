@@ -36,38 +36,16 @@ jobs:
           codex --version
       - name: Build
         run: cargo build --locked
-      - name: Start the tests, and a note of the machine every five seconds
+      - name: Run the tests for four minutes and say what the machine does
+        timeout-minutes: 6
         run: |
-          mkdir -p out
-          (nohup node --test --test-concurrency=1 --test-timeout=100000 --test-force-exit --test-reporter=spec tests/interline.test.mjs > out/test.log 2>&1 < /dev/null; echo ended >> out/test.log) > /dev/null 2>&1 &
-          cat > note.sh <<'S'
-          while :; do { date +%T; vm_stat | head -5; sysctl -n vm.loadavg vm.swapusage; tail -n 3 out/test.log; } >> out/machine.log 2>&1; { date +%T; ps -axo pid,ppid,state,rss,etime,command | cut -c1-170 | sort -k4 -nr | head -60; } > out/ps.log 2>&1; sleep 5; done
-          S
-          nohup bash note.sh > /dev/null 2>&1 < /dev/null &
-          sleep 45
-      - uses: actions/upload-artifact@v7
-        with: { name: look-1, path: out }
-      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
-      - uses: actions/upload-artifact@v7
-        with: { name: look-2, path: out }
-      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
-      - uses: actions/upload-artifact@v7
-        with: { name: look-3, path: out }
-      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
-      - uses: actions/upload-artifact@v7
-        with: { name: look-4, path: out }
-      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
-      - uses: actions/upload-artifact@v7
-        with: { name: look-5, path: out }
-      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
-      - uses: actions/upload-artifact@v7
-        with: { name: look-6, path: out }
-      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
-      - uses: actions/upload-artifact@v7
-        with: { name: look-7, path: out }
-      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
-      - uses: actions/upload-artifact@v7
-        with: { name: look-8, path: out }
-      - run: for i in $(seq 9); do grep -q ended out/test.log && break; sleep 5; done
-      - uses: actions/upload-artifact@v7
-        with: { name: look-9, path: out }
+          (nohup node --test --test-concurrency=1 --test-timeout=60000 --test-force-exit --test-reporter=spec tests/interline.test.mjs > test.log 2>&1 < /dev/null; echo ended >> test.log) > /dev/null 2>&1 &
+          for i in $(seq 48); do
+            grep -q ended test.log && break
+            echo "$(date +%T) load $(sysctl -n vm.loadavg) swap $(sysctl -n vm.swapusage | cut -c1-60) free $(vm_stat | awk '/free/{print $3}') procs $(ps -ax | wc -l) | $(grep -E '^. ' test.log | tail -1 | cut -c1-90)"
+            if [ $((i % 8)) = 0 ]; then ps -axo pid,ppid,stat,pcpu,rss,etime,command | sort -k5 -nr | head -14 | cut -c1-190; echo ---; ps -axo comm | awk -F/ '{print $NF}' | sort | uniq -c | sort -nr | head -8; fi
+            sleep 5
+          done
+          ps -axo pid,ppid,stat,pcpu,rss,etime,command | sort -k4 -nr | head -40 | cut -c1-230
+          cat test.log | cut -c1-300
+          pkill -9 node; pkill -9 interline; pkill -9 claude; pkill -9 codex; true
