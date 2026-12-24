@@ -29,7 +29,7 @@ cargo install --git https://github.com/jukkraputp/interline --locked
 interline
 ```
 
-On a Mac, `interline app` then makes Interline.app in your own Applications folder and opens it. It has its own window and Dock icon, which shows how many sessions wait for you. Closing the window lets go of the page and its memory while sessions and remotes go on. ⌘Q ends them. The app is put together on your computer from the program you just built, so there is nothing for macOS to block. It asks for access to protected folders again after an update, because it is signed only for your computer.
+On a Mac, `interline app` then makes Interline.app in your own Applications folder and opens it. It has its own window and Dock icon, which shows how many sessions wait for you. Closing the window lets go of the page and its memory while sessions and remotes go on. ⌘Q ends them. The menu bar shows the same number, and its menu lists the sessions run from Interline that wait or work. Click one to open it. Turn this off under Settings, App and updates. The app is put together on your computer from the program you just built, so there is nothing for macOS to block. It asks for access to protected folders again after an update, because it is signed only for your computer.
 
 If the shell cannot find `interline`, add `~/.cargo/bin` to your PATH. The settings page is at http://127.0.0.1:4517 and answers only to this computer.
 

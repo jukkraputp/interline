@@ -1031,6 +1031,8 @@ it('says which sessions wait for the person, and why, until they are dealt with'
   await quit(app); [app, port] = await start();
   assert.equal(await needs(asked), 'answer', 'kept over a restart');
   models.brain = () => ({ text: 'Fine, A it is.' }); await api('POST', `talks/${asked}/send`, { text: 'A' }); assert.equal((await settled(asked)).needs, 'look');
+  const bar = await api('GET', 'glance'), row = bar.rows.find((r) => r.id === asked); // what the Mac's menu bar shows
+  assert.ok(bar.on && bar.waiting >= 1 && row.text.endsWith('(เสร็จแล้ว ยังไม่ได้ดู)'), JSON.stringify(bar));
   await api('POST', `talks/${plan}/seen`, { all: true }); assert.equal(await needs(plan), null);
   // One that the person stopped waits for nothing.
   models.brain = () => new Promise((ok) => setTimeout(() => ok({ text: 'late?' }), 15_000));

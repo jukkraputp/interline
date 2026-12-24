@@ -383,6 +383,8 @@ pub struct Settings {
     pub skip_updates: bool,
     /// Do not have a CLI guess the next message after each turn.
     pub skip_suggestions: bool,
+    /// Keep the Mac app out of the menu bar.
+    pub hide_bar: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

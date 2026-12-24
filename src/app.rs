@@ -97,6 +97,10 @@ fn busy(url: &str) -> u64 {
     ask().unwrap_or(0)
 }
 
+/// What the menu bar shows. None when the engine does not answer.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn glance(url: &str) -> Option<crate::glance::Glance> { serde_json::from_str(&get(url.rsplit(':').next()?.parse().ok()?, "/api/glance")?).ok() }
+
 /// Programs opened from the Dock get a bare PATH, which would not find claude, codex or git.
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

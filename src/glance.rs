@@ -1,0 +1,69 @@
+//! What Interline is doing, in the few words that fit in the Mac's menu bar. Only sessions run from here
+//! count: to see those open elsewhere their CLI has to be asked, which is done while a page is open.
+use crate::marks::Needs;
+use crate::types::*;
+use serde::{Deserialize, Serialize};
+
+/// How many of a kind the menu names. The rest are counted.
+const NAMED: usize = 6;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Row { pub id: String, pub text: String }
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Glance {
+    /// Whether the person wants it in the menu bar.
+    pub on: bool,
+    pub waiting: usize,
+    pub working: usize,
+    pub rows: Vec<Row>,
+    /// A version that can be updated to.
+    pub newer: Option<String>,
+}
+
+fn waits(t: &Talk) -> Option<&'static str> {
+    if t.away { return None; }
+    match (t.state, t.needs) {
+        (TalkState::Waiting, _) => Some("รอคำตอบจากคุณ"),
+        (TalkState::Idle, Some(n)) => Some(match n { Needs::Answer => "ถามคุณไว้", Needs::Plan => "เสนอแผนให้ดู", Needs::Error => "หยุดเพราะมีปัญหา", Needs::Cut => "หยุดกลางทาง", Needs::Look => "เสร็จแล้ว ยังไม่ได้ดู" }),
+        _ => None,
+    }
+}
+fn works(t: &Talk) -> Option<String> {
+    let jobs = t.jobs.iter().filter(|j| j.running()).count();
+    if t.state == TalkState::Working { Some("กำลังทำ".into()) } else if jobs > 0 && waits(t).is_none() { Some(format!("เบื้องหลัง {jobs} งาน")) } else { None }
+}
+pub fn of(talks: &[Talk], on: bool, newer: Option<String>) -> Glance {
+    let row = |t: &Talk, why: &str| Row { id: t.id.clone(), text: format!("{} ({why})", crate::proc::headline(&t.title, 48)) };
+    let waiting: Vec<Row> = talks.iter().filter_map(|t| waits(t).map(|w| row(t, w))).collect();
+    let working: Vec<Row> = talks.iter().filter_map(|t| works(t).map(|w| row(t, &w))).collect();
+    Glance { on, waiting: waiting.len(), working: working.len(), rows: waiting.into_iter().take(NAMED).chain(working.into_iter().take(NAMED)).collect(), newer }
+}
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl Glance {
+    pub fn head(&self) -> String {
+        match (self.waiting, self.working) { (0, 0) => "ไม่มีงานค้าง".into(), (n, 0) => format!("รอคุณ {n}"), (0, n) => format!("กำลังทำ {n}"), (a, b) => format!("รอคุณ {a}, กำลังทำ {b}") }
+    }
+    /// Those that the menu does not name.
+    pub fn more(&self) -> usize { self.waiting + self.working - self.rows.len() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn talk(id: usize, state: TalkState, needs: Option<Needs>) -> Talk {
+        let mut t: Talk = serde_json::from_value(serde_json::json!({ "id": format!("t{id}"), "agent": "claude", "account": "claude", "folder": "/x", "title": format!("งาน {id}"), "mode": "auto", "native": null, "forkFrom": null, "createdAt": 0, "lastAt": 0 })).unwrap();
+        (t.state, t.needs) = (state, needs);
+        t
+    }
+    #[test]
+    fn says_who_waits_before_who_works() {
+        let mut all = vec![talk(0, TalkState::Working, None), talk(1, TalkState::Idle, None), talk(2, TalkState::Idle, Some(Needs::Look)), talk(3, TalkState::Waiting, None)];
+        let g = of(&all, true, None);
+        assert_eq!((g.head().as_str(), g.more()), ("รอคุณ 2, กำลังทำ 1", 0));
+        assert_eq!(g.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["งาน 2 (เสร็จแล้ว ยังไม่ได้ดู)", "งาน 3 (รอคำตอบจากคุณ)", "งาน 0 (กำลังทำ)"]);
+        all.extend((4..12).map(|i| talk(i, TalkState::Working, None)));
+        assert_eq!(of(&all, true, None).more(), 3);
+        all.iter_mut().for_each(|t| { t.state = TalkState::Idle; t.needs = None; });
+        assert_eq!(of(&all, true, None).head(), "ไม่มีงานค้าง");
+    }
+}

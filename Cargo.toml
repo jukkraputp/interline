@@ -1,6 +1,6 @@
 [package]
 name = "interline"
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A bridge between Claude Code and Codex, each used through its own app"
@@ -43,4 +43,5 @@ libc = "0.2.192"
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = "0.22.3"
 tao = "0.38.0"
+tray-icon = { version = "0.29.0", default-features = false }
 wry = "0.58.2"

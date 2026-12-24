@@ -14,7 +14,7 @@ use crate::kit::{connectors, files, plugins};
 use crate::update::{self, Stage, Updates};
 use crate::host::{Answer, Hosts, NewTalk, history, models};
 use crate::types::{Mode, Agent, Billing, Project, Push, Remote, Source};
-use crate::{accounts, disk, git};
+use crate::{accounts, disk, git, glance};
 use anyhow::Result;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path as Seg, Query, Request, State};
@@ -96,6 +96,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/asks/{id}/start", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.memory.force(&id)?; done() }))
         // Also what the app asks to learn whether Interline is already running, and whether it may quit without a word.
         .route("/api/version", get(|State(e): App| async move { ok(json!({ "name": "interline", "version": update::VERSION, "busy": e.hosts.busy() + e.bridge.busy() + e.improve.busy() })) }))
+        .route("/api/glance", get(|State(e): App| async move { ok(glance::of(&e.hosts.list(), !e.bridge.settings().hide_bar, e.updates.status().latest)) }))
         .route("/api/instructions", get(|| async { ok(json!({ "source": instructions::source(), "places": instructions::places()? })) }).put(|b: Bytes| async move { instructions::save(&body::<Text>(&b)?.source)?; done() }))
         .route("/api/instructions/apply", post(|b: Bytes| async move { let a: Apply = body(&b)?; instructions::apply(&a.accounts, a.on)?; ok(json!({ "places": instructions::places()? })) }))
         .route("/api/improve/commits", post(|b: Bytes| async move { ok(improve::commits(&body::<Folder>(&b)?.folder).await?) }))

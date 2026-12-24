@@ -34,6 +34,7 @@ export function About() {
           <div><h2>แอพบน Mac</h2><p className="muted">{app.running ? 'กำลังใช้แอพอยู่ ปิดหน้าต่างได้ งานจะทำต่อจนกว่าจะออกจากแอพ' : app.made ? 'มีแอพอยู่ใน Applications ของคุณแล้ว' : 'เปิดจาก Dock มีหน้าต่างของตัวเอง ไม่ต้องเปิด terminal ค้างไว้'}</p></div>
           {!app.running && <Action {...(app.made ? {} : { className: 'primary' })} run={() => api<{ said: string }>('POST', 'app', {}).then((r) => toast(r.said), fail)}>{app.made ? 'เปิดแอพ' : 'สร้างแอพ'}</Action>}
         </div>
+        <label className="check"><input type="checkbox" checked={!settings.hideBar} onChange={(e) => { void api('PUT', 'settings', { ...settings, hideBar: !e.target.checked }).catch(fail); }} /><span>แสดงบน menu bar <small>บอกจำนวน session ที่รอคุณ กดเพื่อดูรายชื่อแล้วเปิดต่อ เฉพาะตอนที่แอพเปิดอยู่</small></span></label>
       </section>}
     </main>
   );

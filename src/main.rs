@@ -7,6 +7,7 @@ mod errand;
 mod error;
 mod found;
 mod git;
+mod glance;
 mod host;
 mod improve;
 mod instructions;

@@ -43,6 +43,9 @@ jobs:
           curl -fs http://127.0.0.1:4517/api/version | grep '"name":"interline"'
           sleep 6
           screencapture -x app.png || true
+          curl -fs http://127.0.0.1:4517/api/glance; echo
+          # Items in the menu bar are windows on layer 25. macOS may draw them from another process, so this only reports.
+          swift -e 'import CoreGraphics; for w in CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as! [[String: Any]] where (w["kCGWindowOwnerName"] as? String) == "Interline" { print("window", w["kCGWindowLayer"]!, w["kCGWindowBounds"]!) }' || true
           codesign --verify --verbose ~/Applications/Interline.app
           pid=$(pgrep -f 'Interline.app/Contents/MacOS/Interline$')
           curl -fs http://127.0.0.1:4517/api/state | python3 -c "import json,sys; s=json.load(sys.stdin); assert s['app']=={'running':True,'made':True}, s['app']"

@@ -7,4 +7,4 @@ This computer runs Interline, a bridge between Claude Code and Codex. It gives y
 - A helper knows nothing of this conversation. Give it the goal, the constraints, the files that matter and what done looks like.
 - For a review, set `diff_from` to the commit you started from, and leave your own opinion of the change out.
 - Check what a helper reports before you rely on it, and tell the person which parts came from it.
-- If a helper fails or is refused, say so and go on by yourself. Do not look for a way around it.
+- If a helper fails or is refused, say so and do not look for a way around it. Then do what the person's own instructions say about that. If they say nothing, go on by yourself.

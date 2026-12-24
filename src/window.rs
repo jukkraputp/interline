@@ -1,5 +1,6 @@
 //! The app's window, menu and place in the Dock. Closing the window lets go of the page, and with it
-//! most of the memory. Sessions and remotes go on until the app is quit.
+//! most of the memory. Sessions and remotes go on until the app is quit, and the menu bar says how they are.
+use crate::glance::Glance;
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use std::process::Command;
 use std::sync::Arc;
@@ -11,9 +12,10 @@ use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::macos::EventLoopWindowTargetExtMacOS;
 use tao::window::{Window, WindowBuilder};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use wry::{NewWindowResponse, WebView, WebViewBuilder};
 
-enum Ask { Menu(String), Title(String), EngineGone }
+enum Ask { Menu(String), Title(String), Glance(Glance), EngineGone }
 
 /// A plain message, for when there is no window to put it in.
 pub fn say(title: &str, text: &str) { dialog(title, text, "ปิด", None); }
@@ -61,6 +63,37 @@ fn menu() -> Result<Menu, Box<dyn std::error::Error>> {
     Ok(menu)
 }
 
+/// The mark in one ink, so that macOS can draw it for a light or a dark bar. Its square is filled while something works.
+fn mark(busy: bool) -> Option<Icon> {
+    let ink: &[u8] = if busy { include_bytes!("../assets/bar-busy.alpha") } else { include_bytes!("../assets/bar-idle.alpha") };
+    Icon::from_rgba_with_scale(ink.iter().flat_map(|a| [0, 0, 0, *a]).collect(), 36, 36, 2.0).ok()
+}
+fn bar_menu(g: &Glance) -> Result<Menu, Box<dyn std::error::Error>> {
+    let menu = Menu::new();
+    let line = PredefinedMenuItem::separator;
+    menu.append_items(&[&MenuItem::new(g.head(), false, None), &line()])?;
+    // A single & would mark a shortcut key.
+    for r in &g.rows { menu.append(&MenuItem::with_id(format!("s/{}", r.id), r.text.replace('&', "&&"), true, None))?; }
+    if g.more() > 0 { menu.append(&MenuItem::with_id("home", format!("อีก {} session", g.more()), true, None))?; }
+    if !g.rows.is_empty() { menu.append(&line())?; }
+    if let Some(v) = &g.newer { menu.append(&MenuItem::with_id("app", format!("มีเวอร์ชัน {v}"), true, None))?; }
+    menu.append_items(&[&MenuItem::with_id("show", "เปิด Interline", true, None), &MenuItem::with_id("home", "session ใหม่", true, None), &line(), &MenuItem::with_id("quit", "ออกจาก Interline", true, None)])?;
+    Ok(menu)
+}
+/// The number beside the mark is how many wait for the person.
+fn set_bar(bar: &mut Option<TrayIcon>, g: &Glance) -> Result<(), Box<dyn std::error::Error>> {
+    if !g.on { *bar = None; return Ok(()); }
+    let menu = Box::new(bar_menu(g)?);
+    if bar.is_none() { *bar = Some(TrayIconBuilder::new().build()?); }
+    if let Some(b) = bar {
+        b.set_icon_templated(mark(g.working > 0))?;
+        b.set_title((g.waiting > 0).then(|| g.waiting.to_string()));
+        b.set_tooltip(Some(format!("Interline {}", g.head())))?;
+        b.set_menu(Some(menu));
+    }
+    Ok(())
+}
+
 /// Runs until the app is quit, and does not return. `engine` is None when another Interline does the work.
 /// `leave` is called last, when everything has closed.
 pub fn open(url: String, engine: Option<JoinHandle<anyhow::Result<()>>>, leave: impl Fn() + 'static) -> ! {
@@ -78,8 +111,18 @@ pub fn open(url: String, engine: Option<JoinHandle<anyhow::Result<()>>>, leave: 
             let _ = tell.send_event(Ask::EngineGone);
         });
     }
+    let (tell, from) = (proxy.clone(), url.clone());
+    std::thread::spawn(move || {
+        let mut last = None;
+        loop {
+            let now = crate::app::glance(&from);
+            if let Some(g) = &now && now != last { if tell.send_event(Ask::Glance(g.clone())).is_err() { return; } last = now; }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
     let menu = menu().map_err(|e| eprintln!("{e}")).ok();
     let mut shown: Shown = None;
+    let mut bar: Option<TrayIcon> = None;
     events.run(move |event, target, flow| {
         *flow = ControlFlow::Wait;
         match event {
@@ -88,17 +131,23 @@ pub fn open(url: String, engine: Option<JoinHandle<anyhow::Result<()>>>, leave: 
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => shown = None,
             // The page's title starts with how many sessions wait: "(2) รอคุณ - Interline".
             Event::UserEvent(Ask::Title(t)) => target.set_badge_label(t.strip_prefix('(').and_then(|t| t.split_once(')')).map(|(n, _)| n.to_string())),
+            Event::UserEvent(Ask::Glance(g)) => {
+                if let Err(e) = set_bar(&mut bar, &g) { eprintln!("menu bar: {e}"); }
+                // Without a window there is no title to go by.
+                if shown.is_none() { target.set_badge_label((g.waiting > 0).then(|| g.waiting.to_string())); }
+            }
+            Event::UserEvent(Ask::Menu(id)) if id == "show" => match &shown { Some((w, _)) => { w.set_minimized(false); w.set_focus(); } None => shown = show(target, &url, &proxy) },
             Event::UserEvent(Ask::Menu(id)) if id == "quit" => {
                 let busy = if mine { crate::app::busy(&url) } else { 0 };
                 if busy == 0 || dialog("ออกจาก Interline", &format!("มี {busy} งานกำลังทำอยู่ ถ้าออกตอนนี้งานจะหยุด บทสนทนายังอยู่และทำต่อได้"), "ออก", Some("ไม่ออก")) { *flow = ControlFlow::Exit; }
             }
             Event::UserEvent(Ask::Menu(id)) => {
                 if shown.is_none() { shown = show(target, &url, &proxy); }
-                if let Some((w, v)) = &shown { w.set_focus(); let _ = v.load_url(&format!("{url}/#/{id}")); }
+                if let Some((w, v)) = &shown { w.set_minimized(false); w.set_focus(); let _ = v.load_url(&format!("{url}/#/{id}")); }
             }
             Event::UserEvent(Ask::EngineGone) => *flow = ControlFlow::Exit,
             Event::LoopDestroyed => {
-                shown = None;
+                (shown, bar) = (None, None);
                 if mine { crate::app::QUIT.notify_one(); }
                 // Sessions and remotes close first. They are given a moment, not for ever.
                 let until = Instant::now() + Duration::from_secs(10);
