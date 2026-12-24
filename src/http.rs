@@ -12,7 +12,7 @@ use crate::improve::{self, Improve, NewCase, Start, Taken};
 use crate::instructions;
 use crate::kit::{connectors, files, plugins};
 use crate::update::{self, Stage, Updates};
-use crate::host::{Answer, Hosts, NewTalk, history, models};
+use crate::host::{Answer, Hosts, NewTalk, calls, history, models};
 use crate::types::{Mode, Agent, Billing, Project, Push, Remote, Source};
 use crate::{accounts, disk, git, glance};
 use anyhow::Result;
@@ -127,6 +127,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/model", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.model(&id, body::<Pick>(&b)?.model)?; done() }))
         .route("/api/talks/{id}/effort", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.effort(&id, body::<Effort>(&b)?.effort)?; done() }))
         .route("/api/talks/{id}/helpers", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.helpers(&id, body::<Helpers>(&b)?.helpers)?; done() }))
+        .route("/api/accounts/{id}/calls", get(|Seg(id): Seg<String>, Query(q): Q| async move { ok(calls::list(&accounts::get(&id)?, q.get("folder").map_or("", String::as_str)).await?) }))
         .route("/api/accounts/{id}/models", get(|Seg(id): Seg<String>| async move { ok(models::list(&accounts::get(&id)?).await?) }))
         .route("/api/talks/{id}/terminal", post(|State(e): App, Seg(id): Seg<String>| async move { let line = e.hosts.to_terminal(&id)?; ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
         .route("/api/talks/{id}/app", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { if body::<Fresh>(&b)?.fresh { e.hosts.new_in_app(&id)?; } else { e.hosts.to_app(&id).await?; } done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.back(&id)?; done() }))

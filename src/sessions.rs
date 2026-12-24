@@ -168,7 +168,14 @@ pub fn find_record(a: &Account, id: &str, folder: &str) -> Option<PathBuf> {
 }
 fn line(s: &str, max: usize) -> Option<String> { Some(headline(s, max)).filter(|l| !l.is_empty()) }
 /// What the person typed. Both CLIs also file their own notes as if the person had said them.
-pub fn typed(s: &str) -> Option<String> { let s = s.trim(); if s.starts_with('<') || s.starts_with("Caveat:") || s.starts_with("[Request interrupted") { None } else { line(s, 300) } }
+/// Claude Code writes a call down as tags around its name and what came after it.
+pub fn called(s: &str) -> Option<String> {
+    let part = |tag: &str| s.split_once(&format!("<{tag}>"))?.1.split_once(&format!("</{tag}>")).map(|(t, _)| t.trim().to_string());
+    let name = part("command-name").filter(|n| n.starts_with('/'))?;
+    Some(format!("{name} {}", part("command-args").unwrap_or_default()).trim_end().to_string())
+}
+pub fn typed(s: &str) -> Option<String> { let s = s.trim(); if let Some(c) = called(s).filter(|_| s.starts_with('<')) { return line(&c, 300); }
+    if s.starts_with('<') || s.starts_with("Caveat:") || s.starts_with("[Request interrupted") { None } else { line(s, 300) } }
 
 /// In a subagent's own record every row is marked as a side of another conversation.
 fn subagent_record(rows: &[Value]) -> Seen { claude_rows(rows, true) }

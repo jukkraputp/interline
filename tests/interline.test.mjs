@@ -371,6 +371,41 @@ it('copies a Claude Code session that is open elsewhere and leaves it alone', as
   await assert.rejects(api('GET', 'sessions/..%2F..%2Fx'), /ปิดไปแล้ว/);
 });
 
+it('calls skills, agents and commands by name, each in the way of its CLI', async () => {
+  const put = (dir, file, text) => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, file), text); };
+  for (const h of [claudeHome, codexHome]) put(join(h, 'skills/greet'), 'SKILL.md', '---\nname: greet\ndescription: Says hi\n---\nGREETWORD: say hi.\n');
+  put(join(claudeHome, 'commands'), 'ship.md', '---\ndescription: Ships it\nargument-hint: "[env]"\n---\nSHIPWORD $ARGUMENTS\n');
+  put(join(repo, '.claude/agents'), 'tester.md', '---\nname: tester\ndescription: Tests things\n---\nTest.\n');
+  put(join(codexHome, 'agents'), 'tester.toml', 'name = "tester"\ndescription = "Tests things"\ndeveloper_instructions = "Test."\n');
+  const calls = async (id) => (await api('GET', `accounts/${id}/calls?folder=${encodeURIComponent(repo)}`)).reduce((m, c) => m.set(`${c.kind} ${c.name}`, c), new Map());
+  const [mine, theirs] = [await calls('claude'), await calls('codex')];
+  assert.deepEqual(['skill greet', 'skill ship', 'agent tester', 'command compact'].map((k) => mine.get(k)?.write), ['/greet', '/ship', '@agent-tester', '/compact']);
+  assert.equal(mine.get('skill ship').hint, '[env]'); assert.ok(!mine.has('command model'), 'the page has its own place for that');
+  assert.deepEqual(['skill greet', 'agent tester', 'command compact', 'command review'].map((k) => theirs.get(k)?.write), ['$greet', 'Use the agent tester:', '/compact', '/review']);
+
+  let heard = '';
+  models.brain = (c) => { heard = c.body; return { text: 'done' }; };
+  const said = async (id) => (await api('GET', `talks/${id}`)).items.map((i) => `${i.kind}: ${i.text}`);
+  const go = async (id, text) => { await api('POST', `talks/${id}/send`, { text }); const t = await settled(id); assert.equal(t.error, null); };
+  const { id: a } = await api('POST', 'talks', { agent: 'claude', folder: repo, text: '/ship prod' }); await settled(a);
+  assert.match(heard, /SHIPWORD prod/);
+  await go(a, '@agent-tester look'); assert.match(heard, /invoke the agent \\"tester\\"/);
+  await go(a, '/compact');
+  const kept = await said(a);
+  assert.deepEqual(kept.filter((l) => l.startsWith('user:')), ['user: /ship prod', 'user: @agent-tester look', 'user: /compact']);
+  assert.equal(kept.filter((l) => /ย่อบทสนทนา/.test(l)).length, 1); assert.equal(kept.filter((l) => l === 'text: done').length, 2, kept.join('\n'));
+
+  const { id: b } = await api('POST', 'talks', { agent: 'codex', folder: repo, text: '$greet Bob' }); await settled(b);
+  assert.match(heard, /GREETWORD/);
+  await go(b, '/compact'); await go(b, '/review');
+  const lines = await said(b);
+  assert.deepEqual(lines.filter((l) => l.startsWith('user:')), ['user: $greet Bob', 'user: /compact', 'user: /review']);
+  assert.ok(lines.some((l) => /ย่อบทสนทนา/.test(l)) && lines.some((l) => /กำลังรีวิว/.test(l))); assert.equal(lines.at(-1), 'text: done');
+  for (const id of [a, b]) await api('DELETE', `talks/${id}`);
+  rmSync(join(repo, '.claude'), { recursive: true }); for (const h of [claudeHome, codexHome]) rmSync(join(h, 'skills/greet'), { recursive: true });
+  rmSync(join(claudeHome, 'commands'), { recursive: true }); rmSync(join(codexHome, 'agents'), { recursive: true });
+});
+
 it('works in a folder made on the spot, or in none', async () => {
   const around = join(base, 'around'); mkdirSync(around);
   const { path } = await api('POST', 'folders', { parent: around, name: ' ร้านกาแฟ v2 ', git: true });

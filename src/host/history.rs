@@ -3,7 +3,7 @@
 use super::Change;
 use crate::agents::unwrap_shell;
 use crate::proc::clip;
-use crate::sessions::{find_record, tail, typed};
+use crate::sessions::{called, find_record, tail, typed};
 use crate::types::*;
 use serde_json::Value;
 
@@ -43,7 +43,7 @@ fn claude_row(r: &Value) -> Vec<Change> {
 /// A message of Claude Code, which has the same form in its stream and in its record.
 pub fn claude_message(m: &Value, with_person: bool) -> Vec<Change> {
     let (id, content) = (m["uuid"].as_str().unwrap_or_default(), &m["message"]["content"]);
-    let person = |t: &str, n: usize| typed(t).map(|_| Change::Item(Item { id: format!("{id}.{n}"), ..Item::user(t.trim()) }));
+    let person = |t: &str, n: usize| typed(t).map(|_| Change::Item(Item { id: format!("{id}.{n}"), ..Item::user(&called(t).filter(|_| t.trim_start().starts_with('<')).unwrap_or_else(|| t.trim().into())) }));
     let mut out = vec![];
     if let Some(t) = content.as_str() && with_person && m["type"] == "user" { out.extend(person(t, 0)); }
     for (n, c) in content.as_array().into_iter().flatten().enumerate() {

@@ -178,3 +178,4 @@ export interface KitEntry { name: string; about: string; from: 'own' | 'shared' 
 export interface Plugin { id: string; name: string; about: string; version: string; source: string; installed: boolean; on: boolean; project: boolean; path: string | null; parts: { skills: number; agents: number; commands: number; hooks: boolean; connectors: number } | null }
 export interface Shop { plugins: Plugin[]; markets: { name: string; source: string; own: boolean }[]; problems: string[] }
 export interface Connector { name: string; from: 'own' | 'plugin' | 'vendor' | 'bridge'; plugin: string | null; at: string; given: string[]; on: boolean; canSwitch: boolean; state: 'ok' | 'auth' | 'failed' | 'waiting' | null; detail: string; tools: number | null; remote: boolean }
+export interface Call { kind: 'skill' | 'agent' | 'command'; name: string; about: string; /** What may come after the name. */ hint: string; /** The words that call it. */ write: string }

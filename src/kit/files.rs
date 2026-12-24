@@ -77,6 +77,11 @@ fn skills_in(dir: &Path, agent: Agent, from: From, plugin: Option<&str>) -> Vec<
     fs::read_dir(dir).into_iter().flatten().flatten().map(|d| d.path()).filter(|p| p.join("SKILL.md").is_file())
         .map(|p| read(Kind::Skills, agent, &p.join("SKILL.md"), &p.file_name().unwrap_or_default().to_string_lossy(), from, plugin)).collect()
 }
+/// Codex's agents, the person's and the project's, by name and what they are for.
+pub fn codex_agents(a: &Account, project: &Path) -> Vec<(String, String)> {
+    let mut seen = std::collections::HashSet::new();
+    [project.join(".codex/agents"), folder(Kind::Agents, a)].iter().flat_map(|d| agents_in(d, Agent::Codex, From::Own, None, 0)).filter(|e| e.on && !e.name.is_empty() && seen.insert(e.name.clone())).map(|e| (e.name, e.about)).collect()
+}
 fn agents_in(dir: &Path, agent: Agent, from: From, plugin: Option<&str>, deep: u8) -> Vec<Entry> {
     let end = match agent { Agent::Claude => "md", Agent::Codex => "toml" };
     fs::read_dir(dir).into_iter().flatten().flatten().map(|d| d.path()).flat_map(|p| {

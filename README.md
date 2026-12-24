@@ -95,6 +95,8 @@ Press session ใหม่, pick Claude Code or Codex, a folder and how freely i
 
 New sessions start in Auto, and Interline remembers the mode you last picked. Auto does not ask you, and its check can be wrong, so use it where git can take you back. Claude Code offers auto on some plans and models. Where it does not, the session goes back to asking and says so. The checks use some extra quota.
 
+Type `/` to call a skill, an agent or a command, or press the slash button. The list comes from the CLI itself, for the account and folder of the session, and each is called the way that CLI does it: `/name` and `@agent-name` in Claude Code, `$name` in Codex, which also has `/compact` and `/review` here. `@` lists only the agents.
+
 The people icon next to it sets the accounts for this session: the one it runs on, which stays the same once it has started, and those it may call helpers on. With none picked it does everything itself. A playbook cannot go past this.
 
 When a session needs you, the command, the change, the question or the plan appears above the message box. Type instead of pressing a button to say no and what to do instead. "For this session" lasts only that long and is not written to your project's settings. A message sent while it works reaches it at the next step. Esc stops it.

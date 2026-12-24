@@ -2,9 +2,10 @@
  * One conversation, with its line beside it. The line belongs to the session's own CLI. When a job goes
  * to a helper it leaves the line in the helper's colour and comes back, where it happened in the talk.
  */
-import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, ExternalLink, Eye, FilePen, FileText, List, ListChecks, Pin, PinOff, Plus, Search, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
+import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, ExternalLink, Eye, FilePen, FileText, List, ListChecks, Pin, PinOff, Plus, Search, Slash, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Agent, Ask, Item, Mode, Native, Needs, Pending, Talk } from './types.ts';
+import { matches, token, useCalls } from './calls.ts';
+import type { Agent, Ask, Call, Item, Mode, Native, Needs, Pending, Talk } from './types.ts';
 import { AccountPick } from './AccountPick.tsx';
 import { Jobs, running, useHelpers } from './Jobs.tsx';
 import { ModelPick } from './Models.tsx';
@@ -223,7 +224,7 @@ function Dock({ talk }: { talk: Talk }) {
     {!busy && talk.needs && talk.needs !== 'look' && <Left why={talk.needs} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />}
     {p && <Decide key={p.id} p={p} talk={talk} more={talk.pending.length - 1} answer={answer} />}
     <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
-      <Words guess={!busy && !p ? talk.suggestion : null} value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={p ? (p.kind === 'plan' ? 'บอกว่าอยากให้ปรับแผนตรงไหน' : p.kind === 'question' ? 'หรือไม่ตอบ แล้วบอกอย่างอื่นแทน' : 'ไม่อนุญาต และบอกว่าให้ทำอะไรแทน') : busy ? 'บอกเพิ่มระหว่างที่ทำอยู่' : talk.forkFrom ? 'บอกว่าจะให้ทำอะไรต่อจากบทสนทนานี้' : 'สั่งต่อ'} />
+      <Words up agent={talk.agent} account={talk.account} folder={talk.folder} guess={!busy && !p ? talk.suggestion : null} value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={p ? (p.kind === 'plan' ? 'บอกว่าอยากให้ปรับแผนตรงไหน' : p.kind === 'question' ? 'หรือไม่ตอบ แล้วบอกอย่างอื่นแทน' : 'ไม่อนุญาต และบอกว่าให้ทำอะไรแทน') : busy ? 'บอกเพิ่มระหว่างที่ทำอยู่' : talk.forkFrom ? 'บอกว่าจะให้ทำอะไรต่อจากบทสนทนานี้' : 'สั่งต่อ'} />
       <div className="row">
         <div className="row tools">
         <ModePick value={talk.mode} onPick={(mode) => { void api('PUT', `talks/${talk.id}/mode`, { mode }).catch(fail); }} />
@@ -241,9 +242,21 @@ function Left({ why, done }: { why: Needs; done: () => Promise<unknown> }) {
   return <div className="left"><b className="you">{NEEDS[why]}</b><Action className="quiet" run={done}>ไม่ต้องทำต่อแล้ว</Action></div>;
 }
 /** Enter sends, Shift+Enter starts a new line. A line that begins with a dash is a point in a list. */
-export function Words({ value, onChange, onSend, label, placeholder, rows = 1, guess }: { /** What the person may want to say. Tab takes it over. */ guess?: string | null | undefined; value: string; onChange: (s: string) => void; onSend: () => void; label: string; placeholder: string; rows?: number }) {
+/** Some are described at length, for the model. The first sentence says what one is. */
+const first = (s: string) => /^[\s\S]*?[.!?。](?=\s|$)/.exec(s)?.[0].replace(/\.$/, '') ?? s;
+const KINDS: Record<Call['kind'], string> = { skill: 'Skill และคำสั่งของคุณ', agent: 'Agent', command: 'คำสั่งของ CLI' };
+export function Words({ value, onChange, onSend, label, placeholder, rows = 1, guess, agent, account, folder, up }: { /** Whose commands, skills and agents can be called, and from which folder. */ agent: Agent; account: string | undefined; folder: string; up?: boolean; /** What the person may want to say. Tab takes it over. */ guess?: string | null | undefined; value: string; onChange: (s: string) => void; onSend: () => void; label: string; placeholder: string; rows?: number }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const [not, setNot] = useState<string | null>(null), offer = !value && guess && guess !== not ? guess : null;
+  const [caret, setCaret] = useState(value.length), [shut, setShut] = useState(''), [at, setAt] = useState(0);
+  const word = token(value, caret, agent), { list, error } = useCalls(account, folder, !!word);
+  const found = word && list ? matches(list, word) : [], pick = found[Math.min(at, found.length - 1)];
+  // Escape closes the menu for this word. It opens again with another.
+  const calling = !!word && shut !== `${word.from}` && (list ? found.length > 0 : true), menu = useId(), rolls = useRef<HTMLDivElement>(null);
+  useEffect(() => setAt(0), [word?.q, word?.from]);
+  useEffect(() => { if (!word) setShut(''); }, [!word]);
+  useEffect(() => rolls.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }), [at]);
+  const call = (c: Call) => { if (!word) return; const text = `${c.write} `; apply({ from: word.from, to: word.to + (value[word.to] === ' ' ? 1 : 0), text, at: [word.from + text.length, word.from + text.length] }); setCaret(word.from + text.length); };
   // Browsers without `field-sizing`, which older Macs have, are told the height.
   useLayoutEffect(() => { const t = box.current; if (!t || CSS.supports('field-sizing', 'content')) return; t.style.height = 'auto'; t.style.height = `${t.scrollHeight}px`; }, [value]);
   // A draft is gone on with where it ended.
@@ -261,6 +274,12 @@ export function Words({ value, onChange, onSend, label, placeholder, rows = 1, g
   const press = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return;
     const t = e.currentTarget, [v, a, b] = [t.value, t.selectionStart, t.selectionEnd], bare = !e.metaKey && !e.ctrlKey && !e.altKey;
+    if (calling && bare && !e.shiftKey) {
+      if (e.key === 'Escape') { e.preventDefault(); setShut(`${word.from}`); return; }
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && found.length) { e.preventDefault(); setAt((Math.min(at, found.length - 1) + (e.key === 'ArrowDown' ? 1 : found.length - 1)) % found.length); return; }
+      // One that is written out already is sent, like any other words, unless something may come after it.
+      if (pick && (e.key === 'Tab' || (e.key === 'Enter' && (value.slice(word.from, word.to) !== pick.write || !!pick.hint)))) { e.preventDefault(); call(pick); return; }
+    }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); return; }
     if (offer && bare && !e.shiftKey && (e.key === 'Tab' || e.key === 'ArrowRight')) { e.preventDefault(); take(); return; }
     if (offer && e.key === 'Escape') { e.preventDefault(); setNot(offer); return; }
@@ -269,8 +288,15 @@ export function Words({ value, onChange, onSend, label, placeholder, rows = 1, g
     if (done) e.preventDefault();
   };
   return <div className={`words-box${offer ? ' offers' : ''}`}>
-    <textarea ref={box} autoFocus rows={rows} value={value} aria-label={label} placeholder={offer ?? placeholder} onChange={(e) => onChange(e.target.value)} onKeyDown={press} />
+    <textarea ref={box} autoFocus rows={rows} value={value} aria-label={label} placeholder={offer ?? placeholder} onChange={(e) => { setCaret(e.target.selectionStart); onChange(e.target.value); }} onSelect={(e) => setCaret(e.currentTarget.selectionStart)} onKeyDown={press}
+      role="combobox" aria-expanded={calling} aria-controls={menu} aria-autocomplete="list" aria-activedescendant={calling && pick ? `${menu}-${found.indexOf(pick)}` : undefined} />
+    {calling && <div className={`pop calls${up ? ' up' : ''}`} id={menu} role="listbox" aria-label="เรียกใช้" ref={rolls}>
+      {!list && <p className={error ? 'bad' : 'muted'} role="status">{error || `กำลังถาม ${cliName(agent)} ว่ามีอะไรให้เรียกบ้าง`}</p>}
+      {(Object.keys(KINDS) as Call['kind'][]).map((k) => { const mine = found.filter((c) => c.kind === k); return mine.length > 0 && <section key={k} role="group" aria-label={KINDS[k]}><h3>{KINDS[k]}</h3>{mine.map((c) => { const n = found.indexOf(c); return (
+        <div key={c.write} id={`${menu}-${n}`} role="option" aria-selected={c === pick} title={c.about} onMouseDown={(e) => e.preventDefault()} onMouseMove={() => { if (at !== n) setAt(n); }} onClick={() => call(c)}><b>{c.name}</b>{c.hint && <span className="hint">{c.hint}</span>}<small>{first(c.about)}</small></div>); })}</section>; })}
+    </div>}
     {offer && <button type="button" className="quiet take" aria-label={`ใช้ข้อความที่แนะนำ: ${offer}`} title="ใช้ข้อความที่แนะนำ กด Esc ถ้าไม่ใช้" onMouseDown={(e) => e.preventDefault()} onClick={take}><kbd>Tab</kbd><span className="narrow">ใช้</span></button>}
+    <button type="button" className="quiet call" aria-label="เรียก skill, agent หรือคำสั่ง" title="เรียก skill, agent หรือคำสั่ง (พิมพ์ / ได้เลย)" onMouseDown={(e) => e.preventDefault()} onClick={() => { if (!value.startsWith('/')) { apply({ from: 0, to: 0, text: '/', at: [1, 1] }); } else box.current?.setSelectionRange(1, 1); setCaret(1); setShut(''); }}><Slash aria-hidden="true" /></button>
     <button type="button" className="quiet" aria-label="ทำเป็นรายการ" title={`ทำเป็นรายการ (${/Mac/.test(navigator.platform) ? '⌘⇧8' : 'Ctrl+Shift+8'})`} onMouseDown={(e) => e.preventDefault()} onClick={() => { const t = box.current; if (t) apply(toggle(t.value, t.selectionStart, t.selectionEnd)); }}><List aria-hidden="true" /></button>
   </div>;
 }

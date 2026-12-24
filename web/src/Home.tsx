@@ -51,7 +51,7 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
           <Picker folder={folder} onPick={setFolder} />
           <AccountPick agent={agent} own={used?.id} helpers={helpers} onOwn={setAccount} onHelpers={setHelpers} />
         </div>
-        <Words value={text} onChange={setText} onSend={() => void go()} rows={3} label="งานที่จะให้ทำ" placeholder={`ให้ ${cliName(agent)} ทำอะไร`} />
+        <Words agent={agent} account={used?.id} folder={folder === NONE ? '' : folder} value={text} onChange={setText} onSend={() => void go()} rows={3} label="งานที่จะให้ทำ" placeholder={`ให้ ${cliName(agent)} ทำอะไร`} />
         <div className="row">
           <div className="row tools">
           <span className="pair" role="radiogroup" aria-label="ใช้อะไร">{(['claude', 'codex'] as Agent[]).map((a) => <label key={a}><input type="radio" name="agent" checked={agent === a} onChange={() => { setAgent(a); setAccount(''); }} /><i className={`bead c-${a}`} />{cliName(a)}</label>)}</span>

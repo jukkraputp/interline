@@ -24,6 +24,8 @@ struct Codex {
     agents: HashMap<String, Job>, turns: HashMap<String, String>,
     /// Whether to guess the next message, and the question that is out about it.
     suggest: bool, guessing: Option<u64>,
+    /// While Codex's own review runs.
+    reviewing: bool,
 }
 enum Sent { Init, Thread, Turn, Steer(String), Guess, Other }
 /// Codex can answer a question beside a thread without it becoming part of it. It has no words of its own for this one.
@@ -40,7 +42,7 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
         (None, Some(n)) => { p["threadId"] = json!(n); "thread/resume" }
         _ => "thread/start",
     };
-    (c, Box::new(Codex { folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None }))
+    (c, Box::new(Codex { folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None, reviewing: false }))
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
 fn input(t: &str) -> Value { json!([{ "type": "text", "text": t, "text_elements": [] }]) }
@@ -57,7 +59,16 @@ impl Codex {
         let Some(thread) = self.thread.clone() else { return };
         if self.turn.is_some() || self.queue.is_empty() { return; }
         if let Some(id) = self.guessing.take() { self.ask(say, Sent::Other, "thread/sample/cancel", &json!({ "requestId": id })); }
-        let t = self.queue.drain(..).collect::<Vec<_>>().join("\n\n");
+        // The CLI's own commands are calls of their own here, so each takes a turn for itself.
+        if let Some((method, more)) = self.queue.front().and_then(|t| command(t)) {
+            self.queue.pop_front();
+            self.turn = Some(String::new());
+            let mut p = json!({ "threadId": thread });
+            if let (Value::Object(p), Value::Object(more)) = (&mut p, more) { p.extend(more); }
+            return self.ask(say, Sent::Turn, method, &p);
+        }
+        let ends = self.queue.iter().position(|t| command(t).is_some()).unwrap_or(self.queue.len());
+        let t = self.queue.drain(..ends).collect::<Vec<_>>().join("\n\n");
         self.said.insert(t.clone());
         self.turn = Some(String::new()); // its id comes with the answer
         let policy = match self.mode { Mode::Edit | Mode::Auto => json!({ "type": "workspaceWrite", "writableRoots": [], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false }), _ => json!({ "type": "readOnly", "networkAccess": false }) };
@@ -96,7 +107,7 @@ impl Codex {
             Some(Sent::Guess) => { self.guessing = None; m["result"]["text"].as_str().map(|t| Change::Suggest(t.into())).into_iter().collect() }
             Some(Sent::Turn) => match failed {
                 Some(e) => { self.turn = None; vec![Change::Done(Some(e))] }
-                None => { if self.turn.is_some() { self.turn = Some(text(&m["result"]["turn"]["id"])); } vec![] }
+                None => { if let (Some(t), Some(id)) = (&mut self.turn, m["result"]["turn"]["id"].as_str()) { *t = id.into(); } vec![] }
             },
             // The turn was over before the message reached it.
             Some(Sent::Steer(t)) => { if failed.is_some() { self.queue.push_back(t); self.go(say); } vec![] }
@@ -155,6 +166,10 @@ impl Codex {
         let id = text(&i["id"]);
         let step = |tool: &str, title: String, detail: String| Item { detail, ..Item::step(&id, tool, &title) };
         let begun = match i["type"].as_str().unwrap_or_default() {
+            "enteredReviewMode" if !ended => { self.reviewing = true; return vec![Change::Item(Item::note(&id, "กำลังรีวิวสิ่งที่แก้"))]; }
+            "exitedReviewMode" if ended => { self.reviewing = false; return vec![]; }
+            // The reviewer's instructions and its raw findings. The review itself comes once it is over.
+            "userMessage" | "agentMessage" if self.reviewing => return vec![],
             "userMessage" => {
                 let t = i["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
                 return if !ended || self.said.contains(&t) || t.trim().is_empty() { vec![] } else { vec![Change::Item(Item { id, ..Item::user(&t) })] };
@@ -201,7 +216,7 @@ impl Driver for Codex {
     }
     fn send(&mut self, t: &str, say: &Say) {
         match (&self.thread, &self.turn) {
-            (Some(th), Some(tu)) if !tu.is_empty() => { let p = json!({ "threadId": th, "expectedTurnId": tu, "input": input(t) }); self.said.insert(t.into()); self.ask(say, Sent::Steer(t.into()), "turn/steer", &p); }
+            (Some(th), Some(tu)) if !tu.is_empty() && command(t).is_none() => { let p = json!({ "threadId": th, "expectedTurnId": tu, "input": input(t) }); self.said.insert(t.into()); self.ask(say, Sent::Steer(t.into()), "turn/steer", &p); }
             _ => { self.queue.push_back(t.into()); self.go(say); }
         }
     }
@@ -245,7 +260,10 @@ impl Driver for Codex {
             (Some("item/autoApprovalReview/completed"), _) if p["review"]["status"] != "approved" => vec![Change::Item(Item::note(&new_id(), &if p["review"]["status"] == "denied" { format!("ตัวตรวจของ Codex ไม่ให้ทำ {}", text(&p["review"]["rationale"])) } else { "ตัวตรวจของ Codex ไม่ตอบ จึงไม่ได้ทำ".into() }))],
             (Some("guardianWarning"), _) => vec![Change::Item(Item::note(&new_id(), &text(&p["message"])))],
             (Some("error"), _) => { self.last_error = text(&p["error"]["message"]); vec![] }
+            // Compacting does not say in its answer which turn it is.
+            (Some("turn/started"), _) => { if self.turn.as_deref() == Some("") { self.turn = Some(text(&p["turn"]["id"])); } vec![] }
             (Some("turn/completed"), _) => {
+                self.reviewing = false;
                 self.turn = None;
                 let t = &p["turn"];
                 let why = (t["status"] == "failed").then(|| [text(&t["error"]["message"]), std::mem::take(&mut self.last_error), "Codex หยุดกลางทาง".into()].into_iter().find(|s| !s.is_empty()).unwrap_or_default());
@@ -257,6 +275,16 @@ impl Driver for Codex {
             }
             _ => vec![],
         }
+    }
+}
+/// Codex takes these as calls, not as words. Anything else that begins with a slash is just said.
+fn command(t: &str) -> Option<(&'static str, Value)> {
+    let (name, rest) = t.trim().split_once(char::is_whitespace).unwrap_or((t.trim(), ""));
+    match (name, rest.trim()) {
+        ("/compact", _) => Some(("thread/compact/start", json!({}))),
+        ("/review", "") => Some(("review/start", json!({ "target": { "type": "uncommittedChanges" } }))),
+        ("/review", about) => Some(("review/start", json!({ "target": { "type": "custom", "instructions": format!("Review the uncommitted changes. {about}") } }))),
+        _ => None,
     }
 }
 fn paths(i: &Value, folder: &str) -> String {

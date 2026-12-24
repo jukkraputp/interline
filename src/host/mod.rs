@@ -1,6 +1,7 @@
 //! Sessions the person runs from Interline's own page. Each one is the vendor's CLI, spoken to in its
 //! machine protocol, with the person's settings, tools and bridge. The program behind a quiet session
 //! is closed after a while to give its memory back, and picks up again with the next message.
+pub mod calls;
 mod claude;
 mod codex;
 pub mod history;

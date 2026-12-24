@@ -6,6 +6,7 @@ use crate::proc;
 use crate::types::*;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -39,8 +40,10 @@ impl Line {
 
 /// Starts the CLI, lets `work` ask it things, and stops it again whatever comes of that.
 /// The person's hooks are not run for it, and Claude starts their MCP servers only when `servers` is set.
-pub async fn with<T>(a: &Account, servers: bool, limit: Duration, work: impl AsyncFnOnce(&mut Line) -> Result<T>) -> Result<T> {
-    let mut c = proc::command(bin(a.agent), &HOME, &env_for(a));
+pub async fn with<T>(a: &Account, servers: bool, limit: Duration, work: impl AsyncFnOnce(&mut Line) -> Result<T>) -> Result<T> { within(a, &HOME, servers, limit, work).await }
+/// The same from a certain folder, for what a project has of its own.
+pub async fn within<T>(a: &Account, place: &Path, servers: bool, limit: Duration, work: impl AsyncFnOnce(&mut Line) -> Result<T>) -> Result<T> {
+    let mut c = proc::command(bin(a.agent), place, &env_for(a));
     match a.agent {
         Agent::Claude => { c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--settings", r#"{"disableAllHooks":true}"#]); if !servers { c.arg("--strict-mcp-config"); } }
         Agent::Codex => { c.arg("app-server"); }

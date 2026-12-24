@@ -96,8 +96,10 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .composer { background: var(--card); border: 1px solid var(--rule); border-radius: 16px; padding: 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; box-shadow: var(--lift); transition: border-color 140ms var(--ease); }
 .composer:focus-within { border-color: var(--edge); }
 .composer textarea { border: 0; background: none; resize: none; padding: 8px; field-sizing: content; min-height: 40px; max-height: 40dvh; outline: none; }
-.words-box { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); } .composer .words-box textarea { padding-inline-end: 44px; } .words-box.offers textarea { padding-inline-end: 96px !important; } .words-box.offers textarea::placeholder { color: color-mix(in srgb, var(--ink) 62%, var(--card)); }
-.words-box > button { position: absolute; inset-block-start: 2px; inset-inline-end: 0; width: 36px; padding: 0; } .words-box > .take { inset-inline-end: 40px; width: auto; padding: 0 6px; }
+.words-box { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); } .composer .words-box textarea { padding-inline-end: 80px; } .words-box.offers textarea { padding-inline-end: 132px !important; } .words-box.offers textarea::placeholder { color: color-mix(in srgb, var(--ink) 62%, var(--card)); }
+.words-box > button { position: absolute; inset-block-start: 2px; inset-inline-end: 0; width: 36px; padding: 0; } .words-box > .call { inset-inline-end: 36px; } .words-box > .take { inset-inline-end: 76px; width: auto; padding: 0 6px; }
+.pop.calls { inset-inline: 0; width: auto; max-height: min(22rem, 45dvh); padding: 4px; scroll-padding-block: 32px 4px; } .calls section { padding: 4px 0; } .calls section > h3 { padding: 4px 8px; margin: 0; color: var(--soft); font-size: .8125rem; } .calls > p { padding: 8px; }
+.calls [role=option] { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: baseline; padding: 6px 8px; border-radius: 6px; cursor: pointer; } .calls [aria-selected=true] { background: var(--sunk); } .calls b { font-weight: 500; font-size: .9375rem; overflow-wrap: anywhere; } .calls small { grid-column: 1 / -1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .home .composer textarea { min-height: 112px; font-size: 1.0625rem; }
 .composer .row { gap: 4px; }
 .composer .send { width: 36px; padding: 0; }
