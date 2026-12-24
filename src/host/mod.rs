@@ -40,6 +40,10 @@ pub enum Change {
     Ask(Pending),
     /// A question the CLI no longer needs an answer to.
     Unask(String),
+    /// Work that goes on beside the conversation, as it stands now.
+    Job(Job),
+    /// More of what a background command printed.
+    Printed(String, String),
     Mode(Mode),
     /// The model it runs on, by its full name.
     Using(String),
@@ -71,11 +75,13 @@ trait Driver: Send {
     fn mode(&mut self, m: Mode, say: &Say);
     fn model(&mut self, m: &str, say: &Say);
     fn answer(&mut self, a: &Answer, say: &Say);
+    /// Stops one job and leaves the rest of the session alone.
+    fn stop_job(&mut self, id: &str, say: &Say);
     fn line(&mut self, m: Value, say: &Say) -> Vec<Change>;
 }
 
-enum Do { Send(String), Stop, Answer(Answer), Mode(Mode), Model(String), Close }
-struct Live { talk: Talk, items: Option<VecDeque<Item>>, words: String, tx: Option<mpsc::UnboundedSender<Do>> }
+enum Do { Send(String), Stop, Answer(Answer), Mode(Mode), Model(String), StopJob(String), Close }
+struct Live { talk: Talk, items: Option<VecDeque<Item>>, words: String, printed: HashMap<String, String>, tx: Option<mpsc::UnboundedSender<Do>> }
 pub struct Hosts { bridge: Arc<Bridge>, all: Mutex<HashMap<String, Live>> }
 
 #[derive(Deserialize)]
@@ -84,7 +90,7 @@ pub struct NewTalk { pub agent: Agent, #[serde(default)] pub account: Option<Str
 impl Hosts {
     pub fn new(bridge: Arc<Bridge>) -> Arc<Hosts> {
         let old: Vec<Talk> = std::fs::read_to_string(at("talks.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let all = old.into_iter().map(|t| (t.id.clone(), Live { talk: Talk { state: TalkState::Idle, pending: vec![], ..t }, items: None, words: String::new(), tx: None })).collect();
+        let all = old.into_iter().map(|t| (t.id.clone(), Live { talk: Talk { state: TalkState::Idle, pending: vec![], ..t }, items: None, words: String::new(), printed: HashMap::new(), tx: None })).collect();
         let h = Arc::new(Hosts { bridge, all: Mutex::new(all) });
         h.tell_natives();
         h
@@ -94,7 +100,7 @@ impl Hosts {
         v.sort_by_key(|t| std::cmp::Reverse(t.last_at));
         v
     }
-    pub fn busy(&self) -> usize { self.all.lock().unwrap().values().filter(|l| l.talk.state != TalkState::Idle).count() }
+    pub fn busy(&self) -> usize { self.all.lock().unwrap().values().filter(|l| l.talk.state != TalkState::Idle || l.talk.jobs.iter().any(Job::running)).count() }
     fn get(&self, id: &str) -> Result<Talk> { self.all.lock().unwrap().get(id).map(|l| l.talk.clone()).ok_or_else(|| user("ไม่พบ session นี้")) }
     fn save(&self) {
         let list: Vec<Talk> = self.list().into_iter().take(TALKS_KEPT).collect();
@@ -134,10 +140,10 @@ impl Hosts {
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model): (Mode, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, error: None, created_at: now(), last_at: now() };
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], error: None, created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
-        self.all.lock().unwrap().insert(id.clone(), Live { talk, items, words: String::new(), tx: None });
+        self.all.lock().unwrap().insert(id.clone(), Live { talk, items, words: String::new(), printed: HashMap::new(), tx: None });
         self.save();
         id
     }
@@ -181,6 +187,23 @@ impl Hosts {
         let _ = self.hand(id, Do::Mode(m)); // a quiet session takes it with its next message
         Ok(())
     }
+    pub fn stop_job(self: &Arc<Self>, id: &str, job: &str) -> Result<()> {
+        if !self.get(id)?.jobs.iter().any(|j| j.id == job && j.running() && j.can_stop) { return Err(user("งานนี้จบไปแล้ว หรือหยุดจากที่นี่ไม่ได้")); }
+        self.hand(id, Do::StopJob(job.into()))
+    }
+    /// The end of what a job printed.
+    pub fn printed(&self, id: &str, job: &str) -> Result<String> {
+        const MOST: u64 = 64 * 1024;
+        let all = self.all.lock().unwrap();
+        let l = all.get(id).ok_or_else(|| user("ไม่พบ session นี้"))?;
+        let j = l.talk.jobs.iter().find(|j| j.id == job).ok_or_else(|| user("ไม่พบงานนี้แล้ว"))?;
+        if let Some(p) = l.printed.get(job) { return Ok(p.clone()); }
+        let Some(f) = &j.log else { return Ok(String::new()) };
+        let size = f.metadata().map_or(0, |m| m.len());
+        let mut b = Vec::new();
+        if let Ok(mut f) = std::fs::File::open(f) { use std::io::{Read, Seek, SeekFrom}; let _ = f.seek(SeekFrom::Start(size.saturating_sub(MOST))); let _ = f.take(MOST).read_to_end(&mut b); }
+        Ok(crate::remote::plain(String::from_utf8_lossy(&b).trim_start_matches('\u{fffd}')))
+    }
     pub fn helpers(&self, id: &str, h: Option<Vec<String>>) -> Result<()> {
         self.get(id)?;
         self.change(id, |t| t.helpers = h);
@@ -207,6 +230,7 @@ impl Hosts {
         let t = self.get(id)?;
         let Some(n) = t.native.filter(|_| t.fork_from.is_none()) else { return Err(user("session นี้ยังไม่ได้เริ่ม พิมพ์สั่งงานก่อน")) };
         if t.state != TalkState::Idle { return Err(user("รอให้ทำเสร็จหรือกดหยุดก่อน แล้วค่อยย้ายไป terminal")); }
+        if t.jobs.iter().any(Job::running) { return Err(user("ยังมีงานเบื้องหลังอยู่ รอให้จบหรือหยุดก่อน เพราะมันจะหยุดเมื่อย้าย")); }
         let line = accounts::own_command(&["resume", &t.account, &n, &t.folder]);
         self.close(id);
         Ok(line)
@@ -246,6 +270,12 @@ impl Hosts {
             Change::Words(w) => { if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.words.push_str(&w); } self.bridge.push(&Push::Words { talk: id, text: &w }); }
             Change::Ask(p) => self.change(id, |t| { t.pending.retain(|x| x.id != p.id); t.pending.push(p); t.state = TalkState::Waiting; }),
             Change::Unask(p) => self.change(id, |t| { t.pending.retain(|x| x.id != p); if t.pending.is_empty() && t.state == TalkState::Waiting { t.state = TalkState::Working; } }),
+            Change::Job(j) => self.change(id, |t| {
+                match t.jobs.iter_mut().find(|x| x.id == j.id) { Some(x) => *x = j, None => t.jobs.push(j) }
+                // The finished ones are only of passing interest.
+                while t.jobs.len() > 30 && let Some(i) = t.jobs.iter().position(|j| !j.running()) { t.jobs.remove(i); }
+            }),
+            Change::Printed(job, text) => if let Some(l) = self.all.lock().unwrap().get_mut(id) { proc::push_tail(l.printed.entry(job).or_default(), &crate::remote::plain(&text), 32_000); },
             Change::Mode(m) => { self.change(id, |t| t.mode = m); self.save(); }
             Change::Refused(m, why) => { self.change(id, |t| t.mode = m); self.item(id, Item::note(&new_id(), &format!("ใช้โหมดนี้ไม่ได้ กลับไปเป็นแบบเดิมแล้ว: {why}"))); self.save(); }
             Change::Using(m) => if self.get(id).is_ok_and(|t| t.using.as_ref() != Some(&m)) { self.change(id, |t| t.using = Some(m)); },
@@ -253,9 +283,9 @@ impl Hosts {
             Change::Done(why) => { self.over(id, why); self.save(); }
         }
     }
-    /// A turn has ended, for whatever reason. Nothing it started is still going.
+    /// A turn has ended, for whatever reason. Of what it started only its background jobs go on.
     fn over(&self, id: &str, why: Option<String>) {
-        let open: Vec<Item> = self.all.lock().unwrap().get(id).and_then(|l| l.items.as_ref()).map(|i| i.iter().filter(|i| i.state == StepState::Running).cloned().collect()).unwrap_or_default();
+        let open: Vec<Item> = self.all.lock().unwrap().get(id).and_then(|l| Some((l, l.items.as_ref()?))).map(|(l, i)| i.iter().filter(|i| i.state == StepState::Running && !l.talk.jobs.iter().any(|j| j.running() && j.id == i.id)).cloned().collect()).unwrap_or_default();
         for i in open { self.item(id, Item { state: StepState::Failed, ..i }); }
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.words.clear(); }
         self.change(id, |t| { t.state = TalkState::Idle; t.doing = None; t.pending.clear(); t.error = why; t.last_at = now(); });
@@ -264,7 +294,8 @@ impl Hosts {
     async fn run(self: Arc<Self>, id: String, talk: Talk, mut rx: mpsc::UnboundedReceiver<Do>) {
         let r = self.serve(&id, &talk, &mut rx).await;
         self.bridge.memory.host(&id, "", None);
-        self.change(&id, |t| t.pid = None);
+        // They were children of the program that has just gone.
+        self.change(&id, |t| { t.pid = None; for j in t.jobs.iter_mut().filter(|j| j.running()) { j.end(JobState::Stopped); } });
         let busy = self.get(&id).is_ok_and(|t| t.state != TalkState::Idle);
         if let Err(e) = r { self.over(&id, Some(format!("{e:#}"))); } else if busy { self.over(&id, None); }
         // A message that came in as the program was leaving starts it again.
@@ -307,6 +338,7 @@ impl Hosts {
                     Some(Do::Answer(a)) => driver.answer(&a, &say),
                     Some(Do::Mode(m)) => driver.mode(m, &say),
                     Some(Do::Model(m)) => driver.model(&m, &say),
+                    Some(Do::StopJob(j)) => driver.stop_job(&j, &say),
                     Some(Do::Close) | None => break Ok(()),
                 },
                 n = out.read_until(b'\n', &mut buf) => match n {
@@ -317,7 +349,7 @@ impl Hosts {
                     }
                     Ok(_) => { if let Ok(m) = serde_json::from_slice::<Value>(&buf) { for c in driver.line(m, &say) { self.apply(id, c); } } buf.clear(); }
                 },
-                () = tokio::time::sleep(QUIET), if self.get(id).is_ok_and(|t| t.state == TalkState::Idle) => break Ok(()),
+                () = tokio::time::sleep(QUIET), if self.get(id).is_ok_and(|t| t.state == TalkState::Idle && !t.jobs.iter().any(Job::running)) => break Ok(()),
             }
         };
         say.end();

@@ -188,6 +188,44 @@ pub struct Run {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NativeState { Working, Waiting, Idle }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JobKind { Command, Agent, Other }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JobState { Running, Done, Failed, Stopped }
+/// Something a session started and did not wait for: a command left running, or a subagent of its own.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Job {
+    pub id: String,
+    pub kind: JobKind,
+    pub name: String,
+    /// The command, or what the subagent was told.
+    pub about: String,
+    /// The kind of subagent, or the name it goes by.
+    pub who: Option<String>,
+    pub state: JobState,
+    pub doing: Option<String>,
+    /// What a subagent has done so far, the latest last.
+    pub steps: Vec<String>,
+    pub result: String,
+    pub tokens: u64,
+    pub started_at: u64,
+    pub ended_at: Option<u64>,
+    pub can_stop: bool,
+    /// Where the CLI writes what the command prints.
+    #[serde(skip)] pub log: Option<std::path::PathBuf>,
+}
+impl Job {
+    pub fn new(id: &str, kind: JobKind, name: &str, about: &str) -> Job {
+        Job { id: id.into(), kind, name: crate::proc::headline(name, 160), about: crate::proc::clip(about, 4000), who: None, state: JobState::Running, doing: None, steps: vec![], result: String::new(), tokens: 0, started_at: crate::bridge::now(), ended_at: None, can_stop: false, log: None }
+    }
+    pub fn step(&mut self, s: String) { if self.steps.len() >= 40 { self.steps.remove(0); } self.doing = Some(s.clone()); self.steps.push(s); }
+    pub fn end(&mut self, state: JobState) { if self.state == JobState::Running { self.ended_at = Some(crate::bridge::now()); } self.state = state; self.doing = None; }
+    pub fn running(&self) -> bool { self.state == JobState::Running }
+}
+
 /// A session as its own CLI knows it, with the bridge or without. Never stored.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -206,6 +244,8 @@ pub struct Native {
     pub pid: Option<u32>,
     pub started_at: u64,
     pub background: bool,
+    /// Its subagents and the commands it left running, as far as its record tells.
+    pub jobs: Vec<Job>,
 }
 /// How freely a session run from here may act before it asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -239,6 +279,7 @@ pub struct Talk {
     /// The step it is on, and its program while one is running.
     #[serde(skip_deserializing)] pub doing: Option<String>,
     #[serde(skip_deserializing)] pub pid: Option<u32>,
+    #[serde(skip_deserializing)] pub jobs: Vec<Job>,
     /// Why the last turn ended early.
     #[serde(default)] pub error: Option<String>,
     pub created_at: u64,

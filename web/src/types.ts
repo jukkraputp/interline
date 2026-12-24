@@ -106,10 +106,12 @@ export interface Ask {
   status: AskStatus; activity: string; output: string; session: string | null; branch: string | null; changed: string; blocked: string[];
   usage: { input: number; cached: number; output: number } | null; peakMb: number | null; startedAt: number; endedAt: number | null;
 }
+/** Something a session started and did not wait for. */
+export interface Job { id: string; kind: 'command' | 'agent' | 'other'; name: string; about: string; who: string | null; state: 'running' | 'done' | 'failed' | 'stopped'; doing: string | null; steps: string[]; result: string; tokens: number; startedAt: number; endedAt: number | null; canStop: boolean }
 /** A session as its own CLI knows it, with the bridge or without. */
 export interface Native {
   id: string; agent: Agent; account: string; folder: string; name: string | null; asked: string | null; state: 'working' | 'waiting' | 'idle';
-  doing: string | null; waiting: string | null; pid: number | null; startedAt: number; background: boolean;
+  doing: string | null; waiting: string | null; pid: number | null; startedAt: number; background: boolean; jobs: Job[];
 }
 /** A session that has the bridge. What it does by itself is not known here. */
 export interface Run {
@@ -141,7 +143,7 @@ export interface Model { id: string; full: string; name: string; about: string }
 /** A session run from this page. */
 export interface Talk {
   id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
-  pending: Pending[]; doing: string | null; pid: number | null; error: string | null; createdAt: number; lastAt: number;
+  pending: Pending[]; doing: string | null; pid: number | null; jobs: Job[]; error: string | null; createdAt: number; lastAt: number;
 }
 export interface Item { id: string; at: number; kind: 'user' | 'text' | 'step' | 'note'; text: string; tool: string; detail: string; output: string; state: 'running' | 'done' | 'failed' }
 export interface Remote { agent: Agent; account: string; path?: string | null; spawn: 'same-dir' | 'worktree' }

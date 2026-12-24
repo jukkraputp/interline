@@ -44,7 +44,7 @@ export async function fakeModels() {
         };
         calls.push(c);
         const a = await me.brain(c, id);
-        const item = a.call ? { type: 'function_call', id: `fc_${id}`, call_id: `call_${id}`, name: a.call[0].replace('mcp__interline__', ''), ...(a.call[0].startsWith('mcp__') ? { namespace: 'mcp__interline' } : {}), arguments: JSON.stringify(a.call[1]) }
+        const item = a.call ? { type: 'function_call', id: `fc_${id}`, call_id: `call_${id}`, name: a.call[0].split('__').pop(), ...(a.call[0].includes('__') ? { namespace: a.call[0].split('__').slice(0, -1).join('__') } : {}), arguments: JSON.stringify(a.call[1]) }
           : { type: 'message', id: `msg_${id}`, role: 'assistant', content: [{ type: 'output_text', text: a.json ? JSON.stringify(a.json) : a.text }] };
         return sse([{ type: 'response.created', response: { id: `resp_${id}` } }, { type: 'response.output_item.done', output_index: 0, item },
           { type: 'response.completed', response: { id: `resp_${id}`, usage: { input_tokens: 11, input_tokens_details: { cached_tokens: 0 }, output_tokens: 5, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 16 } } }]);

@@ -13,6 +13,7 @@ import net from 'node:net';
 import { createInterface } from 'node:readline';
 import { fakeModels } from './fake-models.mjs';
 import { fakeOauth } from './fake-oauth.mjs';
+import { quoteMarks } from '../web/src/marks.ts';
 
 const CLAUDE = process.env.INTERLINE_CLAUDE_BIN ?? 'claude', CODEX = process.env.INTERLINE_CODEX_BIN ?? 'codex';
 const BIN = process.env.INTERLINE_BIN ?? join(import.meta.dirname, '../target/debug/interline');
@@ -927,4 +928,56 @@ it('auto: goes on without asking, and leaves the risky part to each CLI\'s own c
     await api('DELETE', `talks/${id}`, {});
   }
   assert.equal(seen, 2);
+});
+
+test('diagrams: names in Thai are written the way Mermaid can read', () => {
+  assert.equal(quoteMarks('flowchart LR\n  subgraph ฝั่งเรา\n    ดี -- ไม่ --> มี\n  end\n  ดี -->|ที่| x[เริ่ม]\n  style ดี fill:#fff'),
+    'flowchart LR\n  subgraph th1["ฝั่งเรา"]\n    th2["ดี"] -- ไม่ --> th3["มี"]\n  end\n  th2 -->|ที่| x[เริ่ม]\n  style th2 fill:#fff');
+  assert.equal(quoteMarks('classDiagram\n  class ร้านค้า {\n    +ชื่อ: string\n  }\n  ร้านค้า --> A : ให้'), 'classDiagram\n  class `ร้านค้า` {\n    +ชื่อ: string\n  }\n  `ร้านค้า` --> A : ให้');
+  assert.equal(quoteMarks('flowchart LR\n  a --> b'), null); assert.equal(quoteMarks('pie\n  "ที่" : 1'), null);
+});
+
+it('shows what goes on beside the conversation, stops one thing at a time, and stays open for it', async () => {
+  const job = async (id, name) => (await talk(id)).jobs.find((j) => j.name.includes(name));
+  const loop = 'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do echo tick $i; sleep 1; done';
+  const sub = (c) => c.body.includes('SUBJOB') && !c.body.includes('START ALL');
+
+  models.brain = (c) => {
+    if (sub(c)) return c.after ? { text: 'what I found' } : { call: ['Bash', { command: 'ls -la', description: 'look around' }] };
+    if (c.step === 0) return { call: ['Bash', { command: loop, description: 'dev server', run_in_background: true }] };
+    if (c.step === 1) return { call: ['Agent', { description: 'look into it', prompt: 'SUBJOB please', subagent_type: 'Explore', run_in_background: true }] };
+    return { text: 'both are under way' };
+  };
+  const one = (await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'START ALL', mode: 'edit' })).id;
+  await eventually(async () => { const p = (await talk(one)).pending[0]; if (p) await api('POST', `talks/${one}/answer`, { id: p.id, yes: true }); return (await job(one, 'look into it'))?.state === 'done'; }, 'the subagent ends');
+  await settled(one);
+  const helper = await job(one, 'look into it'), server = await job(one, 'dev server');
+  assert.deepEqual([helper.kind, helper.who, helper.result, helper.steps], ['agent', 'Explore', 'what I found', ['ls -la']]);
+  assert.deepEqual([server.kind, server.state, server.about, server.canStop], ['command', 'running', loop, true]);
+  assert.match((await api('GET', `talks/${one}/jobs/${server.id}/output`)).text, /tick 1\n/);
+  assert.ok((await api('GET', 'version')).busy > 0, 'an update or a quit asks first');
+  await assert.rejects(api('POST', `talks/${one}/terminal`, {}), /งานเบื้องหลัง/);
+  await api('POST', `talks/${one}/jobs/${server.id}/stop`, {});
+  await eventually(async () => (await job(one, 'dev server')).state === 'stopped', 'it is stopped');
+  await assert.rejects(api('POST', `talks/${one}/jobs/${server.id}/stop`, {}), /จบไปแล้ว/);
+  await api('DELETE', `talks/${one}`, {});
+
+  models.brain = (c) => {
+    if (sub(c)) return c.after ? { text: 'what I found' } : { call: ['exec_command', { cmd: 'sleep 2; echo found' }] };
+    if (c.step === 0) return { call: ['exec_command', { cmd: loop, yield_time_ms: 300 }] };
+    if (c.step === 1) return { call: ['multi_agent_v1__spawn_agent', { message: 'SUBJOB please', agent_type: 'default' }] };
+    return { text: 'both are under way' };
+  };
+  const two = (await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'START ALL', mode: 'edit' })).id;
+  await settled(two);
+  assert.equal((await job(two, 'SUBJOB')).state, 'running'); assert.equal((await job(two, 'tick')).state, 'running');
+  assert.equal((await items(two)).find((i) => i.text.includes('tick')).state, 'running', 'its step is not called a failure');
+  const found = await eventually(async () => { const j = await job(two, 'SUBJOB'); return j.state === 'done' && j; }, 'the subagent ends');
+  assert.deepEqual([found.result, found.steps], ['what I found', ['sleep 2; echo found']]);
+  assert.ok(!(await items(two)).some((i) => /what I found|echo found/.test(i.text)), "a subagent's words are not the session's");
+  const left = await job(two, 'tick');
+  await eventually(async () => /tick 2\n/.test((await api('GET', `talks/${two}/jobs/${left.id}/output`)).text), 'what it prints');
+  await api('POST', `talks/${two}/jobs/${left.id}/stop`, {});
+  await eventually(async () => (await job(two, 'tick')).state === 'stopped', 'it is stopped');
+  await api('DELETE', `talks/${two}`, {});
 });

@@ -18,6 +18,10 @@ struct Codex {
     next: u64, sent: HashMap<u64, Sent>, asked: HashMap<String, (Value, String, Value)>,
     /// Shown already when the person sent them, so Codex's echo is left out.
     said: HashSet<String>, last_error: String,
+    /// Commands that have not ended: what they are, and the process to stop. They become jobs once the session goes on without them.
+    open_commands: HashMap<String, Job>, processes: HashMap<String, String>, stopping: HashSet<String>,
+    /// Its subagents by their thread, and the turn each is in.
+    agents: HashMap<String, Job>, turns: HashMap<String, String>,
 }
 enum Sent { Init, Thread, Turn, Steer(String), Other }
 
@@ -32,10 +36,12 @@ pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
         (None, Some(n)) => { p["threadId"] = json!(n); "thread/resume" }
         _ => "thread/start",
     };
-    (c, Box::new(Codex { folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new() }))
+    (c, Box::new(Codex { folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new() }))
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
 fn input(t: &str) -> Value { json!([{ "type": "text", "text": t, "text_elements": [] }]) }
+
+fn subagent(thread: &str) -> Job { Job { can_stop: true, ..Job::new(thread, JobKind::Agent, "sub-agent", "") } }
 
 impl Codex {
     fn ask(&mut self, say: &Say, what: Sent, method: &str, params: &Value) {
@@ -84,6 +90,54 @@ impl Codex {
             _ => vec![],
         }
     }
+    /// The session went on, so what still runs is no longer waited for.
+    fn left_running(&mut self) -> Vec<Change> { self.open_commands.values_mut().filter(|j| !j.can_stop).map(|j| { j.can_stop = true; Change::Job(j.clone()) }).collect() }
+    /// Keeps track of commands and of the subagents this session starts.
+    fn beside(&mut self, i: &Value, ended: bool) -> Vec<Change> {
+        let id = text(&i["id"]);
+        match i["type"].as_str().unwrap_or_default() {
+            "commandExecution" if !ended => {
+                let c = unwrap_shell(&text(&i["command"]));
+                self.open_commands.insert(id.clone(), Job::new(&id, JobKind::Command, &c, &c)); // may be stopped once it is a job
+                if let Some(p) = i["processId"].as_str() { self.processes.insert(id, p.into()); }
+                vec![]
+            }
+            "commandExecution" => {
+                self.processes.remove(&id);
+                let Some(mut j) = self.open_commands.remove(&id).filter(|j| j.can_stop) else { return vec![] };
+                j.end(if i["status"] == "completed" { JobState::Done } else if self.stopping.remove(&id) { JobState::Stopped } else { JobState::Failed });
+                vec![Change::Printed(id, String::new()), Change::Job(j)]
+            }
+            "collabAgentToolCall" if ended => i["receiverThreadIds"].as_array().into_iter().flatten().filter_map(Value::as_str).filter_map(|t| {
+                if i["tool"] == "closeAgent" { let j = self.agents.get_mut(t)?; if j.running() { j.end(JobState::Stopped); return Some(Change::Job(j.clone())); } return None; }
+                if i["tool"] != "spawnAgent" { return None; }
+                let p = text(&i["prompt"]);
+                let j = self.agents.entry(t.into()).or_insert_with(|| subagent(t));
+                (j.name, j.about) = (crate::proc::headline(&p, 160), crate::proc::clip(&p, 4000));
+                Some(Change::Job(j.clone()))
+            }).collect(),
+            "agentMessage" | "reasoning" => self.left_running(),
+            _ => vec![],
+        }
+    }
+    /// What a subagent does is told in the same stream, under its own thread. None of it is said in this conversation.
+    fn elsewhere(&mut self, thread: &str, method: &str, p: &Value) -> Vec<Change> {
+        if method == "turn/started" { self.turns.insert(thread.into(), text(&p["turn"]["id"])); }
+        // Its first words can come before the call that started it has ended.
+        let j = self.agents.entry(thread.into()).or_insert_with(|| subagent(thread));
+        let i = &p["item"];
+        match (method, i["type"].as_str().unwrap_or_default()) {
+            ("turn/started", _) => { j.state = JobState::Running; j.ended_at = None; }
+            ("turn/completed", _) => { self.turns.remove(thread); j.end(match p["turn"]["status"].as_str() { Some("failed") => JobState::Failed, Some("interrupted") => JobState::Stopped, _ => JobState::Done }); }
+            ("item/started", "commandExecution") => j.step(crate::proc::headline(&unwrap_shell(&text(&i["command"])), 160)),
+            ("item/started", "mcpToolCall") => j.step(format!("{} {}", text(&i["server"]), text(&i["tool"]))),
+            ("item/completed", "fileChange") => j.step(format!("แก้ {}", paths(i, &self.folder))),
+            ("item/completed", "agentMessage") => j.result = crate::proc::clip(&text(&i["text"]), 12_000),
+            ("thread/tokenUsage/updated", _) => j.tokens = p["tokenUsage"]["total"]["totalTokens"].as_u64().unwrap_or(j.tokens),
+            _ => return vec![],
+        }
+        vec![Change::Job(j.clone())]
+    }
     fn item(&mut self, i: &Value, ended: bool) -> Vec<Change> {
         let id = text(&i["id"]);
         let step = |tool: &str, title: String, detail: String| Item { detail, ..Item::step(&id, tool, &title) };
@@ -112,6 +166,7 @@ impl Codex {
         let (method, p) = (text(&m["method"]), &m["params"]);
         let id = m["id"].to_string();
         let mut q = Pending { id: id.clone(), kind: PendingKind::Tool, title: String::new(), detail: String::new(), why: text(&p["reason"]), always: None, questions: vec![] };
+        if p["threadId"].as_str().is_some_and(|t| Some(t) != self.thread.as_deref()) { q.why = format!("sub-agent ขอ {}", q.why).trim().into(); }
         match method.as_str() {
             "item/commandExecution/requestApproval" => { q.kind = PendingKind::Command; q.title = unwrap_shell(&text(&p["command"])); q.always = Some("คำสั่งแบบเดียวกัน".into()); }
             "item/fileChange/requestApproval" => { q.kind = PendingKind::Edit; q.title = "แก้ไฟล์".into(); q.detail = p["itemId"].as_str().and_then(|i| self.asked.get(i)).map(|(_, _, d)| text(d)).unwrap_or_default(); q.always = Some("ไฟล์ชุดนี้".into()); }
@@ -129,7 +184,7 @@ impl Codex {
 }
 impl Driver for Codex {
     fn begin(&mut self, say: &Say) {
-        self.ask(say, Sent::Init, "initialize", &json!({ "clientInfo": { "name": "interline", "title": "Interline", "version": env!("CARGO_PKG_VERSION") }, "capabilities": { "experimentalApi": false, "requestAttestation": false } }));
+        self.ask(say, Sent::Init, "initialize", &json!({ "clientInfo": { "name": "interline", "title": "Interline", "version": env!("CARGO_PKG_VERSION") }, "capabilities": { "experimentalApi": true, "requestAttestation": false } }));
     }
     fn send(&mut self, t: &str, say: &Say) {
         match (&self.thread, &self.turn) {
@@ -143,6 +198,10 @@ impl Driver for Codex {
     // Both go with the next turn.
     fn mode(&mut self, m: Mode, _: &Say) { self.mode = m; }
     fn model(&mut self, m: &str, _: &Say) { self.model = Some(m.into()); }
+    fn stop_job(&mut self, id: &str, say: &Say) {
+        if let Some(t) = self.turns.get(id) { let p = json!({ "threadId": id, "turnId": t }); self.ask(say, Sent::Other, "turn/interrupt", &p); }
+        else if let (Some(p), Some(th)) = (self.processes.get(id), &self.thread) { let p = json!({ "threadId": th, "processId": p }); self.stopping.insert(id.into()); self.ask(say, Sent::Other, "thread/backgroundTerminals/terminate", &p); }
+    }
     fn answer(&mut self, a: &Answer, say: &Say) {
         let Some((id, method, p)) = self.asked.remove(&a.id) else { return };
         let r = match method.as_str() {
@@ -156,15 +215,17 @@ impl Driver for Codex {
     }
     fn line(&mut self, m: Value, say: &Say) -> Vec<Change> {
         let p = &m["params"];
+        if let (Some(t), Some(method), true, Some(own)) = (p["threadId"].as_str(), m["method"].as_str(), m["id"].is_null(), &self.thread) && t != own { return self.elsewhere(t, method, p); }
         match (m["method"].as_str(), m["id"].as_u64()) {
             (Some(_), _) if !m["id"].is_null() => self.asked(&m, say),
+            (Some("item/commandExecution/outputDelta"), _) => vec![Change::Printed(text(&p["itemId"]), text(&p["delta"]))],
             (None, Some(id)) => self.answered(id, &m, say),
             (Some("item/started"), _) => {
                 // Kept so that a request to change files can show the change.
                 if p["item"]["type"] == "fileChange" { self.asked.insert(text(&p["item"]["id"]), (Value::Null, String::new(), json!(diffs(&p["item"])))); }
-                self.item(&p["item"], false)
+                let mut c = self.beside(&p["item"], false); c.extend(self.item(&p["item"], false)); c
             }
-            (Some("item/completed"), _) => { self.asked.remove(p["item"]["id"].as_str().unwrap_or("")); self.item(&p["item"], true) }
+            (Some("item/completed"), _) => { self.asked.remove(p["item"]["id"].as_str().unwrap_or("")); let mut c = self.beside(&p["item"], true); c.extend(self.item(&p["item"], true)); c }
             (Some("item/agentMessage/delta"), _) => vec![Change::Words(text(&p["delta"]))],
             (Some("serverRequest/resolved"), _) => { let id = p["requestId"].to_string(); self.asked.remove(&id); vec![Change::Unask(id)] }
             (Some("item/autoApprovalReview/completed"), _) if p["review"]["status"] != "approved" => vec![Change::Item(Item::note(&new_id(), &if p["review"]["status"] == "denied" { format!("ตัวตรวจของ Codex ไม่ให้ทำ {}", text(&p["review"]["rationale"])) } else { "ตัวตรวจของ Codex ไม่ตอบ จึงไม่ได้ทำ".into() }))],
@@ -176,7 +237,9 @@ impl Driver for Codex {
                 let why = (t["status"] == "failed").then(|| [text(&t["error"]["message"]), std::mem::take(&mut self.last_error), "Codex หยุดกลางทาง".into()].into_iter().find(|s| !s.is_empty()).unwrap_or_default());
                 let more = !self.queue.is_empty();
                 self.go(say);
-                if more { vec![] } else { vec![Change::Done(why)] }
+                let mut c = self.left_running();
+                if !more { c.push(Change::Done(why)); }
+                c
             }
             _ => vec![],
         }

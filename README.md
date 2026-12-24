@@ -116,6 +116,14 @@ The session you opened is the orchestrator, with all of its own skills, MCP serv
 
 Helpers have no network and cannot commit. They report anything beyond that back to your session, which asks for your approval in its app as usual. A helper can also work in its own worktree and leave the result on a branch.
 
+### Work in the background
+
+Above the message box is a panel with what the session does beside the conversation: its own subagents, the commands it left running, such as a dev server, and helpers it called through Interline. Each says what it is doing now, for how long, and what it has printed or found. Each can be stopped by itself. While one runs, the session stays open, and closing it or quitting asks first. For sessions open elsewhere, such as in VS Code or a terminal, the panel is read from the CLI's own record, and nothing can be stopped from here. Of Codex sessions open elsewhere it shows subagents only.
+
+### Diagrams
+
+A ` ```mermaid ` block in an answer is drawn, in the page's colours. Links, clicks and HTML inside one are ignored. One that cannot be read is shown as text, with the reason.
+
 ## Watch the work
 
 ![One session's route: jobs leave its line for a helper and come back, with the next step at the end](docs/routes.png)

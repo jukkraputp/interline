@@ -17,6 +17,8 @@ struct Claude {
     model: Option<String>, wanted: HashMap<String, String>,
     /// How it works now, as far as it has said, and what it was asked to change to, by request.
     mode: Mode, asked_mode: Option<(String, Mode)>,
+    /// What it does beside the conversation, the calls that began its subagents, and the commands of its latest steps.
+    jobs: HashMap<String, Job>, waited: HashMap<String, Job>, calls: HashMap<String, String>, commands: std::collections::VecDeque<(String, String)>,
 }
 
 fn word(m: Mode) -> &'static str { match m { Mode::Ask => "default", Mode::Edit => "acceptEdits", Mode::Auto => "auto", Mode::Plan => "plan" } }
@@ -32,9 +34,57 @@ pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
         _ => {}
     }
     if let Some(m) = &t.model { c.args(["--model", m]); }
-    (c, Box::new(Claude { asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), mode: t.mode, asked_mode: None }))
+    (c, Box::new(Claude { asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), mode: t.mode, asked_mode: None, jobs: HashMap::new(), waited: HashMap::new(), calls: HashMap::new(), commands: Default::default() }))
 }
 impl Claude {
+    /// What it says about its subagents and the commands it left running.
+    fn job(&mut self, m: &Value) -> Vec<Change> {
+        let (id, text) = (m["task_id"].as_str().unwrap_or_default().to_string(), |v: &Value| v.as_str().unwrap_or_default().to_string());
+        match m["subtype"].as_str().unwrap_or_default() {
+            "task_started" => {
+                let kind = match m["task_type"].as_str() { Some("local_bash") => JobKind::Command, Some("local_agent") => JobKind::Agent, _ => JobKind::Other };
+                let call = text(&m["tool_use_id"]);
+                let about = if m["prompt"].is_string() { text(&m["prompt"]) } else { self.commands.iter().find(|(i, _)| *i == call).map(|(_, c)| c.clone()).unwrap_or_default() };
+                let mut j = Job::new(&id, kind, &text(&m["description"]), &about);
+                j.who = m["subagent_type"].as_str().map(String::from);
+                j.can_stop = true;
+                // A command that the session or a subagent waits for is a step of theirs, and shown as one.
+                if kind == JobKind::Command && m["is_backgrounded"] != true { self.waited.insert(id, j); return vec![]; }
+                if kind == JobKind::Agent { self.calls.insert(call, id.clone()); }
+                self.jobs.insert(id, j.clone());
+                vec![Change::Job(j)]
+            }
+            // One that was waited for at first may go on by itself after all.
+            "background_tasks_changed" => m["tasks"].as_array().into_iter().flatten().filter_map(|t| { let j = self.waited.remove(t["task_id"].as_str()?)?; self.jobs.insert(j.id.clone(), j.clone()); Some(Change::Job(j)) }).collect(),
+            "task_progress" => { let Some(j) = self.jobs.get_mut(&id) else { return vec![] }; j.doing = m["description"].as_str().map(|d| crate::proc::headline(d, 160)); j.tokens = m["usage"]["total_tokens"].as_u64().unwrap_or(j.tokens); vec![Change::Job(j.clone())] }
+            "task_updated" | "task_notification" => {
+                let over = m["subtype"] == "task_notification";
+                if over { self.waited.remove(&id); }
+                let Some(j) = self.jobs.get_mut(&id) else { return vec![] };
+                match m["patch"]["status"].as_str().or(m["status"].as_str()) { Some("completed") => j.end(JobState::Done), Some("failed") => j.end(JobState::Failed), Some("killed" | "stopped") => j.end(JobState::Stopped), _ => {} }
+                if let Some(f) = m["output_file"].as_str().filter(|f| !f.is_empty()) && j.kind == JobKind::Command { j.log = Some(f.into()); }
+                if j.kind == JobKind::Agent && let Some(s) = m["summary"].as_str() { j.result = crate::proc::clip(s, 12_000); }
+                j.tokens = m["usage"]["total_tokens"].as_u64().unwrap_or(j.tokens);
+                let j = j.clone();
+                if over { self.jobs.remove(&id); self.calls.retain(|_, x| *x != id); }
+                vec![Change::Job(j)]
+            }
+            _ => vec![],
+        }
+    }
+    /// Remembers commands, finds where a job writes what it prints, and follows what a subagent does.
+    fn follow(&mut self, m: &Value) -> Vec<Change> {
+        let mut out = vec![];
+        let of = m["parent_tool_use_id"].as_str();
+        for c in m["message"]["content"].as_array().into_iter().flatten() {
+            if c["type"] == "tool_use" {
+                if let (Some(id), Some(cmd)) = (c["id"].as_str(), c["input"]["command"].as_str()) { if self.commands.len() >= 50 { self.commands.pop_front(); } self.commands.push_back((id.into(), cmd.into())); }
+                if let Some(j) = of.and_then(|o| self.calls.get(o)).and_then(|i| self.jobs.get_mut(i)) { j.step(crate::sessions::act(c["name"].as_str().unwrap_or_default(), &c["input"])); out.push(Change::Job(j.clone())); }
+            }
+            if of.is_none() && c["type"] == "tool_result" && let Some((id, file)) = written_to(&c["content"]) && let Some(j) = self.jobs.get_mut(&id) { j.log = Some(file.into()); out.push(Change::Job(j.clone())); }
+        }
+        out
+    }
     /// Takes note of the mode it says it is in. Auto is not for every account, model and setting, and then
     /// Claude Code asks instead without a word about it.
     fn works_in(&mut self, w: &Value) -> Vec<Change> {
@@ -57,6 +107,7 @@ impl Driver for Claude {
     fn stop(&mut self, say: &Say) { self.stopped = true; control(say, &json!({ "subtype": "interrupt" })); }
     fn mode(&mut self, m: Mode, say: &Say) { self.asked_mode = Some((control(say, &json!({ "subtype": "set_permission_mode", "mode": word(m) })), m)); }
     fn model(&mut self, m: &str, say: &Say) { let id = control(say, &json!({ "subtype": "set_model", "model": m })); self.wanted.insert(id, m.into()); }
+    fn stop_job(&mut self, id: &str, say: &Say) { control(say, &json!({ "subtype": "stop_task", "task_id": id })); }
     fn answer(&mut self, a: &Answer, say: &Say) {
         let Some(r) = self.asked.remove(&a.id) else { return };
         let mut input = r["input"].clone();
@@ -81,6 +132,7 @@ impl Driver for Claude {
         match m["type"].as_str().unwrap_or_default() {
             "system" => match m["subtype"].as_str().unwrap_or_default() {
                 "init" => { let mut c = vec![Change::Native(text(&m["session_id"])), Change::Using(text(&m["model"]))]; c.extend(self.works_in(&m["permissionMode"])); c }
+                "task_started" | "task_progress" | "task_updated" | "task_notification" | "background_tasks_changed" => self.job(&m),
                 "compact_boundary" => vec![Change::Item(Item::note(&new_id(), "ย่อบทสนทนาก่อนหน้าแล้ว เพื่อให้มีที่ทำงานต่อ"))],
                 "status" => self.works_in(&m["permissionMode"]),
                 // Such as that nothing can check what it does here, so it will be told no instead.
@@ -88,7 +140,7 @@ impl Driver for Claude {
                 _ => vec![],
             },
             "stream_event" if !inner && m["event"]["delta"]["type"] == "text_delta" => vec![Change::Words(text(&m["event"]["delta"]["text"]))],
-            "assistant" | "user" if !inner => claude_message(&m, false),
+            "assistant" | "user" => { let mut c = if inner { vec![] } else { claude_message(&m, false) }; c.extend(self.follow(&m)); c }
             "control_request" if m["request"]["subtype"] == "can_use_tool" => {
                 let (id, r) = (text(&m["request_id"]), m["request"].clone());
                 let p = pending(&id, &r);
@@ -120,6 +172,14 @@ impl Driver for Claude {
             _ => vec![],
         }
     }
+}
+/// "Command running in background with ID: b3j8. Output is being written to: /tmp/…/b3j8.output. You will…"
+fn written_to(v: &Value) -> Option<(String, String)> {
+    let t = v.as_str().or_else(|| v[0]["text"].as_str())?;
+    let id = t.split_once("running in background with ID: ")?.1.split(['.', ' ', '\n']).next()?;
+    let rest = t.split_once("written to: ")?.1;
+    let end = rest.find(&format!("{id}.output"))? + id.len() + ".output".len();
+    Some((id.into(), rest[..end].into()))
 }
 fn pending(id: &str, r: &Value) -> Pending {
     let (name, i) = (r["tool_name"].as_str().unwrap_or("tool"), &r["input"]);

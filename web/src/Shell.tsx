@@ -6,6 +6,7 @@ import { About } from './About.tsx';
 import { Accounts } from './Accounts.tsx';
 import { Connections } from './Connections.tsx';
 import { ImprovePage } from './Improve.tsx';
+import { running } from './Jobs.tsx';
 import { Instructions } from './Instructions.tsx';
 import { Home } from './Home.tsx';
 import { Connectors, KitFiles, Plugins } from './Kit.tsx';
@@ -23,13 +24,13 @@ function useRoute(): [string, string] {
   return r;
 }
 
-export interface Row { id: string; href: string; title: string; agent: Agent; place: string; folder: string; state: 'waiting' | 'working' | 'idle'; here: boolean; now: string | null }
+export interface Row { id: string; href: string; title: string; agent: Agent; place: string; folder: string; state: 'waiting' | 'working' | 'idle'; here: boolean; /** How many things go on beside the conversation. */ jobs: number; now: string | null }
 /** Sessions run from here and those open elsewhere, as one list. */
 export function useSessions(): Row[] {
   const { state } = useApp(), place = usePlace();
   return [
-    ...state.talks.map((t): Row => ({ id: t.id, href: `#/s/${t.id}`, title: t.title, agent: t.agent, place: place(t.agent, t.account, t.folder), folder: t.folder, state: t.state, here: true, now: t.state === 'waiting' ? (t.pending[0]?.kind === 'question' ? 'มีคำถามถึงคุณ' : t.pending[0]?.kind === 'plan' ? 'เสนอแผนให้ดู' : 'ขออนุญาตทำบางอย่าง') : t.doing })),
-    ...state.sessions.map((s): Row => ({ id: s.id, href: `#/n/${s.id}`, title: s.name ?? s.asked ?? 'session ใหม่', agent: s.agent, place: place(s.agent, s.account, s.folder), folder: s.folder, state: s.state, here: false, now: s.state === 'waiting' ? WAITS[s.waiting ?? ''] ?? 'รอคำตอบจากคุณ' : s.doing })),
+    ...state.talks.map((t): Row => ({ id: t.id, href: `#/s/${t.id}`, title: t.title, agent: t.agent, place: place(t.agent, t.account, t.folder), folder: t.folder, state: t.state, here: true, jobs: running(t.jobs), now: t.state === 'waiting' ? (t.pending[0]?.kind === 'question' ? 'มีคำถามถึงคุณ' : t.pending[0]?.kind === 'plan' ? 'เสนอแผนให้ดู' : 'ขออนุญาตทำบางอย่าง') : t.doing })),
+    ...state.sessions.map((s): Row => ({ id: s.id, href: `#/n/${s.id}`, title: s.name ?? s.asked ?? 'session ใหม่', agent: s.agent, place: place(s.agent, s.account, s.folder), folder: s.folder, state: s.state, here: false, jobs: running(s.jobs), now: s.state === 'waiting' ? WAITS[s.waiting ?? ''] ?? 'รอคำตอบจากคุณ' : s.doing })),
   ];
 }
 
@@ -57,7 +58,7 @@ export function Shell({ error }: { error: string }) {
         <a className="button start" href="#/home" aria-current={page === 'home' ? 'page' : undefined}><Plus aria-hidden="true" />session ใหม่</a>
         <div className="lines">{GROUPS.map(([k, name]) => { const list = rows.filter((r) => r.state === k); return !!list.length && (
           <section key={k} aria-label={name}><h2 className={k === 'waiting' ? 'you' : ''}>{name}</h2>
-            <ul>{list.map((r) => <li key={r.id}><a href={r.href} aria-current={id === r.id ? 'page' : undefined} title={r.title}><i className={`bead c-${r.agent}`} /><span><b>{r.title}</b><small>{r.place}</small></span>{!r.here && <ExternalLink role="img" aria-label="เปิดอยู่ที่อื่น" />}</a></li>)}</ul>
+            <ul>{list.map((r) => <li key={r.id}><a href={r.href} aria-current={id === r.id ? 'page' : undefined} title={r.title}><i className={`bead c-${r.agent}`} /><span><b>{r.title}</b><small>{r.jobs > 0 && <span className="busy">เบื้องหลัง {r.jobs} งาน, </span>}{r.place}</small></span>{!r.here && <ExternalLink role="img" aria-label="เปิดอยู่ที่อื่น" />}</a></li>)}</ul>
           </section>); })}</div>
         <ul className="links">
           {app.state.update.latest && <li><a href="#/app"><Download aria-hidden="true" />{app.state.update.stage === 'ready' ? 'เปิดใหม่เพื่ออัปเดต' : app.state.update.stage === 'building' ? 'กำลังอัปเดต' : `มีเวอร์ชัน ${app.state.update.latest}`}</a></li>}

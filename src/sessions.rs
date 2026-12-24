@@ -51,7 +51,11 @@ async fn claude(a: &Account, read: &mut Reader) -> Vec<Native> {
     list.iter().filter_map(|v| {
         let (id, folder) = (v["sessionId"].as_str()?, v["cwd"].as_str()?);
         let file = find_record(a, id, folder);
-        let seen = file.map(|f| read.last(&f, claude_record)).unwrap_or_default();
+        let mut seen = file.as_ref().map(|f| read.last(f, claude_record)).unwrap_or_default();
+        // A subagent has a record of its own beside the session's.
+        if let Some(dir) = file.map(|f| f.with_extension("").join("subagents")) {
+            for j in seen.jobs.iter_mut().filter(|j| j.kind == JobKind::Agent) { let f = dir.join(format!("agent-{}.jsonl", j.id)); if f.exists() { j.doing = read.last(&f, subagent_record).doing; } }
+        }
         let state = match v["status"].as_str().or(v["state"].as_str()) { Some("busy" | "working") => NativeState::Working, Some("waiting" | "blocked") => NativeState::Waiting, _ => NativeState::Idle };
         // An unnamed session is called after its folder, which says nothing new.
         let base = Path::new(folder).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -59,7 +63,7 @@ async fn claude(a: &Account, read: &mut Reader) -> Vec<Native> {
         Some(Native {
             id: id.into(), agent: Agent::Claude, account: a.id.clone(), folder: folder.into(), name: name.map(|n| headline(n, 120)), asked: seen.asked, state,
             doing: if state == NativeState::Working { seen.doing } else { None }, waiting: v["waitingFor"].as_str().map(String::from),
-            pid: v["pid"].as_u64().map(|p| p as u32), started_at: v["startedAt"].as_u64().unwrap_or(0), background: v["kind"] == "background",
+            pid: v["pid"].as_u64().map(|p| p as u32), started_at: v["startedAt"].as_u64().unwrap_or(0), background: v["kind"] == "background", jobs: seen.jobs,
         })
     }).collect()
 }
@@ -72,18 +76,29 @@ async fn codex(all: &[Account], read: &mut Reader) -> Vec<Native> {
     let mut c = proc::command(lsof, &HOME, &vec![]);
     c.args(["-w", "-n", "-P", "-F", "pn", "-c", "codex"]);
     let Ok(Ok(d)) = tokio::time::timeout(Duration::from_secs(8), proc::run(c, Keep::Head(4_000_000))).await else { return vec![] };
-    open_records(&d.out).into_iter().filter_map(|(pid, file)| {
+    // Sessions that others started are their work, and are shown with them.
+    let mut parts: Vec<(String, Job)> = vec![];
+    let mut found: Vec<Native> = open_records(&d.out).into_iter().filter_map(|(pid, file)| {
         let (_, a) = homes.iter().find(|(h, _)| file.starts_with(h))?;
         let seen = read.last(&file, codex_record);
         let head = first_line(&file).filter(|v| v["type"] == "session_meta")?;
         let m = &head["payload"];
-        if !m["parent_thread_id"].is_null() || m["thread_source"] == "subagent" { return None; } // part of another session's work
+        let started_at = file.metadata().ok().and_then(|x| x.created().or_else(|_| x.modified()).ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+        if !m["parent_thread_id"].is_null() || m["thread_source"] == "subagent" {
+            if seen.working && let Some(parent) = m["parent_thread_id"].as_str() {
+                let asked = seen.asked.unwrap_or_else(|| "sub-agent".into());
+                parts.push((parent.into(), Job { who: m["agent_nickname"].as_str().map(String::from), doing: seen.doing, started_at, ..Job::new(m["id"].as_str()?, JobKind::Agent, &asked, "") }));
+            }
+            return None;
+        }
         Some(Native {
             id: m["id"].as_str()?.into(), agent: Agent::Codex, account: a.id.clone(), folder: seen.folder.or_else(|| m["cwd"].as_str().map(String::from))?, name: None, asked: seen.asked,
             state: if seen.working { NativeState::Working } else { NativeState::Idle }, doing: if seen.working { seen.doing } else { None }, waiting: None,
-            pid: Some(pid), started_at: file.metadata().ok().and_then(|x| x.created().or_else(|_| x.modified()).ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64), background: false,
+            pid: Some(pid), started_at, background: false, jobs: vec![],
         })
-    }).collect()
+    }).collect();
+    for (parent, j) in parts { if let Some(n) = found.iter_mut().find(|n| n.id == parent) { n.jobs.push(j); } }
+    found
 }
 /// Process and file, out of what `lsof -F pn` prints.
 fn open_records(out: &str) -> Vec<(u32, PathBuf)> {
@@ -97,7 +112,7 @@ fn open_records(out: &str) -> Vec<(u32, PathBuf)> {
 
 /// What the end of a record says.
 #[derive(Debug, Default, Clone, PartialEq)]
-struct Seen { asked: Option<String>, doing: Option<String>, working: bool, folder: Option<String> }
+struct Seen { asked: Option<String>, doing: Option<String>, working: bool, folder: Option<String>, jobs: Vec<Job> }
 struct Read1 { size: u64, seen: Seen, used: bool }
 /// Reads a record again only when it has grown.
 #[derive(Default)]
@@ -152,10 +167,43 @@ fn line(s: &str, max: usize) -> Option<String> { Some(headline(s, max)).filter(|
 /// What the person typed. Both CLIs also file their own notes as if the person had said them.
 pub fn typed(s: &str) -> Option<String> { let s = s.trim(); if s.starts_with('<') || s.starts_with("Caveat:") || s.starts_with("[Request interrupted") { None } else { line(s, 300) } }
 
-fn claude_record(rows: &[Value]) -> Seen {
+/// In a subagent's own record every row is marked as a side of another conversation.
+fn subagent_record(rows: &[Value]) -> Seen { claude_rows(rows, true) }
+fn claude_record(rows: &[Value]) -> Seen { claude_rows(rows, false) }
+/// Milliseconds since 1970, out of "2026-12-24T03:00:24.248Z".
+fn when(v: &Value) -> Option<u64> {
+    let n: Vec<i64> = v.as_str()?.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse().ok()).collect();
+    let [y, m, d, h, min, s, ms, ..] = n[..] else { return None };
+    // The days since 1970, with years counted from March so that a leap day comes last.
+    let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+    let days = y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + d - 1 - 719_468;
+    u64::try_from((((days * 24 + h) * 60 + min) * 60 + s) * 1000 + ms).ok()
+}
+fn claude_rows(rows: &[Value], side: bool) -> Seen {
     let mut s = Seen::default();
+    // Subagents and commands left running, by the call that started them.
+    let mut jobs: Vec<(String, Job)> = vec![];
+    let told = |r: &Value| -> Option<String> { let c = &r["content"]; let t = c.as_str().or_else(|| r["message"]["content"].as_str()).or_else(|| r["message"]["content"][0]["text"].as_str())?; Some(t.split_once("<task-notification>")?.1.split_once("<tool-use-id>")?.1.split_once("</tool-use-id>")?.0.into()) };
+    if !side { for r in rows.iter().filter(|r| r["isSidechain"] != true) {
+        if let Some(call) = told(r) { jobs.retain(|(c, _)| *c != call); }
+        for c in r["message"]["content"].as_array().into_iter().flatten() {
+            let (id, input) = (c["id"].as_str().unwrap_or_default(), &c["input"]);
+            match (c["type"].as_str(), c["name"].as_str()) {
+                (Some("tool_use"), Some("Agent" | "Task")) => { let mut j = Job::new(id, JobKind::Agent, input["description"].as_str().unwrap_or("sub-agent"), input["prompt"].as_str().unwrap_or_default()); j.who = input["subagent_type"].as_str().map(String::from); j.started_at = when(&r["timestamp"]).unwrap_or(0); jobs.push((id.into(), j)); }
+                (Some("tool_use"), Some("Bash" | "PowerShell")) if input["run_in_background"] == true => { let cmd = input["command"].as_str().unwrap_or_default(); let mut j = Job::new(id, JobKind::Command, input["description"].as_str().unwrap_or(cmd), cmd); j.started_at = when(&r["timestamp"]).unwrap_or(0); jobs.push((id.into(), j)); }
+                (Some("tool_result"), _) => {
+                    let (call, text) = (c["tool_use_id"].as_str().unwrap_or_default(), c["content"].as_str().or_else(|| c["content"][0]["text"].as_str()).unwrap_or_default());
+                    // Only the first answer says that it goes on. Any other is its end.
+                    let own = |mark: &str| text.split_once(mark).and_then(|(_, t)| t.split(|c: char| !c.is_ascii_alphanumeric()).next()).map(String::from);
+                    match own("agentId: ").filter(|_| text.starts_with("Async agent launched")).or_else(|| own("running in background with ID: ")) { Some(name) => for (_, j) in jobs.iter_mut().filter(|(c, _)| c == call) { j.id.clone_from(&name); }, None => jobs.retain(|(c, _)| c != call) }
+                }
+                _ => {}
+            }
+        }
+    } }
+    s.jobs = jobs.into_iter().map(|(_, j)| j).collect();
     let mut open: Vec<(String, String)> = vec![];
-    for r in rows.iter().filter(|r| r["isSidechain"] != true && r["isMeta"] != true) {
+    for r in rows.iter().filter(|r| (side || r["isSidechain"] != true) && r["isMeta"] != true) {
         let content = &r["message"]["content"];
         match r["type"].as_str() {
             Some("user") => {
@@ -199,7 +247,7 @@ fn codex_record(rows: &[Value]) -> Seen {
     s
 }
 /// One tool call in a few words: a command, or the tool and the file or thing it is used on.
-fn act(name: &str, input: &Value) -> String {
+pub fn act(name: &str, input: &Value) -> String {
     let text = |k: &str| input[k].as_str().map(String::from).or_else(|| input[k].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")));
     if let Some(c) = ["command", "cmd"].iter().find_map(|k| text(k)).and_then(|c| line(&c, 160)) { return c; }
     let short = name.rsplit("__").next().unwrap_or(name);
@@ -227,6 +275,22 @@ mod tests {
         rows.push(json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "2", "name": "mcp__interline__ask", "input": { "task": "x" } }] } }));
         assert_eq!(claude_record(&rows).doing.as_deref(), Some("interline ask"));
         assert_eq!(claude_record(&[json!({ "type": "something-new" }), json!(3)]), Seen::default(), "a new form is skipped, not guessed at");
+    }
+    #[test]
+    fn sees_what_claude_left_running() {
+        let call = |id: &str, name: &str, input: Value| json!({ "type": "assistant", "timestamp": "2026-12-24T03:00:24.248Z", "message": { "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } });
+        let answer = |id: &str, t: &str| json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": t }] } });
+        let mut rows = vec![
+            call("1", "Bash", json!({ "command": "npm run dev", "description": "dev server", "run_in_background": true })), answer("1", "Command running in background with ID: b3j8. Output is being written to: /x/b3j8.output."),
+            call("2", "Agent", json!({ "description": "look", "prompt": "p", "subagent_type": "Explore" })), answer("2", "Async agent launched successfully. (x)\nagentId: a24 (internal)"),
+            call("3", "Agent", json!({ "description": "wait for it" })), call("4", "Bash", json!({ "command": "ls" })),
+        ];
+        let names = |r: &[Value]| claude_record(r).jobs.iter().map(|j| format!("{} {}", j.id, j.name)).collect::<Vec<_>>();
+        assert_eq!(names(&rows), ["b3j8 dev server", "a24 look", "3 wait for it"]);
+        assert_eq!(claude_record(&rows).jobs[0].started_at, 1_798_081_224_248);
+        rows.push(answer("3", "the report"));
+        rows.push(json!({ "type": "queue-operation", "content": "<task-notification>\n<task-id>a24</task-id>\n<tool-use-id>2</tool-use-id>\n<status>completed</status>" }));
+        assert_eq!(names(&rows), ["b3j8 dev server"]);
     }
     #[test]
     fn reads_what_codex_is_doing() {

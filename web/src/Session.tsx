@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, CircleHelp, Eye, FilePen, FileText, ListChecks, Sea
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Agent, Ask, Item, Mode, Native, Pending, Talk } from './types.ts';
 import { AccountPick } from './AccountPick.tsx';
+import { Jobs, running, useHelpers } from './Jobs.tsx';
 import { ModelPick } from './Models.tsx';
 import { api, useApp, useTalk, usePlace } from './api.ts';
 import { Action, Diff, Markdown, cliName, gist, ram, took } from './bits.tsx';
@@ -13,9 +14,9 @@ import { Action, Diff, Markdown, cliName, gist, ram, took } from './bits.tsx';
 export const MODES: [Mode, string][] = [['ask', 'ถามก่อนทุกครั้ง'], ['edit', 'แก้ไฟล์ได้เลย'], ['auto', 'Auto'], ['plan', 'วางแผนก่อน']];
 const other = (a: Agent): Agent => (a === 'claude' ? 'codex' : 'claude');
 
-function Head({ agent, account, title, folder, state, children }: { agent: Agent; account: string; title: string; folder: string; state: Talk['state']; children?: ReactNode }) {
+function Head({ agent, account, title, folder, state, jobs, children }: { agent: Agent; account: string; title: string; folder: string; state: Talk['state']; jobs: number; children?: ReactNode }) {
   const place = usePlace();
-  const [tone, say] = state === 'waiting' ? ['waiting', 'รอคุณ'] : state === 'working' ? ['running', 'กำลังทำ'] : ['stopped', 'ว่าง'];
+  const [tone, say] = state === 'waiting' ? ['waiting', 'รอคุณ'] : state === 'working' ? ['running', 'กำลังทำ'] : jobs ? ['running', `เบื้องหลัง ${jobs} งาน`] : ['stopped', 'ว่าง'];
   return (
     <header className="head">
       <div className="what"><h1>{title}</h1><small title={folder}>{place(agent, account, folder)}</small></div>
@@ -31,18 +32,18 @@ export function TalkPage({ id }: { id: string }) {
   const { items, words, error } = useTalk(`talks/${id}`, id, online);
   const [sure, setSure] = useState(false);
   const [line, setLine] = useState('');
-  const busy = !!talk && talk.state !== 'idle';
+  const busy = !!talk && (talk.state !== 'idle' || running(talk.jobs) > 0), helpers = useHelpers(talk?.native ?? null);
   useEffect(() => setSure(false), [busy]);
   if (line) return <main className="page"><h1>ย้ายไป terminal แล้ว</h1><p>ถ้าไม่มีหน้าต่างขึ้นมา รันคำสั่งนี้เอง</p><pre className="box">{line}</pre><p><a href="#/home">เริ่ม session ใหม่</a></p></main>;
   if (!talk) return <main className="page"><h1>session นี้ไม่ได้อยู่ใน Interline แล้ว</h1><p>บทสนทนายังอยู่ใน CLI เปิดต่อได้ด้วยคำสั่ง resume ของ CLI นั้น</p><p><a href="#/home">เริ่ม session ใหม่</a></p></main>;
   const close = () => api('DELETE', `talks/${id}`).then(() => { location.hash = '#/home'; toast(`ปิดแล้ว บทสนทนายังอยู่ใน ${cliName(talk.agent)}`); }, fail);
   return (
     <main className="session">
-      <Head agent={talk.agent} account={talk.account} title={talk.title} folder={talk.folder} state={talk.state}>
+      <Head agent={talk.agent} account={talk.account} title={talk.title} folder={talk.folder} state={talk.state} jobs={running(talk.jobs)}>
         <Action className="quiet" disabled={busy || !talk.native || !!talk.forkFrom} run={() => api<{ opened: boolean; command: string }>('POST', `talks/${id}/terminal`, {}).then((r) => setLine(r.command), fail)}><SquareTerminal aria-hidden="true" /><span className="button-text">เปิดใน terminal</span></Action>
         {sure ? <Action className="danger" run={close}><X aria-hidden="true" /><span className="button-text">หยุดงานแล้วปิด</span></Action> : <button className="quiet" onClick={() => (busy ? setSure(true) : void close())}><X aria-hidden="true" /><span className="button-text">ปิด</span></button>}
       </Head>
-      <Conversation agent={talk.agent} account={talk.account} folder={talk.folder} items={items} words={words} error={error} busy={talk.state === 'working'} waits={talk.state === 'waiting'} trouble={talk.error} mark={talk.pending[0]?.id} dock={<Dock key={id} talk={talk} />} />
+      <Conversation agent={talk.agent} account={talk.account} folder={talk.folder} items={items} words={words} error={error} busy={talk.state === 'working'} waits={talk.state === 'waiting'} trouble={talk.error} mark={talk.pending[0]?.id} dock={<><Jobs jobs={talk.jobs} helpers={helpers} talk={id} agent={talk.agent} /><Dock key={id} talk={talk} /></>} />
     </main>
   );
 }
@@ -57,15 +58,17 @@ export function NativePage({ id }: { id: string }) {
   const { items, error } = useTalk(`sessions/${id}`, null, `${tick}${n?.state}${n?.doing}${n?.asked}`);
   const last = useRef<Native | undefined>(n);
   if (n) last.current = n;
+  const helpers = useHelpers(id);
   const s = n ?? last.current;
   if (!s) return <main className="page"><h1>session นี้ปิดไปแล้ว</h1><p><a href="#/home">เริ่ม session ใหม่</a></p></main>;
   const fork = () => api<{ id: string }>('POST', 'talks/fork', { native: id }).then((r) => { location.hash = `#/s/${r.id}`; }, fail);
   return (
     <main className="session">
-      <Head agent={s.agent} account={s.account} title={s.name ?? s.asked ?? 'session ใหม่'} folder={s.folder} state={n ? s.state : 'idle'} />
-      <Conversation agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} trouble={null} mark={undefined} dock={
+      <Head agent={s.agent} account={s.account} title={s.name ?? s.asked ?? 'session ใหม่'} folder={s.folder} state={n ? s.state : 'idle'} jobs={n ? running(s.jobs) : 0} />
+      <Conversation agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} trouble={null} mark={undefined} dock={<>
+        {n && <Jobs jobs={s.jobs} helpers={helpers} agent={s.agent} />}
         <div className="outside"><Eye aria-hidden="true" /><p>{n ? <>เปิดอยู่ใน terminal หรือแอพอื่น ที่นี่อ่านได้อย่างเดียว{s.state === 'waiting' && <b className="you"> ไปตอบที่หน้าต่างนั้น</b>}</> : 'session นี้ปิดไปแล้ว'}</p>{n && <Action className="primary" run={fork}>แยกมาทำต่อที่นี่</Action>}</div>
-      } />
+      </>} />
     </main>
   );
 }

@@ -114,6 +114,8 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
             .delete(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.close(&id); done() }))
         .route("/api/talks/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.send(&id, body::<Say>(&b)?.text)?; done() }))
         .route("/api/talks/{id}/stop", post(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.stop(&id)?; done() }))
+        .route("/api/talks/{id}/jobs/{job}/output", get(|State(e): App, Seg((id, job)): Seg<(String, String)>| async move { ok(json!({ "text": e.hosts.printed(&id, &job)? })) }))
+        .route("/api/talks/{id}/jobs/{job}/stop", post(|State(e): App, Seg((id, job)): Seg<(String, String)>| async move { e.hosts.stop_job(&id, &job)?; done() }))
         .route("/api/talks/{id}/answer", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.answer(&id, body::<Answer>(&b)?)?; done() }))
         .route("/api/talks/{id}/mode", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.mode(&id, body::<Set>(&b)?.mode)?; done() }))
         .route("/api/talks/{id}/model", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.model(&id, body::<Pick>(&b)?.model)?; done() }))

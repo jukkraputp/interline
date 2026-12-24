@@ -20,7 +20,7 @@ function useLines(): Line[] {
   const { state } = useApp();
   const runs = new Map(state.runs.map((r) => [r.id, r])), selves = new Map<string, Native>(), bare = new Set<string>();
   // Those run from this page are told the same way as those open elsewhere.
-  const here = state.talks.filter((t) => t.native && t.pid).map((t): Native => ({ id: t.native!, agent: t.agent, account: t.account, folder: t.folder, name: t.title, asked: null, state: t.state, doing: t.doing, waiting: null, pid: t.pid, startedAt: t.createdAt, background: false }));
+  const here = state.talks.filter((t) => t.native && t.pid).map((t): Native => ({ id: t.native!, agent: t.agent, account: t.account, folder: t.folder, name: t.title, asked: null, state: t.state, doing: t.doing, waiting: null, pid: t.pid, startedAt: t.createdAt, background: false, jobs: t.jobs }));
   for (const n of [...here, ...state.sessions]) {
     // A session keeps its program when it is cleared or resumed under a new name, so that is the better sign.
     const mine = state.runs.filter((r) => r.agent === n.agent && !r.closedAt && ((n.agent === 'claude' && r.pid && n.pid ? r.pid === n.pid : r.native === n.id)

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Agent } from './types.ts';
 
 export function ago(t: number): string {
@@ -71,6 +71,8 @@ export function Action({ run, children, className = '', disabled }: { run: () =>
   return <button type="button" className={className} disabled={busy || disabled} aria-busy={busy} onClick={async () => { setBusy(true); try { await run(); } finally { setBusy(false); } }}>{children}</button>;
 }
 
+const Diagram = lazy(() => import('./Diagram.tsx'));
+
 function inline(s: string): ReactNode[] {
   return s.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((p, i) => p.startsWith('`') && p.length > 2 ? <code key={i}>{p.slice(1, -1)}</code>
     : p.startsWith('**') && p.length > 4 ? <strong key={i}>{p.slice(2, -2)}</strong> : <Fragment key={i}>{p}</Fragment>);
@@ -82,9 +84,11 @@ export function Markdown({ text }: { text: string }) {
   for (let i = 0; i < src.length; i++) {
     const l = src[i]!;
     if (/^\s*```/.test(l)) {
-      const code: string[] = [];
+      const code: string[] = [], kind = /^\s*```\s*(\w*)/.exec(l)![1]!.toLowerCase();
       while (++i < src.length && !/^\s*```/.test(src[i]!)) code.push(src[i]!);
-      out.push(<pre key={i}>{code.join('\n')}</pre>);
+      const plain = <pre key={i}>{code.join('\n')}</pre>;
+      // One that is still being written stays text until its last line is in.
+      out.push(kind === 'mermaid' && i < src.length && code.some((c) => c.trim()) ? <Suspense key={i} fallback={plain}><Diagram code={code.join('\n')} /></Suspense> : plain);
     } else if (/^#{1,4}\s/.test(l)) out.push(<h4 key={i}>{inline(l.replace(/^#+\s/, ''))}</h4>);
     else if (/^\s*([-*]|\d+[.)])\s/.test(l)) {
       const m = /^(\s*)([-*]|\d+[.)])\s+(.*)$/.exec(l);
