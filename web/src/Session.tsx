@@ -16,7 +16,7 @@ import { keepDraft, useDraft } from './draft.ts';
 import { back, level, newLine, outgoing, shown as points, space, toggle, type Edit } from './list.ts';
 import { Action, Diff, Linked, Markdown, Popover, cliName, gist, ram, took } from './bits.tsx';
 
-export const MODES: [Mode, string][] = [['ask', 'ถามก่อนทุกครั้ง'], ['edit', 'แก้ไฟล์ได้เลย'], ['auto', 'Auto'], ['plan', 'วางแผนก่อน']];
+export const MODES: [Mode, string][] = [['auto', 'Auto'], ['ask', 'ถามก่อนทุกครั้ง'], ['edit', 'แก้ไฟล์ได้เลย'], ['plan', 'วางแผนก่อน']];
 const other = (a: Agent): Agent => (a === 'claude' ? 'codex' : 'claude');
 
 function Head({ id, agent, account, title, folder, state, jobs, children }: { id: string; agent: Agent; account: string; title: string; folder: string; state: Talk['state']; jobs: number; children?: ReactNode }) {

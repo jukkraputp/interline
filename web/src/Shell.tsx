@@ -76,9 +76,9 @@ export function Shell({ error }: { error: string }) {
           const list = k === 'pinned' ? app.state.pins.flatMap((p) => rows.filter((r) => r.id === p)) : rows.filter((r) => !r.pinned && r.state === k);
           return !!list.length && <section key={k} aria-label={name}><h2 className={k === 'waiting' ? 'you' : ''}>{name}</h2><ul>{list.map((r) => <Line key={r.id} r={r} current={id === r.id} />)}</ul></section>;
         })}</div>
+        {app.state.update.latest && <a className="newer" href="#/app"><Download aria-hidden="true" />{app.state.update.stage === 'ready' ? 'เปิดใหม่เพื่ออัปเดต' : app.state.update.stage === 'building' ? 'กำลังอัปเดต' : `มีเวอร์ชัน ${app.state.update.latest}`}</a>}
         <ul className="links">
-          {app.state.update.latest && <li><a href="#/app"><Download aria-hidden="true" />{app.state.update.stage === 'ready' ? 'เปิดใหม่เพื่ออัปเดต' : app.state.update.stage === 'building' ? 'กำลังอัปเดต' : `มีเวอร์ชัน ${app.state.update.latest}`}</a></li>}
-          <li><a href="#/routes" aria-current={page === 'routes' ? 'page' : undefined}><RouteIcon aria-hidden="true" />เส้นทางงาน</a></li>
+          <li><a href="#/routes" aria-current={page === 'routes' ? 'page' : undefined}><RouteIcon aria-hidden="true" />เส้นทาง</a></li>
           <li><a href="#/pipelines" aria-current={book ? 'page' : undefined}><BookOpen aria-hidden="true" />Playbook</a></li>
           <li><a href="#/skills" aria-current={kit ? 'page' : undefined}><Blocks aria-hidden="true" />เครื่องมือ</a></li>
           <li><a href="#/projects" aria-current={setup ? 'page' : undefined}><Gear aria-hidden="true" />ตั้งค่า</a></li>

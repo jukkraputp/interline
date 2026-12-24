@@ -70,8 +70,10 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .lines a > svg { width: 16px; height: 16px; color: var(--soft); }
 .lines a:hover, .links a:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .lines [aria-current], .links [aria-current] { background: var(--card); }
-.links { border-top: 1px solid var(--rule); padding-block: 8px; }
-.links a { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 8px; border-radius: 8px; color: var(--ink); text-decoration: none; font-size: .9375rem; transition: background-color 140ms var(--ease); }
+.links { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; border-top: 1px solid var(--rule); padding-block: 8px; }
+.links a { display: grid; justify-items: center; align-content: center; gap: 4px; min-height: 48px; border-radius: 8px; color: var(--soft); text-decoration: none; font-size: .75rem; line-height: 1rem; white-space: nowrap; transition: background-color 140ms var(--ease), color 140ms var(--ease); }
+.links :is(a:hover, [aria-current]) { color: var(--ink); } .links [aria-current] svg { color: var(--act); }
+.newer { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 8px; margin-bottom: 8px; border-radius: 8px; background: var(--card); color: var(--ink); text-decoration: none; font-size: .875rem; }
 .links svg { color: var(--soft); }
 .tabs { display: flex; gap: 24px; padding: 16px 32px 0; border-bottom: 1px solid var(--rule); overflow-x: auto; scrollbar-width: none; }
 .tabs a { padding: 8px 0 10px; color: var(--soft); text-decoration: none; white-space: nowrap; font-size: .9375rem; border-bottom: 2px solid transparent; }
@@ -269,9 +271,9 @@ section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.q
 .bar b { position: absolute; inset-block: -4px; width: 2px; background: var(--you); }
 .gauge { display: block; height: 4px; border-radius: 2px; background: var(--rule); overflow: hidden; } .gauge i { display: block; height: 100%; background: var(--c, var(--edge)); border-radius: 2px; } .gauge.near i { background: var(--bad); }
 .limits { display: grid; gap: 8px; max-width: 34rem; } .limits li { display: grid; grid-template-columns: 7rem minmax(0, 1fr) 14rem; gap: 12px; align-items: center; font-size: .9375rem; font-variant-numeric: tabular-nums; } .limits .gauge { height: 6px; border-radius: 3px; } .b-claude .limits { --c: var(--claude); } .b-codex .limits { --c: var(--codex); }
-.quota { display: grid; grid-template-columns: 12px minmax(0, 1fr); column-gap: 8px; row-gap: 4px; align-items: center; } .quota > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .quota > span { grid-column: 2; display: grid; grid-template-columns: minmax(0, 1fr) 6.5rem; gap: 8px; align-items: center; } .quota > span small { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.quota { display: grid; gap: 6px; min-width: 0; } .quota small { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; } .quotas { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
 .near-limit { font-size: .875rem; padding: 0 16px 8px; } .home .near-limit { padding: 0 4px; } .option small { display: block; }
-.meter { display: grid; gap: 8px; padding: 8px; color: inherit; text-decoration: none; border-radius: 8px; } .meter:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); } .meter small { font-size: .8125rem; line-height: 1rem; } .meter .bar { height: 6px; border: 0; } .meter .bar b { inset-block: -3px; }
+.meter > small { order: -1; } .meter { display: grid; gap: 6px; padding: 6px 8px; color: inherit; text-decoration: none; border-radius: 8px; } .meter:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); } .meter small { font-size: .75rem; line-height: 1rem; } .meter .bar { height: 4px; border: 0; } .meter .bar b { inset-block: -3px; }
 .facts { display: flex; flex-wrap: wrap; gap: 8px 40px; } .facts dt { color: var(--soft); font-size: .875rem; } .facts dd { font-size: 1.25rem; font-weight: 500; font-variant-numeric: tabular-nums; }
 .key { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-inline-end: 8px; border: 1px solid var(--rule); }
 .scroll { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-size: .9375rem; } th { text-align: start; font-weight: 500; font-size: .875rem; color: var(--soft); } th, td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--rule); }
@@ -299,6 +301,16 @@ section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.q
 .more summary { color: var(--soft); font-size: .875rem; width: fit-content; } .more .paper { margin-top: 8px; } .track-rows .ahead { padding-bottom: 8px; }
 .idle { display: grid; gap: 16px; } .idle li { display: flex; align-items: start; gap: 12px; } .idle .bead { margin-top: 7px; } .idle .what { flex: 1; display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); }
 
+/* The rhythm, in one place: 4 between a title and what explains it, 8 inside a group, 16 between groups, 32 between sections. */
+.page { gap: 24px; } .page > h1 + p, .page > .grow + p { margin-top: -16px; } h1 + .muted { margin-top: 4px; } .page > h1 + .muted { margin-top: -16px; }
+.entry { padding-top: 28px; margin-top: 4px; gap: 16px; } .entry > h2 + p, .entry > .grow:has(> h2) + p { margin-top: -12px; } .entry h2 + .muted { margin-top: 4px; } .entry > h2 + .muted { margin-top: -12px; }
+.entry > .grow { column-gap: 16px; } .entry > .choices { margin-top: 8px; gap: 12px; } .choices legend { margin-bottom: 12px; } .entry > .limits { gap: 12px; } .entry > button, .entry > .row:last-child { margin-top: 4px; } .grid, .two { gap: 16px; }
+.talk > li { padding-bottom: 24px; } .talk > li:has(+ .mine)::before { bottom: 24px; } .talk > .mine { padding-block: 8px 32px; } .talk > .mine:first-child { padding-top: 0; } .talk > .branch-out { padding-bottom: 8px; } .branch-out > .way { bottom: 8px; }
+.md { gap: 12px; } .md > .li + .li { margin-top: -6px; } .md > .scroll { margin-block: 4px; } .md > h4 { margin-top: 8px; } .md > :first-child { margin-top: 0; }
+.talk > .opens:last-child:has(> .md > p:only-child)::before { display: none; }
+.view { padding-top: 40px; padding-bottom: 32px; } .dock { padding-bottom: 24px; } .left, .near-limit { padding-bottom: 8px; } .home { gap: 24px; }
+.composer select { field-sizing: content; } .page > .runhead + p { margin-top: -12px; } tr:last-child > td { border-bottom: 0; } .home .near-limit { padding-inline: 0; } .home > .near-limit + .hint { margin-top: -12px; }
+
 /* With room for one row the menus shorten their labels before anything drops to a second. */
 @media (min-width: 72rem) { .composer .row { flex-wrap: nowrap; } .composer .row > .picker { min-width: 0; } .composer .row > .picker > button { max-width: 100%; } .composer .row > :is(.pair, .send, .picker:has(.level)) { flex: none; } }
 @media (max-width: 56.25rem) {
@@ -306,7 +318,7 @@ section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.q
   .side { position: static; height: auto; padding: 4px 8px; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; }
   .side .brand { padding: 0 8px; min-height: 44px; } .side .menu { display: inline-flex; }
   .side > :not(.brand, .menu) { display: none; } .side.open { position: fixed; inset: 0; z-index: 8; height: 100dvh; flex-wrap: nowrap; display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto minmax(0, 1fr) auto auto; align-items: start; }
-  .side.open > :not(.brand, .menu) { display: block; grid-column: 1 / -1; margin-inline: 0; } .side.open > .start { display: flex; } .side.open > .meter { display: grid; } .limits li { grid-template-columns: 6rem minmax(0, 1fr); } .limits li > :last-child { grid-column: 1 / -1; }
+  .side.open > :not(.brand, .menu) { display: block; grid-column: 1 / -1; margin-inline: 0; } .side.open > .start { display: flex; } .side.open > :is(.meter, .links) { display: grid; } .side.open > .newer { display: flex; } .limits li { grid-template-columns: 6rem minmax(0, 1fr); } .limits li > :last-child { grid-column: 1 / -1; }
   button, .button, .links a, .tabs a, .composer select, .pair label { min-height: 44px; } .composer .send { width: 44px; } .tabs a { padding-block: 10px; }
   .does summary, .switch, .jobs > summary { min-height: 44px; } .place > .picker > button { width: 44px; }
   /* The panel takes the width of the message box, wherever its button is. */

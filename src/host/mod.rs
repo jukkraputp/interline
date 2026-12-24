@@ -143,7 +143,7 @@ impl Hosts {
     pub fn fork(self: &Arc<Self>, native: &str) -> Result<String> {
         let n = self.bridge.sessions().into_iter().find(|n| n.id == native).ok_or_else(|| user("session นี้ปิดไปแล้ว หรือมองไม่เห็นแล้ว"))?;
         let a = accounts::get(&n.account)?;
-        Ok(self.add(&a, &n.folder, n.name.as_deref().or(n.asked.as_deref()).unwrap_or("แยกมาทำต่อ"), None, (Mode::Ask, None, None), Some(native.into())))
+        Ok(self.add(&a, &n.folder, n.name.as_deref().or(n.asked.as_deref()).unwrap_or("แยกมาทำต่อ"), None, (Mode::Auto, None, None), Some(native.into())))
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();

@@ -11,7 +11,8 @@ import { useDraft } from './draft.ts';
 import { LimitWarning } from './Limits.tsx';
 import { outgoing } from './list.ts';
 
-interface Last { agent: Agent; folder: string; mode: Mode; models: Partial<Record<Agent, string | null>>; efforts: Partial<Record<Agent, string | null>>; accounts: Partial<Record<Agent, string>> }
+/** `how` is the mode. It had another name before auto became the usual one, so that what was kept then does not decide now. */
+interface Last { agent: Agent; folder: string; how: Mode; models: Partial<Record<Agent, string | null>>; efforts: Partial<Record<Agent, string | null>>; accounts: Partial<Record<Agent, string>> }
 const KEY = 'interline.last';
 const last = (): Partial<Last> => { try { return JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Last>; } catch { return {}; } };
 
@@ -21,7 +22,7 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
   const [text, setText] = useDraft('new');
   const [agent, setAgent] = useState<Agent>(was.agent ?? 'claude');
   const [folder, setFolder] = useState(was.folder ?? state.projects[0]?.path ?? state.sessions[0]?.folder ?? '');
-  const [mode, setMode] = useState<Mode>(was.mode ?? 'ask');
+  const [mode, setMode] = useState<Mode>(was.how ?? 'auto');
   const [models, setModels] = useState<Last['models']>(was.models ?? {});
   const [efforts, setEfforts] = useState<Last['efforts']>(was.efforts ?? {});
   const [account, setAccount] = useState('');
@@ -36,7 +37,7 @@ export function Home({ statuses }: { statuses: Record<string, AccountStatus> }) 
     if (!text.trim() || busy) return;
     if (!folder) { fail(new Error('เลือกโปรเจกต์ก่อน')); return; }
     setBusy(true);
-    try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, mode, models, efforts, accounts: { ...was.accounts, ...(used ? { [agent]: used.id } : {}) } })); } catch { /* the choice is only a convenience */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, how: mode, models, efforts, accounts: { ...was.accounts, ...(used ? { [agent]: used.id } : {}) } })); } catch { /* the choice is only a convenience */ }
     try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder, text: outgoing(text), mode, model, effort, helpers }); setText(''); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
   };
   const open = useSessions().filter((x) => x.state !== 'idle').sort((a, b) => Number(b.state === 'waiting') - Number(a.state === 'waiting'));

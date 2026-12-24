@@ -28,13 +28,16 @@ export function LimitNote({ id }: { id: string }) {
   if (!w.length) return null;
   return <small className={w.some((x) => used(x) >= NEAR) ? 'bad' : ''}>ใช้ไป {w.map((x) => `${span(x.minutes)} ${Math.round(used(x))}%`).join(', ')}</small>;
 }
-/** The accounts at hand, at the foot of the sidebar: the one of the session that is open, or else those that new work would go to. */
+/** At the foot of the sidebar, two at most: the windows of the account whose session is open, or else the fullest window of each account that new work would go to. */
 export function LimitMeter({ account }: { account: string | undefined }) {
   const { state } = useApp();
   const ids = account ? [account] : (['claude', 'codex'] as const).map((g) => state.settings.accounts[g] ?? g);
-  const rows = ids.flatMap((id) => { const a = state.accounts.find((x) => x.id === id), w = state.limits[id]?.windows.filter((x) => !x.scope) ?? []; return a && w.length ? [{ a, w }] : []; });
-  if (!rows.length) return null;
-  return <a className="meter" href="#/accounts" aria-label="โควตาของบัญชี">{rows.map(({ a, w }) => <span key={a.id} className={`quota c-${a.agent}`} title={w.map(say).join('\n')}><i className={`bead c-${a.agent}`} /><small>{a.label}</small>{w.map((x) => <span key={x.minutes}><Bar w={x} /><small className={used(x) >= NEAR ? 'bad' : ''}>{span(x.minutes)} {Math.round(used(x))}%</small></span>)}</span>)}</a>;
+  const cells = ids.flatMap((id) => {
+    const a = state.accounts.find((x) => x.id === id), w = (state.limits[id]?.windows.filter((x) => !x.scope) ?? []).sort((x, y) => used(y) - used(x));
+    return a ? w.slice(0, account ? 2 : 1).map((x) => ({ a, x, all: w })) : [];
+  });
+  if (!cells.length) return null;
+  return <a className="meter quotas" href="#/accounts">{cells.map(({ a, x, all }) => <span key={a.id + name(x)} className={`quota c-${a.agent}`} title={[a.label, ...all.map(say)].join('\n')}><small className={used(x) >= NEAR ? 'bad' : ''}><i className={`bead c-${a.agent}`} /><span className="sr">โควตา {a.label} </span>{span(x.minutes)} {Math.round(used(x))}%</small><Bar w={x} /></span>)}</a>;
 }
 /** Over the message box, only when a limit is near. */
 export function LimitWarning({ id }: { id: string }) {
