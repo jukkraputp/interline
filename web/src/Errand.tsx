@@ -44,6 +44,7 @@ export function ErrandBox({ what, claude, onDone, terminal }: { what: What; clau
           <button className="primary" disabled={!text.trim()}>ล็อกอิน</button><Action run={end}>ยกเลิก</Action>
         </form>)) : <>
         <p role="status">{e.url ? <><b>ล็อกอินในเบราว์เซอร์ที่เปิดขึ้นมา</b> เสร็จแล้วกลับมาหน้านี้ มันจะไปต่อเอง</> : 'กำลังเปิดหน้าล็อกอิน'}</p>
+        {e.url && what.what === 'login' && <p className="hint">เบราว์เซอร์จะเลือกบัญชีที่ล็อกอินเว็บค้างไว้ให้เอง ดูอีเมลในหน้านั้นก่อนกดอนุญาต ถ้าไม่ใช่บัญชีที่ต้องการ ให้สลับบัญชีในเว็บก่อน</p>}
         <div className="row">{e.url && <a className="button" href={e.url} target="_blank" rel="noreferrer">เปิดหน้าล็อกอินอีกครั้ง</a>}<Action className="quiet" run={end}>ยกเลิก</Action></div>
         {claude && e.url && <form className="row bottom" onSubmit={(x) => { x.preventDefault(); if (text.trim()) void say(`${text.trim()}\r`); }}>
           <Field label={what.what === 'login' ? 'ถ้าเว็บให้รหัสมา วางที่นี่' : 'ถ้าเบราว์เซอร์ค้างที่หน้าเปิดไม่ได้ วางที่อยู่ของหน้านั้น'}><input type="password" className="mono" value={text} onChange={(x) => setText(x.target.value)} autoComplete="off" spellCheck={false} /></Field><button disabled={!text.trim()}>ส่ง</button>

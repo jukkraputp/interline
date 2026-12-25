@@ -1640,7 +1640,15 @@ it('signs in from the page, without a terminal window', async () => {
     const done = await over(key.id);
     assert.equal(done.state, 'done', done.screen);
     assert.ok(!JSON.stringify(done).includes('hush-hush'));
-    assert.equal((await api('GET', `accounts/${paid.id}/status`, null, at)).loggedIn, true);
+    const st = await api('GET', `accounts/${paid.id}/status`, null, at); assert.equal(st.loggedIn, true); assert.ok(st.home.endsWith(paid.id), 'and says where the login is');
+    // Someone who is signed in can sign in as another, in the same place.
+    const file = join(dir, 'home/accounts', paid.id, 'auth.json'), was = readFileSync(file, 'utf8'), next = await api('POST', 'errands', { what: 'login', account: paid.id }, at);
+    await api('POST', `errands/${next.id}`, { text: 'sk-test-someone-else' }, at); assert.equal((await over(next.id)).state, 'done'); assert.notEqual(readFileSync(file, 'utf8'), was);
+    if (process.platform !== 'darwin') {
+      writeFileSync(join(dir, 'c/.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'sk-ant-oat01-fake', refreshToken: 'x', expiresAt: Date.now() + 9e7, scopes: ['user:inference', 'user:profile'], subscriptionType: 'team' } }));
+      assert.equal((await api('GET', 'accounts/claude/status', null, at)).loggedIn, true);
+      const again = await api('POST', 'errands', { what: 'login', account: 'claude' }, at); await eventually(async () => (await see(again.id)).url, 'the page to sign in on is there all the same'); await api('DELETE', `errands/${again.id}`, {}, at);
+    }
   } finally { oauth.close(); await quit(p); }
 });
 

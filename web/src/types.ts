@@ -80,7 +80,7 @@ export interface Account {
   /** null means the login this computer already uses. */
   dir: string | null;
 }
-export interface AccountStatus {
+export interface AccountStatus { /** The folder the login is read from. */ home: string;
   id: string;
   installed: boolean;
   loggedIn: boolean;

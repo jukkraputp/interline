@@ -102,14 +102,17 @@ fn busy(url: &str) -> u64 {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn glance(url: &str) -> Option<crate::glance::Glance> { serde_json::from_str(&get(url.rsplit(':').next()?.parse().ok()?, "/api/glance")?).ok() }
 
-/// Programs opened from the Dock get a bare PATH, which would not find claude, codex or git.
+/// Programs opened from the Dock get a bare PATH, which would not find claude, codex or git. Nor do they get what says that the
+/// CLIs keep their files, and so their login, in another folder than usual.
+const FOLDERS: [&str; 2] = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"];
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn login_path() -> String {
+fn login_env() -> (String, Vec<(&'static str, String)>) {
     use std::os::unix::process::CommandExt;
     let shell = std::env::var("SHELL").ok().filter(|s| ["zsh", "bash"].contains(&s.rsplit('/').next().unwrap_or(""))).unwrap_or_else(|| "/bin/zsh".into());
     let mut c = Command::new(shell);
-    c.args(["-lic", "printf '\\ninterline-path %s\\n' \"$PATH\""]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let line = format!("printf '\\ninterline-path %s\\n' \"$PATH\"; {}", FOLDERS.map(|v| format!("printf '\\ninterline-{v} %s\\n' \"${{{v}-}}\"")).join("; "));
+    c.args(["-lic", &line]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     // SAFETY: setsid is safe between fork and exec. The person's startup files may expect a terminal to take over.
     unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); }
     let (tx, rx) = std::sync::mpsc::channel();
@@ -121,7 +124,15 @@ fn login_path() -> String {
     let mut all: Vec<&str> = vec![];
     let now = std::env::var("PATH").unwrap_or_default();
     for p in from_shell.split(':').chain(now.split(':')).chain(usual.iter().map(String::as_str)) { if !p.is_empty() && !all.contains(&p) { all.push(p); } }
-    all.join(":")
+    let folders = folders_in(&said).into_iter().filter(|(v, _)| std::env::var_os(v).is_none()).collect();
+    (all.join(":"), folders)
+}
+
+/// Those that the shell sets and that are there.
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn folders_in(said: &str) -> Vec<(&'static str, String)> {
+    FOLDERS.iter().filter_map(|v| Some((*v, said.lines().find_map(|l| l.strip_prefix(&format!("interline-{v} ")))?.trim().to_string()))).filter(|(_, d)| Path::new(d).is_absolute() && Path::new(d).is_dir()).collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -131,10 +142,11 @@ mod window;
 /// The app itself: the engine on a thread of its own, and the window on the first one, where macOS wants it.
 #[cfg(target_os = "macos")]
 pub fn run(bundle: &Path) -> Result<()> {
-    let path = login_path();
-    // SAFETY: the one thread that `login_path` leaves behind waits for a program and does not read the environment.
+    let (path, folders) = login_env();
+    // SAFETY: the one thread that `login_env` leaves behind waits for a program and does not read the environment.
     unsafe {
         std::env::set_var("PATH", path);
+        for (v, d) in folders { std::env::set_var(v, d); }
         if std::env::var_os("LANG").is_none() { std::env::set_var("LANG", "en_US.UTF-8"); }
     }
     crate::paths::ensure_home()?;
@@ -179,5 +191,11 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
-    fn finds_programs_where_the_shell_does() { let p = login_path(); assert!(p.contains("/usr/bin") && p.contains("/opt/homebrew/bin"), "{p}"); }
+    fn takes_the_folders_that_the_shell_sets() {
+        assert_eq!(folders_in("hello\ninterline-path /bin\n\ninterline-CLAUDE_CONFIG_DIR /tmp\n\ninterline-CODEX_HOME \n"), [("CLAUDE_CONFIG_DIR", "/tmp".to_string())]);
+        assert!(folders_in("interline-CLAUDE_CONFIG_DIR /not/there\ninterline-CODEX_HOME ~/x\n").is_empty());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn finds_programs_where_the_shell_does() { let (p, _) = login_env(); assert!(p.contains("/usr/bin") && p.contains("/opt/homebrew/bin"), "{p}"); }
 }

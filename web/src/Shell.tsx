@@ -82,10 +82,25 @@ function Folders({ rows, current }: { rows: Row[]; current: string }) {
 export function Shell({ error }: { error: string }) {
   const app = useApp(), [page, id] = useRoute();
   const [statuses, setStatuses] = useState<Record<string, AccountStatus>>({});
+  const known = useRef<Record<string, string>>({});
   const [open, setOpen] = useState(false), [shown, setShown] = useState<string[]>([]);
-  const check = useCallback((a: string) => api<AccountStatus>('GET', `accounts/${a}/status`).then((s) => setStatuses((all) => ({ ...all, [a]: s })), () => {}), []);
+  const check = useCallback((a: string) => api<AccountStatus>('GET', `accounts/${a}/status`).then((s) => {
+    // Another person's quota is of no use.
+    const was = known.current[a]; known.current[a] = s.detail;
+    if (was && s.loggedIn && s.detail !== was) void api('POST', `accounts/${a}/limits`, {}).catch(() => {});
+    setStatuses((all) => ({ ...all, [a]: s }));
+    return s;
+  }, () => undefined), []);
   const ids = app.state.accounts.map((a) => a.id).join();
-  useEffect(() => { for (const a of ids.split(',')) if (a) void check(a); }, [ids, check]);
+  // Signing in happens elsewhere too, so it is looked at again when the person comes back and when the accounts are open.
+  const looked = useRef(0), accounts = page === 'accounts';
+  useEffect(() => {
+    const look = (wait: number) => { if (document.hidden || Date.now() - looked.current < wait) return; looked.current = Date.now(); for (const a of ids.split(',')) if (a) void check(a); };
+    looked.current = 0; look(0);
+    const back = () => look(accounts ? 3000 : 60_000);
+    addEventListener('focus', back); document.addEventListener('visibilitychange', back);
+    return () => { removeEventListener('focus', back); document.removeEventListener('visibilitychange', back); };
+  }, [ids, check, accounts]);
   useEffect(() => setOpen(false), [page, id]);
   const spent = useSpent(page === 's' || page === 'n' ? id : undefined, page === 'n' ? 'native' : 'talk');
   const rows = useSessions(), waits = rows.filter((r) => r.group === 'waiting').length;

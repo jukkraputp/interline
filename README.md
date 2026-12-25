@@ -223,6 +223,8 @@ Roles are in `~/.interline/roles/*.md`. Rules given to every helper are in `~/.i
 
 Each account is a folder handed to the CLI through `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Interline does not switch accounts when a quota runs out. A new account starts with empty settings and needs its own bridge.
 
+The two accounts that are there from the start use the login of `claude` and `codex` in your terminal. That of Claude is apart from the login of the Claude app and of claude.ai. เปลี่ยนบัญชี on the accounts page adds another account beside it, or signs in as someone else in its place, which changes it in the terminal too. The browser takes the account it is signed in to, so look at the address on the sign-in page.
+
 Each Claude account signs in one of three ways, chosen on the accounts page:
 
 | Way | Comes from | Paid by | Remote |

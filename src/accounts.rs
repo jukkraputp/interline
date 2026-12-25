@@ -179,6 +179,8 @@ pub fn bin(agent: Agent) -> String {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status { pub id: String, pub installed: bool, pub logged_in: bool, pub detail: String, pub bridge: bool,
+    /// The folder the login is read from.
+    pub home: String,
     /// What stops this account from being used as it was set up.
     pub problem: String,
     /// Whether the shell has the key or token it needs. None when it needs none.
@@ -187,7 +189,7 @@ pub struct Status { pub id: String, pub installed: bool, pub logged_in: bool, pu
 pub async fn status(a: &Account) -> Status {
     let var = var_of(a);
     if var.is_some() { read_shell(std::slice::from_ref(a)).await; }
-    let mut s = Status { id: a.id.clone(), installed: true, logged_in: false, detail: String::new(), bridge: bridge_installed(a), problem: String::new(), key_found: var.map(|v| secret(v).is_some()) };
+    let mut s = Status { id: a.id.clone(), installed: true, logged_in: false, detail: String::new(), bridge: bridge_installed(a), home: home(a).to_string_lossy().into_owned(), problem: String::new(), key_found: var.map(|v| secret(v).is_some()) };
     if let Some(l) = &a.local {
         // There is no login. It works when the CLI is here and the server answers with the model.
         s.installed = which::which(bin(a.agent)).is_ok();
