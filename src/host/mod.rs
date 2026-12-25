@@ -200,7 +200,7 @@ impl Hosts {
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, helped: vec![], using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, letters: false, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), trail: Default::default(), created_at: now(), last_at: now() };
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, helped: vec![], using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), trail: Default::default(), created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
         self.all.lock().unwrap().insert(id.clone(), Live::new(talk, items));

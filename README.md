@@ -101,7 +101,7 @@ The people icon next to it sets the accounts for this session: the one it runs o
 
 When a session needs you, the command, the change, the question or the plan appears above the message box. Type instead of pressing a button to say no and what to do instead. "For this session" lasts only that long and is not written to your project's settings. A message sent while it works reaches it at the next step. Esc stops it.
 
-A session that is open in a terminal or another app can be read here but not controlled. A button names that app and brings it to the front. In Codex, Terminal and iTerm it goes to the session itself, for which macOS asks once whether Interline may control the terminal. In an editor it goes to the window with that folder, and in the Claude app you pick the session yourself, since there is no link to one. แยกมาทำต่อที่นี่ makes a copy of its conversation and goes on from there. The original is left alone, but both work in the same files.
+A session that is open in a terminal or another app can be read here, but its settings are changed there. You can write to it, and a button names the app and brings it to the front. In Codex, Terminal and iTerm it goes to the session itself, for which macOS asks once whether Interline may control the terminal. In an editor it goes to the window with that folder, and in the Claude app you pick the session yourself, since there is no link to one. แยกมาทำต่อที่นี่ makes a copy of its conversation and goes on from there. The original is left alone, but both work in the same files.
 
 เปิดใน terminal hands a session over to the CLI. A session that sits still for ten minutes has its program closed to free memory, and picks up where it was with your next message.
 
@@ -243,11 +243,23 @@ The page can only read files in the folders your sessions work in and in the fol
 
 ### Messages between open sessions
 
-A session that is open anywhere can write to one on Interline's page: `ask` with that session's id in `session`. The CLI's own id and the page's address work too. This is for a session that is more than a helper, such as one that keeps a queue of work.
+Leave Interline open, and every session on this computer can write to every other one, whichever app, CLI or account it is on. You do not have to work in Interline for that. A session finds another with `sessions` and writes to it with `ask` and its id in `session`. This suits a session that is more than a helper, such as one that keeps a queue of work.
 
-It is off until you switch it on for the session that receives: the menu with the people icon, รับข้อความจาก session อื่น, which then shows the id. The message says which agent it is from and that it is never your approval, permission or answer, and the page shows it apart from your own. What the session does with it goes by its own mode, so in Auto it acts on it without asking you.
+| The receiver | How the message gets there |
+| --- | --- |
+| Runs on Interline's page | When it is free |
+| Codex elsewhere: the app, VS Code or a terminal | Through `codex queue` (0.149 or later), within seconds, or when it is free. One that is closed gets it once you open it |
+| Claude Code elsewhere | Through its own inbox (2.1.224 or later, macOS and Linux), also between two steps of its work |
 
-A message waits until the session is free. The sender gets the answer, or with `wait: false` hands the message over and goes on. Stopping the session also turns away what waits for it, and the line is lost if Interline is closed. A session that is doing something for another one cannot pass it on to a third, so messages do not go round in circles.
+To send, a session's account needs the bridge: the page บัญชี puts it on all of them at once, for sessions opened after that. To receive, nothing is needed.
+
+A message says which agent and session it is from, and that it is never your approval, permission or answer. What the receiver does with it goes by its own mode, so in Auto it acts on it without asking you. Claude Code may first ask you whether to take a message in a session that skips all permission checks, and `crossSessionInbound` in its settings turns messages away.
+
+The sender gets the answer, or with `wait: false` hands the message over and goes on. Then the receiver can write back later. Two sessions cannot wait for each other, and one can send another at most 20 messages in ten minutes, so that two agents do not answer each other without end. Stopping a session on Interline's page also turns away what waits for it, and that line is lost if Interline is closed.
+
+You can write to a session that is open elsewhere yourself, in the message box on its page in Interline. For Codex that is the same as typing it there. Claude Code treats it as a message from another program, so it cannot approve anything: do that in its own window.
+
+`accounts` tells a session how much of each account's quota is used. Interline does not change accounts by itself. Say which one a helper should use, or how to choose, such as "review this on the Codex account with the most left".
 
 ### Models on your own computer
 
@@ -262,7 +274,7 @@ The account behaves like any other: open sessions on it, or have a session call 
 
 ### Finding sessions, and sub-sessions
 
-`sessions` gives every session on Interline's page with its id, title and description, so that one can find another and write to it with `ask`. The description is what you wrote in the menu with the people icon. Without that it is your last request and the start of the last answer. The list also has the folder, the CLI, whether the session is free, and whether it takes messages. It covers all sessions on the page, also those that take none.
+`sessions` gives every open session with its id, title and description, so that one can find another and write to it with `ask`. The description is what you wrote in the menu with the people icon. Without that it is your last request and the start of the last answer. The list also has the folder, the CLI, and whether the session is free. For one that is open elsewhere it names the app.
 
 A session can be a part of another one. Open it from ย่อย at the top of a session, or move an open one there. A session on the page can also open one itself, with `ask` and `session: "new"`. That one gets the same mode, stays in the same project, and shows on the page like any other. The one that opened it can always write to it. Closing a session moves its parts up to where it was.
 

@@ -32,6 +32,13 @@ pub async fn watch(b: Arc<Bridge>) {
         tokio::time::sleep(EVERY).await;
     }
 }
+/// One look, for when no page is open that would keep looking.
+pub async fn once(b: &Bridge) {
+    if b.settings().hide_sessions { return; }
+    let mut found = look(&mut Reader::default()).await;
+    crate::front::Places::default().fill(&mut found).await;
+    b.see(found);
+}
 async fn look(read: &mut Reader) -> Vec<Native> {
     let all = accounts::load().unwrap_or_default();
     let mut out = vec![];

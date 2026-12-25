@@ -324,8 +324,6 @@ pub struct Talk {
     #[serde(default)] pub full: Option<u64>,
     /// Whether it goes on by itself then. None leaves that to the settings.
     #[serde(default)] pub go_on: Option<bool>,
-    /// Whether other sessions may send it messages. Only the person switches this on.
-    #[serde(default)] pub letters: bool,
     /// What the person wrote about it for other sessions, and what it says of itself without that.
     #[serde(default)] pub about: String,
     #[serde(default)] pub recent: String,

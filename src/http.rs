@@ -79,6 +79,7 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Files { files: Vec<Taken> }
 #[derive(Deserialize)] struct Helpers { helpers: Option<Vec<String>> }
 #[derive(Deserialize)] struct At { path: String }
+#[derive(Deserialize)] struct Words { text: String }
 #[derive(Deserialize)] struct On { on: bool }
 #[derive(Deserialize)] struct Under { parent: Option<String> }
 #[derive(Deserialize)] struct Key { key: String }
@@ -134,7 +135,6 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/title", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.rename(&id, &body::<Say>(&b)?.text)?; done() }))
         .route("/api/talks/{id}/about", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.about(&id, &body::<Say>(&b)?.text)?; done() }))
         .route("/api/talks/{id}/parent", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.put_under(&id, body::<Under>(&b)?.parent)?; done() }))
-        .route("/api/talks/{id}/letters", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.letters(&id, body::<On>(&b)?.on)?; done() }))
         .route("/api/talks/{id}/helpers", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.helpers(&id, body::<Helpers>(&b)?.helpers)?; done() }))
         .route("/api/accounts/{id}/calls", get(|Seg(id): Seg<String>, Query(q): Q| async move { ok(calls::list(&accounts::get(&id)?, q.get("folder").map_or("", String::as_str)).await?) }))
         // Servers with models of the person's own, and what one of them has.
@@ -145,6 +145,8 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/app", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { if body::<Fresh>(&b)?.fresh { e.hosts.new_in_app(&id)?; } else { e.hosts.to_app(&id).await?; } done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.back(&id)?; done() }))
         .route("/api/talks/{id}/seen", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.seen(&id, body::<Look>(&b)?.all)?; done() }))
         .route("/api/sessions/{id}/seen", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.settle(&id); done() }))
+        // What the person types here for a session that is open elsewhere.
+        .route("/api/sessions/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.say(&id, &body::<Words>(&b)?.text).await?; done() }))
         // Brings the window that it is open in to the front.
         .route("/api/sessions/{id}/show", post(|State(e): App, Seg(id): Seg<String>| async move { let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?; ok(json!({ "exact": crate::front::show(&n).await? })) }))
         // Files that a conversation names.

@@ -56,7 +56,7 @@ fn millis(s: &str) -> Option<u64> {
     u64::try_from(secs * 1000 + n(20, 23).unwrap_or(0)).ok()
 }
 fn claude_row(r: &Value) -> Vec<Change> {
-    if r["isSidechain"] == true || r["isMeta"] == true || !matches!(r["type"].as_str(), Some("user" | "assistant")) { return vec![]; }
+    if r["isSidechain"] == true || (r["isMeta"] == true && !r["message"]["content"].as_str().is_some_and(|t| super::letters::unwrap(t).is_some())) || !matches!(r["type"].as_str(), Some("user" | "assistant")) { return vec![]; }
     let at = when(r);
     claude_message(r, true).into_iter().map(|c| if let Change::Item(i) = c { Change::Item(Item { at, ..i }) } else { c }).collect()
 }

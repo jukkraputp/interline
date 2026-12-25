@@ -49,7 +49,7 @@ export function useSpent(id: string | undefined, kind: 'talk' | 'native'): strin
   const own = (t ?? n)?.account, native = t ? t.native : n?.id;
   if (!own) return [];
   const runs = new Set(native ? state.runs.filter((r) => r.native === native).map((r) => r.id) : []);
-  return [...new Set([own, ...(t?.helped ?? []), ...state.asks.filter((a) => a.run && runs.has(a.run)).map((a) => a.account).reverse()])];
+  return [...new Set([own, ...(t?.helped ?? []), ...state.asks.filter((a) => a.run && runs.has(a.run) && !a.to).map((a) => a.account).reverse()])];
 }
 /** At the foot of the sidebar: how much is used, in the same form for every CLI. It is of the accounts that the open session has used, or else of each one that new work would go to. */
 export function LimitMeter({ accounts, model }: { accounts: string[]; model?: string | null | undefined }) {

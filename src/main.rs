@@ -23,6 +23,7 @@ mod local;
 mod marks;
 mod mcp;
 mod memory;
+mod outside;
 mod paths;
 mod playbook;
 mod proc;
@@ -168,6 +169,7 @@ async fn serve_on(listener: tokio::net::TcpListener, up: impl FnOnce(&str)) -> R
     guard::start();
     let remotes = remote::Remotes::new(bridge.clone());
     let all = Arc::new(http::All { errands: errand::Errands::new(bridge.clone(), remotes.clone()), remotes, hosts: host::Hosts::new(bridge.clone()), updates: update::Updates::new(bridge.clone()), limits: limits::Limits::new(bridge.clone()), improve: improve::Improve::new(bridge.clone()), bridge });
+    let _ = all.bridge.limits.set(Arc::downgrade(&all.limits));
     tokio::task::spawn_blocking(files::tidy);
     tokio::spawn(all.updates.clone().watch());
     tokio::spawn(all.limits.clone().watch());

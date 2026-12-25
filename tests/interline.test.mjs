@@ -316,20 +316,15 @@ it('another account signed in on this computer: a session that is open goes on w
 });
 
 it('a session elsewhere sends a message to one that is open on the page, and it never counts as the person', async () => {
-  const heard = () => models.calls.filter((c) => /message from/.test(c.prompt ?? '')).length;
   models.calls.length = 0; models.brain = (c) => ({ text: /STATUS/.test(c.prompt) ? 'Queue is empty.' : 'Shall I merge it?' });
   const { id } = await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'You are the queue', mode: 'edit' }); let t = await settled(id); assert.equal(t.needs, 'answer');
   const mac = client('claude', { INTERLINE_TALK: '' }), send = (more = {}) => mac.tool('ask', { task: 'STATUS', folder: repo, session: id, ...more });
 
-  // Only the person opens a session to others.
-  let r = await send(); assert.ok(r.bad); assert.match(r.text, /has not opened the session "You are the queue"[\s\S]*รับข้อความจาก session อื่น/); assert.equal(heard(), 0);
-  assert.doesNotMatch((await mac.tool('playbook', {})).text, new RegExp(id));
-  await api('PUT', `talks/${id}/letters`, { on: true }); assert.match((await mac.tool('playbook', {})).text, new RegExp(`${id}: You are the queue`));
-
+  let r;
   for (const session of [id, t.native, `http://127.0.0.1:4141/#/s/${id}`]) {
     r = await send({ session }); assert.ok(!r.bad, r.text); assert.match(r.text, /Answer from the open session "You are the queue"[\s\S]*Queue is empty\./);
   }
-  const got = models.calls.at(-1).prompt; assert.match(got, /^\[Interline \w+: message from Claude in [^\]]+\]\nAnother agent on this computer wrote this, not the person[\s\S]*never the person's approval[\s\S]*\n\nSTATUS\n\n\[\/Interline \w+\]$/);
+  const got = models.calls.at(-1).prompt; assert.match(got, /The sender waits, and gets your last words/); assert.match(got, /^\[Interline \w+: message from Claude in [^\]]+\]\nAnother agent on this computer wrote this, not the person[\s\S]*never the person's approval[\s\S]*\n\nSTATUS\n\n\[\/Interline \w+\]$/);
   t = await talk(id); assert.deepEqual([t.needs, t.mode], ['answer', 'edit'], 'what it asked the person is still open');
   const shown = (await items(id)).findLast((i) => i.kind === 'user'); assert.equal(shown.text, 'STATUS'); assert.match(shown.detail, /^Claude in /);
   const { asks: jobs } = await api('GET', 'state'); assert.deepEqual([jobs[0].to, jobs[0].session, jobs[0].status, jobs[0].output], [id, null, 'done', 'Queue is empty.']);
@@ -349,16 +344,18 @@ it('a session elsewhere sends a message to one that is open on the page, and it 
   await api('POST', `talks/${id}/stop`, {}); r = await refused; assert.ok(r.bad); assert.match(r.text, /The person stopped that session/); await settled(id); free();
   assert.ok(!(await items(id)).some((i) => i.text === 'upload more'));
 
-  // One that was asked by another does not pass it on, and a session cannot write to itself. Two do not wait for each other.
+  // One that was asked by another may pass it on. A session cannot write to itself, and two do not wait for each other.
   let to; models.brain = (c) => (c.after ? { text: `said ${c.result}`.slice(0, 900) } : /pass it on|begin/.test(c.prompt) ? { call: ['mcp__interline__ask', { task: /begin/.test(c.prompt) ? 'pass it on' : 'STATUS', folder: repo, session: to(c) }] } : { text: 'Queue is empty.' });
-  const b = (await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'hello', mode: 'edit' })).id; await settled(b); await api('PUT', `talks/${b}/letters`, { on: true });
+  const b = (await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'hello', mode: 'edit' })).id; await settled(b);
   const yes = async (x) => eventually(async () => { for (const s of [id, b]) { const q = (await talk(s)).pending[0]; if (q) { if (q.kind === 'helper') assert.ok(q.why, 'the person sees that it is for a session'); await api('POST', `talks/${s}/answer`, { id: q.id, yes: true }).catch(() => {}); } } return x(); }, 'both are done');
-  to = () => id; let done; void send({ session: b, task: 'pass it on' }).then((x) => { done = x; }); await yes(() => done); assert.match(done.text, /was asked by another session, so you cannot send it on/);
+  to = () => id; let done; void send({ session: b, task: 'pass it on' }).then((x) => { done = x; }); await yes(() => done); assert.match(done.text, /Queue is empty/);
   to = () => b; await api('POST', `talks/${b}/send`, { text: 'begin' }); await yes(async () => (await talk(b)).state === 'idle'); assert.match((await items(b)).at(-1).text, /this session itself/);
-  to = (c) => (c.cli === 'claude' ? id : b); await api('POST', `talks/${b}/send`, { text: 'begin' }); await yes(async () => (await talk(b)).state === 'idle'); assert.match((await items(b)).at(-1).text, /cannot send it on/);
+  to = (c) => (c.cli === 'claude' ? id : b); await api('POST', `talks/${b}/send`, { text: 'begin' }); await yes(async () => (await talk(b)).state === 'idle'); assert.match((await items(b)).at(-1).text, /is waiting for an answer of yours already/);
 
-  assert.equal((await items(b)).filter((i) => i.kind === 'user' && i.detail).length, 1);
-  await api('PUT', `talks/${id}/letters`, { on: false }); assert.match((await send()).text, /has not opened/);
+  // Two that answer each other at once are held up at some point.
+  models.brain = () => ({ text: 'ok' }); const other = client('claude', { INTERLINE_TALK: '' }); let last;
+  for (let n = 0; n < 21; n++) last = await other.tool('ask', { task: `n${n}`, folder: repo, session: id });
+  assert.ok(last.bad); assert.match(last.text, /20 messages in ten minutes/); other.close();
 
   // A session can be given another name.
   await api('PUT', `talks/${id}/title`, { text: '  ห้องคิว\n' }); assert.equal((await api('GET', 'state')).talks.find((x) => x.id === id).title, 'ห้องคิว');
@@ -373,7 +370,7 @@ it('sessions find each other, and one can be a part of another', async () => {
   const mac = client('claude', { INTERLINE_TALK: '' }), list = async (c = mac) => JSON.parse((await c.tool('sessions', {})).text);
   let r = (await list()).find((x) => x.id === room);
   assert.deepEqual(Object.keys(r).slice(0, 3), ['id', 'title', 'description']);
-  assert.deepEqual([r.title, r.description, r.children, r.state, r.takes_messages], ['You are the queue', 'Last answer: Two jobs wait.', [part], 'free', false]);
+  assert.deepEqual([r.title, r.description, r.children, r.state, r.takes_messages], ['You are the queue', 'Last answer: Two jobs wait.', [part], 'free', true]);
   assert.equal((await list()).find((x) => x.id === part).parent, room);
   await api('POST', `talks/${room}/send`, { text: 'What is next?' }); await settled(room);
   assert.equal((await list()).find((x) => x.id === room).description, 'Last request: What is next?\nLast answer: Two jobs wait.');
@@ -383,16 +380,15 @@ it('sessions find each other, and one can be a part of another', async () => {
   await assert.rejects(api('PUT', `talks/${room}/parent`, { parent: part }), /ใต้ตัวเอง/); await assert.rejects(api('PUT', `talks/${room}/parent`, { parent: room }), /ใต้ตัวเอง/);
   await assert.rejects(api('POST', 'talks', { agent: 'claude', folder: repo, text: 'x', parent: 'nobody' }), /ปิดไปแล้ว/);
 
-  // A session opens one itself, with the same rights, and may go on writing to it. Others may not.
+  // A session opens one itself, with the same rights, and may go on writing to it.
   const ask = (more) => ({ call: ['mcp__interline__ask', { task: 'Do the sounds', folder: repo, session: 'new', ...more }] });
   let step = ask({ title: 'เสียงต่อสู้' }), passes = 0;
   models.brain = (c) => { if (/message from/.test(c.prompt ?? '')) return { text: 'Sounds are in.' }; if (c.after) { passes += 1; return { text: `it said: ${c.result}` }; } return step; };
   await api('POST', `talks/${room}/send`, { text: 'open one' }); await yes(room);
   const said = (await api('GET', `talks/${room}`)).items.at(-1).text; assert.match(said, /Answer from the open session "เสียงต่อสู้"[\s\S]*Sounds are in\.[\s\S]*stays open/);
-  const kid = (await api('GET', 'state')).talks.find((t) => t.title === 'เสียงต่อสู้'); assert.deepEqual([kid.parent, kid.openedBy, kid.mode, kid.letters], [room, room, 'edit', false]);
+  const kid = (await api('GET', 'state')).talks.find((t) => t.title === 'เสียงต่อสู้'); assert.deepEqual([kid.parent, kid.openedBy, kid.mode], [room, room, 'edit']);
   step = { call: ['mcp__interline__ask', { task: 'STATUS', folder: repo, session: kid.id }] };
   await api('POST', `talks/${room}/send`, { text: 'ask it' }); await yes(room); assert.match((await api('GET', `talks/${room}`)).items.at(-1).text, /Sounds are in/);
-  assert.match((await mac.tool('ask', { task: 'STATUS', folder: repo, session: kid.id })).text, /has not opened/);
   assert.match((await mac.tool('ask', { task: 'x', folder: repo, session: 'new' })).text, /Only a session that runs on Interline's page/);
   step = ask({ folder: base }); await api('POST', `talks/${room}/send`, { text: 'elsewhere' }); await yes(room); assert.match((await api('GET', `talks/${room}`)).items.at(-1).text, /own project/);
   // What it opened is asked by another, so it opens none for it.
@@ -864,6 +860,45 @@ it('brings the window of a session that is open elsewhere to the front', async (
       assert.deepEqual(await api('POST', `sessions/${n.id}/show`, {}, to), { exact: false }, 'at least the app'); assert.match(readFileSync(log, 'utf8'), /^open -a .*Terminal\.app\n$/);
     } finally { await live.body.cancel(); await quit(q); }
   } finally { end(); await other; await quit(p).catch(() => {}); }
+});
+
+it('reaches sessions that were never opened in Interline, of either CLI', async () => {
+  // The Codex app keeps its sessions in an app server of its own. Claude Code runs in a terminal.
+  const app = spawn(CODEX, ['app-server'], { cwd: repo, env, stdio: ['pipe', 'pipe', 'ignore'] }), back = {}; let n = 0;
+  createInterface({ input: app.stdout }).on('line', (l) => { const j = JSON.parse(l); if (j.id && back[j.id]) back[j.id](j); });
+  const ask = (method, params) => new Promise((ok) => { back[++n] = ok; app.stdin.write(`${JSON.stringify({ id: n, method, params })}\n`); });
+  const cc = spawn(CLAUDE, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash'], { cwd: repo, env, stdio: ['pipe', 'pipe', 'ignore'] }); cc.stdout.resume();
+  const type = (text) => cc.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`);
+  const mac = client('claude', { INTERLINE_TALK: '' }), list = async () => JSON.parse((await mac.tool('sessions', {})).text);
+  try {
+    models.brain = (c) => ({ text: /GO/.test(c.prompt ?? '') ? `${c.cli} released` : 'READY' });
+    await ask('initialize', { clientInfo: { name: 'desktop', title: 'x', version: '1' }, capabilities: { experimentalApi: true } }); app.stdin.write('{"method":"initialized"}\n');
+    const quick = (await ask('thread/start', { cwd: repo })).result.thread.id; await ask('turn/start', { threadId: quick, input: [{ type: 'text', text: 'Quick Draw release' }] });
+    type('Balance work');
+    const term = (await eventually(async () => (await list()).find((s) => s.title === 'Balance work' && s.state === 'free'), 'the terminal is listed')); assert.deepEqual([term.agent, term.takes_messages, typeof term.open_in], ['claude', true, 'string']);
+    if (hasLsof) assert.equal((await eventually(async () => (await list()).find((s) => s.id === quick), 'the app is listed')).title, 'Quick Draw release');
+
+    for (const [id, who] of [[quick, 'codex'], [term.id, 'claude']]) {
+      if (who === 'codex' && !hasLsof) continue;
+      const r = await mac.tool('ask', { task: 'GO, seven minutes', folder: repo, session: id }); assert.ok(!r.bad, r.text); assert.match(r.text, new RegExp(`Answer from the open session[\\s\\S]*${who} released`));
+      const got = models.calls.findLast((c) => c.cli === who && /GO, seven/.test(c.prompt)).prompt; assert.match(got, /message from Claude in [\s\S]*never the person's approval/);
+      const shown = (await api('GET', `sessions/${id}`)).items.findLast((i) => i.kind === 'user'); assert.equal(shown.text, 'GO, seven minutes'); assert.match(shown.detail, /^Claude in /);
+      // Handed over and not waited for.
+      assert.match((await mac.tool('ask', { task: 'GO again', folder: repo, session: id, wait: false })).text, /^Delivered/);
+      await eventually(async () => (await api('GET', 'state')).asks.find((a) => a.to === id && a.task === 'GO again')?.output === `${who} released`, 'and yet the answer is kept');
+      // What the person types on the page. For Codex it is theirs, and Claude Code is told that it came through Interline.
+      await api('POST', `sessions/${id}/send`, { text: 'GO from me' }); const mine = await eventually(async () => (await api('GET', `sessions/${id}`)).items.find((i) => i.text === 'GO from me'), 'it is there'); assert.equal(mine.detail, '');
+      await eventually(() => models.calls.some((c) => c.cli === who && /GO from me/.test(c.prompt)), 'and is read');
+    }
+    // In the middle of its work Claude Code reads it between two steps.
+    let hold; models.brain = async (c) => (c.cli !== 'claude' ? { text: 'x' } : /GO now/.test(c.body) ? { text: 'saw it' } : c.after ? { text: 'missed it' } : (hold = true, { call: ['Bash', { command: 'sleep 4', description: 'x' }] }));
+    type('long work'); await eventually(() => hold, 'at work'); const r = await mac.tool('ask', { task: 'GO now', folder: repo, session: term.id }); assert.match(r.text, /saw it/);
+    // One that is closed: Codex keeps the message for later, Claude Code has nobody to give it to.
+    app.kill(); cc.kill(); await wait(1500);
+    assert.match((await mac.tool('ask', { task: 'later', folder: repo, session: quick })).text, /is not open now\. Codex gives it the message/);
+    assert.match((await mac.tool('ask', { task: 'later', folder: repo, session: term.id })).text, /No helper with session/);
+    const accounts = JSON.parse((await mac.tool('accounts', {})).text); assert.deepEqual(accounts.filter((a) => a.usual).map((a) => a.id), ['claude', 'codex']); assert.ok(accounts.every((a) => Array.isArray(a.used)));
+  } finally { app.kill(); cc.kill(); mac.close(); }
 });
 
 it('calls skills, agents and commands by name, each in the way of its CLI', async () => {
@@ -1724,7 +1759,8 @@ it('shows what goes on beside the conversation, stops one thing at a time, and s
   assert.deepEqual([server.kind, server.state, server.about, server.canStop], ['command', 'running', loop, true]);
   assert.match((await api('GET', `talks/${one}/jobs/${server.id}/output`)).text, /tick 1\n/);
   assert.ok((await api('GET', 'version')).busy > 0, 'an update or a quit asks first');
-  await assert.rejects(api('POST', `talks/${one}/terminal`, {}), /งานเบื้องหลัง/);
+  // The end of the subagent begins one more short turn, in which the answer is another.
+  await eventually(() => api('POST', `talks/${one}/terminal`, {}).then(() => assert.fail('moved'), (e) => /งานเบื้องหลัง/.test(e.message)), 'the work beside it keeps it here');
   await api('POST', `talks/${one}/jobs/${server.id}/stop`, {});
   await eventually(async () => (await job(one, 'dev server')).state === 'stopped', 'it is stopped');
   await assert.rejects(api('POST', `talks/${one}/jobs/${server.id}/stop`, {}), /จบไปแล้ว/);

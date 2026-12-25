@@ -15,7 +15,9 @@ pub struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")] pub parent: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")] pub children: Vec<String>,
     pub agent: Agent, pub folder: String, pub state: &'static str,
-    /// Whether it takes messages from the one that asks. The person switches that on, but one may always write to a session it opened.
+    /// The app it is open in, for one that is not on Interline's page.
+    #[serde(skip_serializing_if = "Option::is_none")] pub open_in: Option<String>,
+    /// Whether a message can get to it.
     pub takes_messages: bool,
     /// The session that asked for the list.
     #[serde(skip_serializing_if = "std::ops::Not::not")] pub you: bool,
@@ -44,8 +46,7 @@ impl Hosts {
         let under: Vec<(String, String)> = all.iter().filter_map(|t| Some((t.parent.clone()?, t.id.clone()))).filter(|(p, _)| all.iter().any(|t| t.id == *p)).collect();
         all.into_iter().map(|t| {
             let description = if t.about.is_empty() { self.recent(&t) } else { t.about.clone() };
-            let takes = t.letters || (me.is_some() && t.opened_by.as_deref() == me);
-            Entry { parent: under.iter().find(|(_, c)| *c == t.id).map(|(p, _)| p.clone()), children: under.iter().filter(|(p, _)| *p == t.id).map(|(_, c)| c.clone()).collect(), you: me == Some(t.id.as_str()), description, takes_messages: takes && !t.away, agent: t.agent, state: match t.state { TalkState::Idle => "free", TalkState::Working => "working", TalkState::Waiting => "waiting for the person" }, id: t.id, title: t.title, folder: t.folder }
+            Entry { parent: under.iter().find(|(_, c)| *c == t.id).map(|(p, _)| p.clone()), children: under.iter().filter(|(p, _)| *p == t.id).map(|(_, c)| c.clone()).collect(), you: me == Some(t.id.as_str()), description, open_in: None, takes_messages: true, agent: t.agent, state: match t.state { TalkState::Idle => "free", TalkState::Working => "working", TalkState::Waiting => "waiting for the person" }, id: t.id, title: t.title, folder: t.folder }
         }).collect()
     }
     /// Makes a session a part of another one, or of none. It changes nothing in what either may do.

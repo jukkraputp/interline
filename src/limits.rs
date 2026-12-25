@@ -50,6 +50,11 @@ impl Limits {
             tokio::time::sleep(Duration::from_secs(10)).await;
         }
     }
+    /// What is known of every account, asked for again where that is old. Not every time: each takes a second or two.
+    pub async fn fresh(&self) -> BTreeMap<String, Reading> {
+        for a in accounts::load().unwrap_or_default() { self.same(&a); if self.due(&a) { let _ = self.read(&a).await; } }
+        self.all()
+    }
     /// What was known of an account is another person's, or another plan's, once somebody else is signed in to it.
     fn same(&self, a: &Account) {
         let Some(now) = accounts::signed_in(a) else { return };

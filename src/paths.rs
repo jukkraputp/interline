@@ -44,6 +44,7 @@ pub fn ensure_home() -> Result<()> {
     // A default that has changed since reaches those who left theirs as it came.
     for old in DEFAULTS.get_dir("old").into_iter().flat_map(|d| d.files()) {
         let Some(name) = old.path().file_name() else { continue };
+        let name = if name.to_string_lossy().starts_with("instructions") { std::ffi::OsStr::new("instructions.md") } else { name };
         let dir = Path::new(if name == "instructions.md" { "" } else { "pipelines" });
         let (mine, new) = (HOME.join(dir).join(name), DEFAULTS.get_file(dir.join(name)));
         if let Some(new) = new && fs::read(&mine).is_ok_and(|t| t == old.contents()) { fs::write(&mine, new.contents())?; }

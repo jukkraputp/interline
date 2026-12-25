@@ -10,6 +10,13 @@ import { REMOTE } from './Connections.tsx';
 
 const AGY = 'เปิด session และเรียกมาเป็นผู้ช่วยได้ เมื่อเป็นผู้ช่วยจะรันได้แค่คำสั่งเทสต์ของโปรเจกต์';
 
+/** With the bridge on every account, any session of any account can call helpers and write to the others. */
+function Unbridged({ statuses, check }: { statuses: Record<string, AccountStatus>; check: (id: string) => Promise<unknown> }) {
+  const { state, fail, toast } = useApp(), left = state.accounts.filter((a) => isFull(a) && statuses[a.id]?.loggedIn && !statuses[a.id]!.bridge);
+  if (!left.length || state.accounts.filter(isFull).length < 2) return null;
+  const all = async () => { try { for (const a of left) await api('PUT', `accounts/${a.id}/bridge`, { on: true }); toast('ติดสะพานครบแล้ว session ที่เปิดใหม่จะใช้ได้เลย'); } catch (e) { fail(e); } finally { for (const a of left) await check(a.id); } };
+  return <div className="notice"><p><b>{left.map((a) => a.label).join(', ')} ยังเรียกหา session อื่นไม่ได้</b><small>ติดสะพานแล้ว session ของทุกบัญชีจะส่งข้อความหากัน และเรียกผู้ช่วยจากบัญชีอื่นได้ จากแอพไหนก็ได้</small></p><Action className="primary" run={all}>ติดสะพานทุกบัญชี</Action></div>;
+}
 export function Accounts({ statuses, check }: { statuses: Record<string, AccountStatus>; check: (id: string) => Promise<unknown> }) {
   const { state, fail } = useApp();
   const [agent, setAgent] = useState<Agent>('claude');
@@ -22,6 +29,7 @@ export function Accounts({ statuses, check }: { statuses: Record<string, Account
     <main className="page">
       <h1>บัญชี</h1>
       <p className="muted">แต่ละบัญชีมีโฟลเดอร์ของตัวเอง ล็อกอินทำผ่าน CLI ตัวจริง Interline ไม่บันทึก key หรือ token และไม่สลับบัญชีเองเมื่อโควตาหมด</p>
+      <Unbridged statuses={statuses} check={check} />
       {state.accounts.map((a) => <AccountRow key={a.id} account={a} s={statuses[a.id]} check={() => check(a.id)} />)}
       <form className="entry" onSubmit={(e) => { e.preventDefault(); api('POST', 'accounts', { agent, label, billing, ...(billing === 'local' ? { local } : {}) }).then(() => { setLabel(''); setAgent('claude'); setBilling('subscription'); setLocal(NEW); }, fail); }}>
         <h2>เพิ่มบัญชี</h2>

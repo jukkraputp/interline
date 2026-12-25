@@ -144,6 +144,10 @@ export function NativePage({ id }: { id: string }) {
   const side = sides.shown && !!items;
   // Not every app can be asked for one session. Then the person is told which to look for.
   const show = () => api<{ exact: boolean }>('POST', `sessions/${id}/show`, {}).then((r) => { if (!r.exact) toast(`เปิด ${s.app} แล้ว หา session ชื่อ "${s.name ?? s.asked ?? base(s.folder)}"`); }, fail);
+  // A request can only be answered where it stands, and so can any question of Claude Code's. What Codex asked at the end of a turn is answered by the next message.
+  const there = s.state === 'waiting' || (s.agent === 'claude' && standing(s) === 'waiting');
+  const [text, setText] = useDraft(id);
+  const send = () => { const t = text.trim(); if (!t) return; setText(''); api('POST', `sessions/${id}/send`, { text: outgoing(t) }).then(() => { setTick((x) => x + 1); toast(working ? 'เข้าคิวแล้ว session จะอ่านเมื่อว่าง' : 'ส่งแล้ว อีกไม่กี่วินาที session จะเริ่มทำ'); }, (e) => { setText(t); fail(e); }); };
   const fork = () => api<{ id: string }>('POST', 'talks/fork', { native: id }).then((r) => { location.hash = `#/s/${r.id}`; }, fail);
   return (
     <main className={`session${side ? ' with-side' : ''}`}>
@@ -151,7 +155,17 @@ export function NativePage({ id }: { id: string }) {
       <Conversation native={id} agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} trouble={null} mark={undefined} dock={<>
         {n && <Jobs jobs={s.jobs} helpers={helpers} agent={s.agent} />}
         {n && s.state === 'idle' && s.needs && <Left why={s.needs} done={() => api('POST', `sessions/${id}/seen`, {}).catch(fail)} />}
-        <div className="outside"><Eye aria-hidden="true" /><p>{!n ? 'session นี้ปิดไปแล้ว' : n.app ? `เปิดอยู่ใน ${n.app} ที่นี่อ่านได้อย่างเดียว` : <>เปิดอยู่ใน terminal หรือแอพอื่น ที่นี่อ่านได้อย่างเดียว{standing(s) === 'waiting' && <b className="you"> ไปตอบที่หน้าต่างนั้น</b>}</>}</p>{n?.app && <Action className={standing(s) === 'waiting' ? 'ask' : ''} run={show}><AppWindow aria-hidden="true" />{standing(s) === 'waiting' ? 'ไปตอบใน' : 'ไปที่'} {n.app}</Action>}{n && <Action className={n.app && standing(s) === 'waiting' ? '' : 'primary'} run={fork}>แยกมาทำต่อที่นี่</Action>}</div>
+        {!n ? <div className="outside"><Eye aria-hidden="true" /><p>session นี้ปิดไปแล้ว</p></div> : <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
+          <Words bare agent={s.agent} account={s.account} folder={s.folder} value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={working ? 'สั่งต่อ จะเข้าคิวรอจนว่าง' : 'สั่งต่อ'} />
+          <div className="row">
+            <div className="row tools">
+              {n.app ? <Action className={there ? 'ask' : 'quiet'} run={show}><AppWindow aria-hidden="true" />{there ? 'ไปตอบใน' : 'เปิดอยู่ใน'} {n.app}</Action> : <small className="where">เปิดอยู่ใน terminal หรือแอพอื่น</small>}
+              <Action className="quiet" run={fork}>แยกมาทำต่อที่นี่</Action>
+            </div>
+            <button className="primary send" disabled={!text.trim()} aria-label="ส่ง"><ArrowUp aria-hidden="true" /></button>
+          </div>
+          {s.agent === 'claude' && text.trim() && <small className="aside">Claude Code นับเป็นข้อความจากโปรแกรมอื่น จึงใช้อนุมัติแทนคุณไม่ได้ ถ้ามันขออนุญาตอยู่ ให้ไปตอบในแอพ</small>}
+        </form>}
       </>} />
       {side && <Side side={sides} items={items} folder={s.folder} jobs={n?.jobs ?? []} account={s.account} native={id} agent={s.agent} />}
     </main>
@@ -246,6 +260,11 @@ function Step({ i, folder, waits }: { i: Item; folder: string; waits: boolean })
   return shots ? <div>{more}{shots}</div> : more;
 }
 
+/** The session that a message went to, on this page or elsewhere. */
+export function To({ id }: { id: string }) {
+  const { state } = useApp(), t = state.talks.find((x) => x.id === id), n = state.sessions.find((x) => x.id === id);
+  return t ? <a href={`#/s/${id}`}>{t.title}</a> : n ? <a href={`#/n/${id}`}>{n.name ?? n.asked ?? 'session อื่น'}</a> : <>session ที่ปิดไปแล้ว</>;
+}
 /** A job on the helper's line, drawn from where it left to where it came back. */
 function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent }) {
   const { state, fail } = useApp();
@@ -260,7 +279,7 @@ function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent
       <span className={`way c-${agent}${live ? ' live' : ''}`} aria-hidden="true"><svg><defs><linearGradient id={`${hue}a`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="home-end" /><stop offset="1" className="away-end" /></linearGradient></defs><path d="M0 0C0 20 28 16 28 36" stroke={`url(#${hue}a)`} />{live && <path className="flow" pathLength={100} d="M0 0C0 20 28 16 28 36" />}</svg><i />{!live && <svg><defs><linearGradient id={`${hue}b`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="away-end" /><stop offset="1" className="home-end" /></linearGradient></defs><path d="M28 0C28 20 0 16 0 36" stroke={`url(#${hue}b)`} /></svg>}</span>
       <i className={`node c-${agent}${live ? ' live' : ' full'}`} />
       <div>
-        <p>{ask?.to ? <>ส่งข้อความถึง <a href={`#/s/${ask.to}`}>{state.talks.find((t) => t.id === ask.to)?.title ?? 'session ที่ปิดไปแล้ว'}</a></> : <><b>{cliName(agent)}</b> มาช่วย</>}{role && <> ในบทบาท {role}</>}{pass !== null && !live && <> <span className={`status s-${pass ? 'done' : 'failed'}`}>{pass ? 'ผ่าน' : 'ไม่ผ่าน'}</span></>}</p>
+        <p>{ask?.to ? <>ส่งข้อความถึง <To id={ask.to} /></> : <><b>{cliName(agent)}</b> มาช่วย</>}{role && <> ในบทบาท {role}</>}{pass !== null && !live && <> <span className={`status s-${pass ? 'done' : 'failed'}`}>{pass ? 'ผ่าน' : 'ไม่ผ่าน'}</span></>}</p>
         <p className="clamp">{item.text}</p>
         {live ? <><small role="status">{ask ? `${ask.activity || 'กำลังเริ่ม'}` : 'รอให้เริ่ม'}</small>{ask && <div className="row"><small>{[took(ask.startedAt, Date.now()), now && ram(now.currentMb)].filter(Boolean).join(', ')}</small><Action className="quiet" run={() => api('POST', `asks/${ask.id}/stop`, {}).catch(fail)}>{ask.to ? 'เลิกรอ' : 'หยุดผู้ช่วย'}</Action></div>}</>
           : <>
@@ -300,7 +319,7 @@ function Dock({ talk }: { talk: Talk }) {
         <div className="row tools">
         <ModePick value={talk.mode} onPick={(mode) => { void api('PUT', `talks/${talk.id}/mode`, { mode }).catch(fail); }} />
         <ModelPick up account={talk.account} value={talk.model} using={talk.using} effort={talk.effort} usingEffort={talk.usingEffort} onPick={(m, e) => { if (m) void api('PUT', `talks/${talk.id}/model`, { model: m }).then(() => (e === talk.effort ? undefined : think(e))).catch(fail); }} onEffort={(e) => void think(e).catch(fail)} />
-        <AccountPick up letters={{ id: talk.id, on: talk.letters, set: (on) => { void api('PUT', `talks/${talk.id}/letters`, { on }).catch(fail); }, about: talk.about, recent: talk.recent, write: (text) => { void api('PUT', `talks/${talk.id}/about`, { text }).catch(fail); } }} agent={talk.agent} own={talk.account} helpers={talk.helpers} onHelpers={(helpers) => { void api('PUT', `talks/${talk.id}/helpers`, { helpers }).catch(fail); }} />
+        <AccountPick up about={{ id: talk.id, text: talk.about, recent: talk.recent, write: (text) => { void api('PUT', `talks/${talk.id}/about`, { text }).catch(fail); } }} agent={talk.agent} own={talk.account} helpers={talk.helpers} onHelpers={(helpers) => { void api('PUT', `talks/${talk.id}/helpers`, { helpers }).catch(fail); }} />
         </div>
         {busy && <Action run={stop}><Square aria-hidden="true" />หยุด <kbd>Esc</kbd></Action>}
         <button className="primary send" disabled={!text.trim()} aria-label="ส่ง"><ArrowUp aria-hidden="true" /></button>
@@ -324,11 +343,11 @@ function Left({ why, done }: { why: Needs; done: () => Promise<unknown> }) {
 /** Some are described at length, for the model. The first sentence says what one is. */
 const first = (s: string) => /^[\s\S]*?[.!?。](?=\s|$)/.exec(s)?.[0].replace(/\.$/, '') ?? s;
 const KINDS: Record<Call['kind'], string> = { skill: 'Skill และคำสั่งของคุณ', agent: 'Agent', command: 'คำสั่งของ CLI' };
-export function Words({ value, onChange, onSend, label, placeholder, rows = 1, guess, agent, account, folder, up }: { /** Whose commands, skills and agents can be called, and from which folder. */ agent: Agent; account: string | undefined; folder: string; up?: boolean; /** What the person may want to say. Tab takes it over. */ guess?: string | null | undefined; value: string; onChange: (s: string) => void; onSend: () => void; label: string; placeholder: string; rows?: number }) {
+export function Words({ value, onChange, onSend, label, placeholder, rows = 1, guess, agent, account, folder, up, bare: words }: { /** Only words go through, no calls. */ bare?: boolean; /** Whose commands, skills and agents can be called, and from which folder. */ agent: Agent; account: string | undefined; folder: string; up?: boolean; /** What the person may want to say. Tab takes it over. */ guess?: string | null | undefined; value: string; onChange: (s: string) => void; onSend: () => void; label: string; placeholder: string; rows?: number }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const [not, setNot] = useState<string | null>(null), offer = !value && guess && guess !== not ? guess : null;
   const [caret, setCaret] = useState(value.length), [shut, setShut] = useState(''), [at, setAt] = useState(0);
-  const word = token(value, caret, agent), { list, error } = useCalls(account, folder, !!word);
+  const word = words ? null : token(value, caret, agent), { list, error } = useCalls(account, folder, !!word);
   const found = word && list ? matches(list, word) : [], pick = found[Math.min(at, found.length - 1)];
   // Escape closes the menu for this word. It opens again with another.
   const calling = !!word && shut !== `${word.from}` && (list ? found.length > 0 : true), menu = useId(), rolls = useRef<HTMLDivElement>(null);
@@ -375,7 +394,7 @@ export function Words({ value, onChange, onSend, label, placeholder, rows = 1, g
         <div key={c.write} id={`${menu}-${n}`} role="option" aria-selected={c === pick} title={c.about} onMouseDown={(e) => e.preventDefault()} onMouseMove={() => { if (at !== n) setAt(n); }} onClick={() => call(c)}><b>{c.name}</b>{c.hint && <span className="hint">{c.hint}</span>}<small>{first(c.about)}</small></div>); })}</section>; })}
     </div>}
     {offer && <button type="button" className="quiet take" aria-label={`ใช้ข้อความที่แนะนำ: ${offer}`} title="ใช้ข้อความที่แนะนำ กด Esc ถ้าไม่ใช้" onMouseDown={(e) => e.preventDefault()} onClick={take}><kbd>Tab</kbd><span className="narrow">ใช้</span></button>}
-    <button type="button" className="quiet call" aria-label="เรียก skill, agent หรือคำสั่ง" title="เรียก skill, agent หรือคำสั่ง (พิมพ์ / ได้เลย)" onMouseDown={(e) => e.preventDefault()} onClick={() => { if (!value.startsWith('/')) { apply({ from: 0, to: 0, text: '/', at: [1, 1] }); } else box.current?.setSelectionRange(1, 1); setCaret(1); setShut(''); }}><Slash aria-hidden="true" /></button>
+    {!words && <button type="button" className="quiet call" aria-label="เรียก skill, agent หรือคำสั่ง" title="เรียก skill, agent หรือคำสั่ง (พิมพ์ / ได้เลย)" onMouseDown={(e) => e.preventDefault()} onClick={() => { if (!value.startsWith('/')) { apply({ from: 0, to: 0, text: '/', at: [1, 1] }); } else box.current?.setSelectionRange(1, 1); setCaret(1); setShut(''); }}><Slash aria-hidden="true" /></button>}
     <button type="button" className="quiet" aria-label="ทำเป็นรายการ" title={`ทำเป็นรายการ (${/Mac/.test(navigator.platform) ? '⌘⇧8' : 'Ctrl+Shift+8'})`} onMouseDown={(e) => e.preventDefault()} onClick={() => { const t = box.current; if (t) apply(toggle(t.value, t.selectionStart, t.selectionEnd)); }}><List aria-hidden="true" /></button>
   </div>;
 }
