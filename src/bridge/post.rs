@@ -1,0 +1,333 @@
+//! Messages from one session to another. Each has an id and is a task of its own here, apart from the call that
+//! sent it. So when that call is cut off the message goes on, its sender can ask what became of it, and sending
+//! it again does not make a second one.
+use super::{AskArgs, Bridge, Caller, KEPT, new_id, now};
+use crate::accounts;
+use crate::error::{Stopped, user};
+use crate::host::letters;
+use crate::library;
+use crate::outside::{self, Heard, News};
+use crate::paths::{at, write_atomic};
+use crate::proc::{self, clip};
+use crate::types::*;
+use anyhow::Result;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+/// One that waited here while Interline was closed is still sent after this long, and no later: it may be out of date.
+const FRESH: u64 = 30 * 60_000;
+
+/// A session that a message is for. `out` is one that is not run from here, and `by` the session that opened it.
+pub struct Target { id: String, native: Option<String>, title: String, agent: Agent, account: String, folder: String, out: bool, open: bool, by: Option<String> }
+impl From<Talk> for Target {
+    fn from(t: Talk) -> Target { Target { id: t.id, native: t.native, title: t.title, agent: t.agent, account: t.account, folder: t.folder, out: false, open: true, by: t.opened_by } }
+}
+#[derive(Deserialize)]
+pub struct MessagesArgs { pub id: Option<String> }
+
+/// The sender stays for an answer. Dropped when it no longer does.
+struct Waiting { bridge: Arc<Bridge>, pair: (String, String) }
+impl Drop for Waiting { fn drop(&mut self) { let mut all = self.bridge.waits.lock().unwrap(); if let Some(i) = all.iter().position(|p| *p == self.pair) { all.swap_remove(i); } } }
+
+fn mark(id: &str) -> String { format!("[/Interline {id}]") }
+/// Where a message stands, in words for its sender.
+fn state(a: &Ask) -> String {
+    let Some(p) = &a.post else { return String::new() };
+    let why = if a.output.is_empty() { String::new() } else { format!(": {}", clip(&a.output, 600)) };
+    match (p.got, a.status) {
+        (_, AskStatus::Done) => "answered".into(),
+        (Got::Yes, AskStatus::Queued | AskStatus::Running) => "delivered, and that session is at work on it".into(),
+        (Got::Yes, _) => format!("delivered, but it ended without an answer{why}"),
+        (Got::No, AskStatus::Queued | AskStatus::Running) => "not delivered yet: it stands in line until that session is free".into(),
+        (Got::No, _) => format!("not delivered{why}"),
+        (Got::Handed, AskStatus::Queued | AskStatus::Running) => "in that session's own line, and not read yet".into(),
+        (Got::Handed, _) => format!("in that session's own line, and not seen to be read{why}"),
+        (Got::Unsure, _) => format!("not sure whether it arrived{why}"),
+    }
+}
+
+impl Bridge {
+    /// A session by its id, wherever it is open. Codex takes a message also for one that is closed, and reads it once it is opened.
+    pub(super) async fn target(self: &Arc<Self>, s: &str) -> Option<Target> {
+        let id = s.trim().rsplit('/').next().unwrap_or_default();
+        if let Some(t) = self.hosts().and_then(|h| h.find(id)) {
+            return Some(match t.native.clone().filter(|_| t.away) { Some(n) => Target { native: Some(n), out: true, ..Target::from(t) }, None => Target::from(t) });
+        }
+        if let Some(n) = self.around().await.into_iter().find(|n| n.id == id) {
+            return Some(Target { title: n.name.or(n.asked).unwrap_or_else(|| "no name yet".into()), native: Some(n.id.clone()), id: n.id, agent: n.agent, account: n.account, folder: n.folder, out: true, open: true, by: None });
+        }
+        let a = accounts::load().ok()?.into_iter().find(|a| a.agent == Agent::Codex && crate::sessions::find_record(a, id, "").is_some())?;
+        Some(Target { id: id.into(), native: Some(id.into()), title: crate::sessions::title(&a, id, "").unwrap_or_else(|| "no name yet".into()), agent: a.agent, account: a.id, folder: String::new(), out: true, open: false, by: None })
+    }
+    /// What the person typed on Interline's page for a session that is open elsewhere. False when it is not sure that it arrived.
+    pub async fn say(self: &Arc<Self>, id: &str, text: &str) -> Result<bool> {
+        let n = self.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?;
+        if text.trim().is_empty() { return Err(user("ยังไม่มีข้อความ")); }
+        let text = if n.agent == Agent::Claude { letters::own(&new_id(), text) } else { text.trim().into() };
+        let sure = outside::put(&accounts::full(&n.account)?, id, &text).await?;
+        self.settle(id);
+        Ok(sure)
+    }
+
+    fn message(&self, id: &str) -> Option<Ask> { self.asks.lock().unwrap().iter().find(|a| a.id == id && a.post.is_some()).cloned() }
+    fn post(&self, id: &str, f: impl FnOnce(&mut Post)) { self.change(id, |a| if let Some(p) = &mut a.post { f(p); }); }
+    fn arrived(&self, id: &str, got: Got) {
+        if self.message(id).is_none_or(|a| a.post.is_some_and(|p| p.got == got)) { return; }
+        self.change(id, |a| {
+            if let Some(p) = &mut a.post { p.got = got; }
+            if got == Got::Yes && a.status == AskStatus::Queued { a.status = AskStatus::Running; }
+        });
+        self.unsent(|all| { all.remove(id); });
+        self.keep();
+    }
+    fn unsent(&self, f: impl FnOnce(&mut std::collections::BTreeMap<String, String>)) {
+        let mut all = self.unsent.lock().unwrap();
+        let before = all.clone();
+        f(&mut all);
+        if *all != before && let Err(e) = serde_json::to_string(&*all).map_err(Into::into).and_then(|t| write_atomic(&at("letters.json"), &t)) { eprintln!("บันทึกข้อความในคิวไม่ได้: {e}"); }
+    }
+    fn end(&self, id: &str, r: &Result<String>) {
+        self.change(id, |x| {
+            x.activity.clear();
+            x.ended_at = Some(now());
+            match r {
+                Ok(t) => { x.status = AskStatus::Done; x.output.clone_from(t); if let Some(p) = &mut x.post { p.got = Got::Yes; } }
+                Err(e) if e.is::<Stopped>() => x.status = AskStatus::Stopped,
+                Err(e) => { x.status = AskStatus::Failed; x.output = format!("{e:#}"); }
+            }
+            // A sender that went on with "it is in line" has yet to hear that it was not delivered.
+            if let Some(p) = x.post.as_mut().filter(|p| p.got == Got::No) { p.told = false; }
+        });
+        self.live.lock().unwrap().remove(id);
+        self.unsent(|all| { all.remove(id); });
+        self.keep();
+    }
+    /// The person ends the wait for an answer. What has not left Interline is taken back too. False for what is not a message.
+    pub(super) fn let_go(&self, id: &str) -> bool {
+        let Some(a) = self.message(id) else { return false };
+        self.post(id, |p| p.waits = false);
+        if a.post.is_some_and(|p| p.got == Got::No) && let Some(t) = self.live.lock().unwrap().get(id) { t.cancel(); }
+        true
+    }
+
+    /// Passes a message on to an open session, as what it is: from another agent.
+    pub(super) async fn send_on(self: &Arc<Self>, t: Target, from: &Account, c: &Caller, a: AskArgs, tell: mpsc::Sender<String>, stop: CancellationToken) -> Result<String> {
+        if a.access.is_some() || a.role.is_some() || a.model.is_some() || a.effort.is_some() || a.account.is_some() || a.diff_from.is_some() || a.isolated || a.agent.is_some_and(|x| x != t.agent) {
+            return Err(user("That is an open session of the person's, which keeps its own folder, rights and model. Give only `task`, `folder`, `session` and, if you like, `wait`."));
+        }
+        let me = self.caller(c);
+        if me.as_ref().is_some_and(|m| m.talk == t.id) || (c.native.is_some() && c.native == t.native) { return Err(user("That is this session itself.")); }
+        // Where an answer can go: only a session that is known by an id of its own can be written to.
+        let back = self.known_as(c);
+        let who = back.clone().unwrap_or_else(|| c.run.clone());
+        let wait = a.wait.unwrap_or(t.open) && t.open;
+        let _waiting = {
+            let mut all = self.waits.lock().unwrap();
+            if all.iter().filter(|(_, to)| *to == t.id).count() >= 10 { return Err(user("Too many messages already wait for that session. Try again later.")); }
+            // Two that wait for each other would wait for ever.
+            let (mut next, mut seen) = (vec![t.id.clone()], HashSet::new());
+            while let Some(x) = next.pop() {
+                if x == who { return Err(user("That session is waiting for an answer of yours already, directly or through another one. Answer that first: your last words of this turn go back to it.")); }
+                if seen.insert(x.clone()) { next.extend(all.iter().filter(|(w, _)| *w == x).map(|(_, to)| to.clone())); }
+            }
+            if wait { all.push((who.clone(), t.id.clone())); }
+            wait.then(|| Waiting { bridge: self.clone(), pair: (who.clone(), t.id.clone()) })
+        };
+        // One whose fate the sender never heard, or that is still on its way, is not sent a second time.
+        let task = clip(a.task.trim(), 4000);
+        let old = match &a.message {
+            Some(id) => Some(self.message(id).filter(|m| m.post.as_ref().is_some_and(|p| p.by == who) && m.to.as_ref() == Some(&t.id)).ok_or_else(|| user(format!("You have sent that session no message \"{id}\". Call `messages` for those you have sent, or leave `message` out to send a new one.")))?),
+            None => self.asks.lock().unwrap().iter().find(|m| m.to.as_ref() == Some(&t.id) && m.task == task && m.post.as_ref().is_some_and(|p| p.by == who && !(m.ended_at.is_some() && p.told) && (!p.told || p.got != Got::Yes)) && now().saturating_sub(m.started_at) < 24 * 3_600_000).cloned(),
+        };
+        if let Some(m) = &old {
+            let p = m.post.as_ref().expect("a message");
+            // Not on its way any more and never arrived: this is the one case in which it goes out again.
+            if !(p.got == Got::No && m.ended_at.is_some()) {
+                let said = self.follow(&m.id, wait && p.got != Got::Unsure, t.open, &tell, &stop).await?;
+                return Ok(format!("You sent this same message before, so it was not sent again. {said}"));
+            }
+        }
+        {
+            // Two that answer each other at once would never stop.
+            let mut sent = self.sent.lock().unwrap();
+            sent.retain(|(_, _, at)| now().saturating_sub(*at) < 10 * 60_000);
+            if sent.iter().filter(|(w, to, _)| *w == who && *to == t.id).count() >= 20 { return Err(user("You have sent that session 20 messages in ten minutes, which looks like two agents answering each other without end. Stop here and tell the person where things stand.")); }
+            sent.push_back((who.clone(), t.id.clone(), now()));
+        }
+        if t.by.is_some() && t.by == me.as_ref().map(|m| m.talk.clone()) { self.helped(c, &t.account); }
+        let again = old.is_some();
+        let id = old.map_or_else(new_id, |m| m.id);
+        let post = Post { by: who, native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: wait, told: false };
+        let ask = Ask { id: id.clone(), from: from.id.clone(), run: Some(c.run.clone()).filter(|r| !r.is_empty()), step: a.step.map(|s| clip(s.trim(), 60)).filter(|s| !s.is_empty()), agent: t.agent, account: t.account.clone(), role: None, model: None, access: Access::Read, folder: t.folder.clone(),
+            task, status: AskStatus::Queued, activity: String::new(), output: String::new(), session: None, to: Some(t.id.clone()), post: Some(post), branch: None, changed: String::new(), blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None };
+        { let mut all = self.asks.lock().unwrap(); all.retain(|x| x.id != id); all.push_front(ask); all.truncate(KEPT); }
+        self.change_run(from, c, |r| r.used = true);
+        self.change(&id, |_| {});
+        let name = me.as_ref().and_then(|m| Some(self.hosts()?.find(&m.talk)?.title)).or_else(|| { let n = self.sessions().into_iter().find(|n| Some(&n.id) == c.native.as_ref())?; n.name.or(n.asked) });
+        let sender = format!("{} in {}{}", from.agent.name(), library::base_name(if c.cwd.is_empty() { &a.folder } else { &c.cwd }), name.map(|n| format!(", session \"{}\"", proc::headline(&n, 60))).unwrap_or_default());
+        let text = letters::wrap(&id, &sender, back.as_deref(), wait, again, &a.task);
+        // On disk before it goes anywhere, so that it can be accounted for whatever happens next.
+        if !t.out { self.unsent(|all| { all.insert(id.clone(), text.clone()); }); }
+        self.keep();
+        let open = t.open;
+        self.clone().carry(id.clone(), t, text)?;
+        self.follow(&id, wait, open, &tell, &stop).await
+    }
+    /// The id that a session can be written to with.
+    fn known_as(&self, c: &Caller) -> Option<String> { self.caller(c).map(|m| m.talk).or_else(|| c.native.clone()) }
+
+    /// Takes a message where it is going and hears what comes of it. It does not end with the call that sent it.
+    fn carry(self: Arc<Self>, id: String, t: Target, text: String) -> Result<()> {
+        let account = accounts::get(&t.account)?;
+        let stop = CancellationToken::new();
+        self.live.lock().unwrap().insert(id.clone(), stop.clone());
+        tokio::spawn(async move {
+            let native = t.native.clone().unwrap_or_default();
+            let r = if t.out {
+                let at = outside::end_of(&account, &native, &t.folder);
+                match outside::put(&account, &native, &text).await {
+                    Err(e) => Err(e),
+                    Ok(sure) => {
+                        self.arrived(&id, if sure { Got::Handed } else { Got::Unsure });
+                        self.hear(&id, &account, &native, &t.folder, at).await
+                    }
+                }
+            } else {
+                match self.hosts() {
+                    Some(h) => h.letter(&t.id, &text, |s| self.doing(&id, s), || self.arrived(&id, Got::Yes), &stop).await,
+                    None => Err(user("Interline is closing.")),
+                }
+            };
+            // What is under way when Interline closes is looked at again when it opens. Until then a session that is being closed looks like one that has nothing to say.
+            if self.closing.load(Relaxed) { self.live.lock().unwrap().remove(&id); return; }
+            self.end(&id, &r);
+        });
+        Ok(())
+    }
+    fn doing(&self, id: &str, s: &str) { if self.message(id).is_some_and(|a| a.activity != s) { self.change(id, |a| s.clone_into(&mut a.activity)); } }
+    async fn hear(self: &Arc<Self>, id: &str, a: &Account, native: &str, folder: &str, at: u64) -> Result<String> {
+        outside::listen(a, native, folder, &mark(id), at, |n| match n {
+            News::Lined => { self.arrived(id, Got::Handed); self.doing(id, "อยู่ในคิวของ session นั้น ยังไม่อ่าน"); }
+            News::Read => { self.arrived(id, Got::Yes); self.doing(id, "กำลังทำงานใน session นั้น"); }
+            News::Quiet(long) => self.doing(id, if long { "session นั้นยังไม่ว่าง หรือรอคุณอนุญาตให้รับข้อความ" } else { "ส่งแล้ว รอ session นั้นอ่าน" }),
+        }).await
+    }
+
+    /// Stays with a message for its sender: until the answer with `wait`, and otherwise until it is known where it stands.
+    async fn follow(self: &Arc<Self>, id: &str, wait: bool, open: bool, tell: &mpsc::Sender<String>, stop: &CancellationToken) -> Result<String> {
+        if wait { self.post(id, |p| p.waits = true); }
+        let (since, mut last) = (tokio::time::Instant::now(), String::new());
+        loop {
+            let a = self.message(id).ok_or_else(|| user("That message is too long ago."))?;
+            let p = a.post.as_ref().expect("a message");
+            let about = format!("the {}session \"{}\" ({}, {})", if open { "open " } else { "" }, p.title, a.agent.name(), a.to.as_deref().unwrap_or_default());
+            if a.activity != last { last.clone_from(&a.activity); let _ = tell.try_send(format!("Message {id}: {last}")); }
+            if stop.is_cancelled() {
+                // The sender has gone, so nobody hears this. It asks `messages` later.
+                if wait && p.got == Got::No && let Some(t) = self.live.lock().unwrap().get(id) { t.cancel(); }
+                self.post(id, |p| p.waits = false);
+                self.keep();
+                return Err(user(format!("You no longer wait. Message {id} may have arrived: `messages` tells.")));
+            }
+            if a.ended_at.is_some() {
+                self.post(id, |p| { p.waits = false; p.told = true; });
+                self.keep();
+                return match a.status {
+                    AskStatus::Done if wait => Ok(format!("Answer from {about}, to message {id}:\n\n{}", a.output)),
+                    AskStatus::Done => Ok(format!("Delivered to {about} as message {id}, and answered:\n\n{}", a.output)),
+                    AskStatus::Stopped => Err(user(format!("The person took message {id} back, and it was not delivered."))),
+                    _ => Err(user(format!("{} (message {id}, {})", a.output, if p.got == Got::Yes { "which was delivered" } else if p.got == Got::No { "which was not delivered" } else { "and it is not sure whether it was read" }))),
+                };
+            }
+            if wait && !p.waits && since.elapsed() > Duration::from_millis(100) {
+                self.post(id, |p| p.told = true);
+                return Err(user(format!("The person ended the wait for an answer. Message {id} is {}.", state(&a))));
+            }
+            if !wait {
+                let line = match p.got {
+                    Got::Yes => Some(format!("Delivered to {about} as message {id}. It works on it now, and its answer stays there. It can write back to you by itself.")),
+                    Got::Handed if !open => Some(format!("In line for {about} as message {id}. It is not open now. Codex gives it the message once the person opens it.")),
+                    // Codex looks for new messages every few seconds.
+                    Got::Handed if since.elapsed() > Duration::from_secs(15) => Some(format!("In line for {about} as message {id}, which is busy. Its CLI holds the message and gives it over when it is free.")),
+                    Got::Unsure if since.elapsed() > Duration::from_secs(15) => Some(format!("Not sure whether {about} got message {id}. Do not send it again. Look with `messages` in a while, or ask the person to look there.")),
+                    Got::No if since.elapsed() > Duration::from_secs(2) => Some(format!("In line for {about} as message {id}, which is busy. It gets the message when it is free.")),
+                    _ => None,
+                };
+                if let Some(l) = line { self.post(id, |p| p.told = true); self.keep(); return Ok(format!("{l} `messages` tells what came of it.")); }
+            }
+            tokio::select! { () = stop.cancelled() => {} () = tokio::time::sleep(Duration::from_millis(100)) => {} }
+        }
+    }
+
+    /// What became of the messages that a session has sent.
+    pub fn messages(&self, c: &Caller, a: &MessagesArgs) -> Result<String> {
+        let who = self.known_as(c).unwrap_or_else(|| c.run.clone());
+        let mine: Vec<Ask> = self.asks.lock().unwrap().iter().filter(|m| m.post.as_ref().is_some_and(|p| p.by == who) && a.id.as_ref().is_none_or(|id| m.id == *id)).take(20).cloned().collect();
+        if let Some(id) = a.id.as_ref().filter(|_| mine.is_empty()) { return Err(user(format!("You have sent no message \"{id}\", or it is too long ago."))); }
+        let whole = a.id.is_some();
+        let out: Vec<Value> = mine.iter().map(|m| {
+            let p = m.post.as_ref().expect("a message");
+            let mut v = json!({ "id": m.id, "to": m.to, "to_title": p.title, "text": if whole { m.task.clone() } else { proc::headline(&m.task, 160) }, "minutes_ago": now().saturating_sub(m.started_at) / 60_000, "state": state(m) });
+            if m.status == AskStatus::Done { v["answer"] = json!(if whole { m.output.clone() } else { proc::headline(&m.output, 200) }); }
+            v
+        }).collect();
+        // Now it knows how these ended, so the same words again are meant as a new message.
+        for m in mine.iter().filter(|m| m.ended_at.is_some()) { self.post(&m.id, |p| p.told = true); }
+        self.keep();
+        Ok(serde_json::to_string_pretty(&out)?)
+    }
+
+    /// Goes on with the messages that were under way when Interline last ended.
+    pub async fn pick_up(self: Arc<Self>) {
+        let cut = std::mem::take(&mut *self.cut.lock().unwrap());
+        for id in cut {
+            let Some(m) = self.message(&id) else { continue };
+            let (Some(p), Some(to)) = (m.post.clone(), m.to.clone()) else { continue };
+            let Ok(a) = accounts::get(&m.account) else { self.end(&id, &Err(user("Its account has been removed from Interline."))); continue };
+            let here = self.hosts().and_then(|h| h.find(&to)).filter(|t| !t.away);
+            let native = here.as_ref().and_then(|t| t.native.clone()).or(p.native).unwrap_or_default();
+            self.change(&id, |a| { a.status = AskStatus::Queued; a.ended_at = None; });
+            let folder = here.as_ref().map_or(m.folder.clone(), |t| t.folder.clone());
+            let heard = { let (a, native, folder, mark) = (a.clone(), native.clone(), folder.clone(), mark(&id)); tokio::task::spawn_blocking(move || outside::look_back(&a, &native, &folder, &mark)).await.unwrap_or(Heard::Nothing) };
+            match heard {
+                Heard::Answer(t) => self.end(&id, &Ok(t)),
+                Heard::Broken(why) => { self.arrived(&id, Got::Yes); self.end(&id, &Err(user(why))); }
+                Heard::Arrived if here.is_some() => { self.arrived(&id, Got::Yes); self.end(&id, &Err(user("Interline was closed while that session worked on it."))); }
+                _ if here.is_some() && p.got == Got::Yes => self.end(&id, &Err(user("Interline was closed while that session worked on it."))),
+                heard if here.is_none() && p.got != Got::No => {
+                    if heard == Heard::Arrived { self.arrived(&id, Got::Yes); } else if heard == Heard::Lined { self.arrived(&id, Got::Handed); }
+                    let me = self.clone();
+                    self.live.lock().unwrap().insert(id.clone(), CancellationToken::new());
+                    tokio::spawn(async move { let r = me.hear(&id, &a, &native, &folder, 0).await; me.end(&id, &r); });
+                }
+                // It never left Interline.
+                _ => {
+                    let text = self.unsent.lock().unwrap().get(&id).cloned();
+                    match (here, text) {
+                        (Some(t), Some(text)) if !p.waits && now().saturating_sub(m.started_at) < FRESH => { if let Err(e) = self.clone().carry(id.clone(), t.into(), text) { self.end(&id, &Err(e)); } }
+                        _ => {
+                            self.end(&id, &Err(user("Interline was closed before that session was free, so the message was not delivered.")));
+                            if !p.waits { self.own_up(&id).await; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /// Tells a sender that went on without waiting that its message was lost after all.
+    async fn own_up(self: &Arc<Self>, id: &str) {
+        let Some(m) = self.message(id) else { return };
+        let Some(p) = m.post else { return };
+        let Some(t) = self.target(&p.by).await.filter(|t| t.open) else { return };
+        let text = letters::wrap(&new_id(), "Interline itself", None, false, false, &format!("Your message {id} to the session \"{}\" was not delivered: Interline was closed before that session was free. It began: \"{}\". Send it again if it still matters.", p.title, proc::headline(&m.task, 160)));
+        let Ok(a) = accounts::get(&t.account) else { return };
+        let sent = if t.out { outside::put(&a, t.native.as_deref().unwrap_or_default(), &text).await.is_ok() } else if let Some(h) = self.hosts() { tokio::spawn(async move { let _ = h.letter(&t.id, &text, |_| {}, || {}, &CancellationToken::new()).await; }); true } else { false };
+        if sent { self.post(id, |p| p.told = true); self.keep(); }
+    }
+}

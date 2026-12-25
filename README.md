@@ -12,7 +12,7 @@ It does five things:
 
 1. Runs Claude Code and Codex sessions on one page: type, approve, answer, stop.
 2. Starts and watches each vendor's own remote access.
-3. Gives both CLIs three tools: `ask`, which calls the other side, `playbook`, which reads your own steps, and `sessions`, which lists the sessions you have open.
+3. Gives both CLIs five tools: `ask`, which calls the other side, `sessions`, which lists the sessions you have open, `messages`, which tells what became of a message, `accounts`, which tells what is left of each quota, and `playbook`, which reads your own steps.
 4. Keeps several accounts apart.
 5. Limits the memory and disk used by the helpers it starts.
 
@@ -255,7 +255,11 @@ To send, a session's account needs the bridge: the page บัญชี puts it 
 
 A message says which agent and session it is from, and that it is never your approval, permission or answer. What the receiver does with it goes by its own mode, so in Auto it acts on it without asking you. Claude Code may first ask you whether to take a message in a session that skips all permission checks, and `crossSessionInbound` in its settings turns messages away.
 
-The sender gets the answer, or with `wait: false` hands the message over and goes on. Then the receiver can write back later. Two sessions cannot wait for each other, and one can send another at most 20 messages in ten minutes, so that two agents do not answer each other without end. Stopping a session on Interline's page also turns away what waits for it, and that line is lost if Interline is closed.
+The sender gets the answer, or with `wait: false` hands the message over and goes on. Then the receiver can write back later. Two sessions cannot wait for each other, and one can send another at most 20 messages in ten minutes, so that two agents do not answer each other without end. Stopping a session on Interline's page also turns away what waits for it.
+
+Every message has an id, and `messages` tells its sender where it stands: not delivered, in the receiver's line, delivered, answered, or not sure. "Not sure" is said when the other CLI took the message but did not confirm it in time. A sender that is cut off can ask there afterwards. If it sends the same words again before it knows what became of the first, or sends with that id in `message`, it joins the first message and the receiver does not get a second one.
+
+What waits in Interline's own line is kept on disk. If Interline is closed meanwhile, a message left with `wait: false` goes out when it opens again within 30 minutes. An older one, or one whose sender was waiting for the answer, is not sent, and `messages` says so. One that a session on Interline's page was already working on is marked as delivered without an answer.
 
 You can write to a session that is open elsewhere yourself, in the message box on its page in Interline. For Codex that is the same as typing it there. Claude Code treats it as a message from another program, so it cannot approve anything: do that in its own window.
 

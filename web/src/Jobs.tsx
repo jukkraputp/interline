@@ -71,6 +71,6 @@ function Helper({ a }: { a: Ask }) {
   const { fail } = useApp();
   return (
     <li className="job-row"><i className={`bead c-${a.agent} live`} /><div className="what"><b>{a.task.split('\n')[0]}</b><small>{a.to ? `รอคำตอบจาก session ของ ${cliName(a.agent)}` : `${cliName(a.agent)} มาช่วยผ่าน Interline`}, {took(a.startedAt, Date.now())}</small>{a.activity && <small className="now-doing">{a.activity}</small>}</div>
-      <Action className="quiet" run={() => api('POST', `asks/${a.id}/stop`, {}).catch(fail)}>{a.to ? 'เลิกรอ' : <>หยุด<span className="sr"> ผู้ช่วย</span></>}</Action></li>
+      {(!a.post || a.post.waits || a.post.got === 'no') && <Action className="quiet" run={() => api('POST', `asks/${a.id}/stop`, {}).catch(fail)}>{a.to ? 'เลิกรอ' : <>หยุด<span className="sr"> ผู้ช่วย</span></>}</Action>}</li>
   );
 }

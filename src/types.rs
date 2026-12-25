@@ -138,6 +138,23 @@ pub struct Usage { pub input: u64, pub cached: u64, pub output: u64 }
 #[serde(rename_all = "lowercase")]
 pub enum AskStatus { Queued, Running, Done, Failed, Stopped }
 
+/// How far a message has got. Only what is known is said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Got { #[default] No, /** The other CLI has it in its own line. */ Handed, /** The other session has read it. */ Yes, Unsure }
+/// What is kept of a message, so that its sender can ask about it later.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Post {
+    /// The sender's id, and the receiver's own in its CLI.
+    pub by: String,
+    pub native: Option<String>,
+    pub title: String,
+    pub got: Got,
+    /// Whether the sender still stays for the answer, and whether it has heard how this ended.
+    pub waits: bool,
+    pub told: bool,
+}
 /// One job that a session handed to a helper through the bridge.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -162,6 +179,7 @@ pub struct Ask {
     pub session: Option<String>,
     /// The session run from here that this was sent to, when it is a message and not a job for a helper.
     #[serde(default)] pub to: Option<String>,
+    #[serde(default)] pub post: Option<Post>,
     /// Where an isolated job left its work.
     pub branch: Option<String>,
     pub changed: String,

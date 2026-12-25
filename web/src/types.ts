@@ -105,7 +105,7 @@ export type AskStatus = 'queued' | 'running' | 'done' | 'failed' | 'stopped';
 /** One job that a session handed to a helper through the bridge. */
 export interface Ask {
   id: string; from: string; run?: string | null; step?: string | null; agent: Agent; account: string; role: string | null; model: string | null; access: Access; folder: string; task: string;
-  status: AskStatus; activity: string; output: string; session: string | null; /** The session on this page that it was a message to. */ to?: string | null; branch: string | null; changed: string; blocked: string[];
+  status: AskStatus; activity: string; output: string; session: string | null; /** The session that it was a message to, and how far it has got. */ to?: string | null; post?: { title: string; got: 'no' | 'handed' | 'yes' | 'unsure'; waits: boolean } | null; branch: string | null; changed: string; blocked: string[];
   usage: { input: number; cached: number; output: number } | null; peakMb: number | null; startedAt: number; endedAt: number | null;
 }
 /** Something a session started and did not wait for. */

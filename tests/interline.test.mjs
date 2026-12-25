@@ -901,6 +901,72 @@ it('reaches sessions that were never opened in Interline, of either CLI', async 
   } finally { app.kill(); cc.kill(); mac.close(); }
 });
 
+it('a message goes on when its sender is cut off, is never sent twice, and is accounted for', async () => {
+  const own = { INTERLINE_HOME: join(mkdtempSync(join(base, 'post-')), 'home') }; let [p, at] = await start(own);
+  const mac = (native) => client('claude', { ...own, INTERLINE_TALK: '', CLAUDE_CODE_SESSION_ID: native }), me = '11111111-2222-4333-8444-555555555555';
+  const here = async (id) => (await api('GET', 'state', null, at)).talks.find((t) => t.id === id), free = (id) => eventually(async () => (await here(id)).state === 'idle', 'free');
+  const heard = async (id, text) => (await api('GET', `talks/${id}`, null, at)).items.filter((i) => i.kind === 'user' && i.text === text).length;
+  const all = async (c, id) => JSON.parse((await c.tool('messages', id ? { id } : {})).text);
+  let hold = null; const gate = () => new Promise((ok) => { hold = ok; });
+  try {
+    await api('PUT', 'accounts/claude', { billing: 'api' }, at); await api('PUT', 'settings', { ...(await api('GET', 'state', null, at)).settings, skipSuggestions: true }, at);
+    models.brain = () => ({ text: 'ready' }); const { id } = await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'You are the queue', mode: 'edit' }, at); await free(id);
+
+    // The sender goes away after the message has arrived. It works on, once, and the answer is kept.
+    models.brain = async (c) => { if (/RESERVE/.test(c.prompt)) await gate(); return { text: `slot for ${/RESERVE \w+/.exec(c.prompt)?.[0] ?? 'you'}` }; };
+    let c = mac(me); const args = { task: 'RESERVE one', folder: repo, session: id }; void c.tool('ask', args).catch(() => {}); await eventually(() => hold, 'it is at work'); c.close();
+    c = mac(me); let [m] = await all(c); assert.match(m.state, /^delivered, and that session is at work/); assert.equal(m.to_title, 'You are the queue');
+    // Sent again in the same words, it is joined and not repeated.
+    const again = c.tool('ask', args); await wait(500); hold(); hold = null; let r = await again; assert.match(r.text, /not sent again[\s\S]*slot for RESERVE one/); assert.equal(await heard(id, 'RESERVE one'), 1);
+    m = await all(c, m.id); assert.deepEqual([m[0].state, m[0].answer], ['answered', 'slot for RESERVE one']);
+    // By its id the same holds, for as long as it is known. Once its fate is known the same words are a new message.
+    r = await c.tool('ask', { ...args, message: m[0].id }); assert.match(r.text, /not sent again/); assert.equal(await heard(id, 'RESERVE one'), 1);
+    assert.match((await c.tool('ask', { ...args, message: 'nope' })).text, /no message "nope"/);
+    r = c.tool('ask', args); await eventually(() => hold, 'a new one'); hold(); hold = null; assert.doesNotMatch((await r).text, /not sent again/); assert.equal(await heard(id, 'RESERVE one'), 2);
+    // Others do not see it.
+    const other = mac('99999999-2222-4333-8444-555555555555'); assert.deepEqual(await all(other), []); other.close();
+
+    // A sender that goes away while its message stands in line takes it along, and can be sure of that.
+    await api('POST', `talks/${id}/send`, { text: 'RESERVE busy' }, at); await eventually(() => hold, 'busy');
+    const d = mac(me); void d.tool('ask', { ...args, task: 'in line' }).catch(() => {}); await eventually(async () => (await all(c)).some((x) => x.text === 'in line'), 'it stands in line'); d.close();
+    await eventually(async () => /^not delivered$/.test((await all(c)).find((x) => x.text === 'in line').state), 'it is taken back');
+
+    // Interline is closed while two more stand in line. The one of them that is still fresh goes out when it opens.
+    for (const t of ['fresh news', 'old news']) assert.match((await c.tool('ask', { ...args, task: t, wait: false })).text, /^In line/);
+    await quit(p); hold?.(); hold = null; c.close();
+    const file = join(own.INTERLINE_HOME, 'history.json'), kept = JSON.parse(readFileSync(file, 'utf8')); for (const a of kept) if (a.task === 'old news') a.startedAt -= 3_600_000; writeFileSync(file, JSON.stringify(kept));
+    models.brain = () => ({ text: 'read it' }); [p, at] = await start(own); c = mac(me);
+    const news = async (t) => (await all(c)).find((x) => x.text === t);
+    await eventually(async () => (await news('fresh news')).state === 'answered', 'it is delivered after all'); assert.equal(await heard(id, 'fresh news'), 1);
+    assert.match((await news('old news')).state, /^not delivered: Interline was closed/); assert.equal(await heard(id, 'old news'), 0);
+    // Not delivered is the one case in which the same message goes out again.
+    r = await c.tool('ask', { ...args, task: 'old news', message: (await news('old news')).id }); assert.match(r.text, /read it/); assert.equal(await heard(id, 'old news'), 1);
+    // One that was being worked on when Interline closed is not passed off as answered, nor as lost, and is not sent again.
+    models.brain = async () => { await gate(); return { text: 'too late' }; };
+    assert.match((await c.tool('ask', { ...args, task: 'half done', wait: false })).text, /^(Delivered|In line)/); await eventually(() => hold, 'at work'); await eventually(async () => /^delivered/.test((await news('half done')).state), 'known to be');
+    await quit(p); hold?.(); hold = null; c.close(); [p, at] = await start(own); c = mac(me);
+    await eventually(async () => /^delivered, but it ended without an answer: (That session was stopped|Interline was closed)/.test((await news('half done')).state), 'and says so'); assert.equal(await heard(id, 'half done'), 1); c.close();
+  } finally { hold?.(); await quit(p).catch(() => {}); }
+});
+
+it('knows after a restart what became of messages to sessions outside', async () => {
+  const own = { INTERLINE_HOME: join(mkdtempSync(join(base, 'out-')), 'home') }, me = '22222222-2222-4333-8444-555555555555'; let [p, at] = await start(own), hold;
+  const mac = () => client('codex', { ...own, INTERLINE_TALK: '' });
+  const cc = spawn(CLAUDE, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'], { cwd: repo, env, stdio: ['pipe', 'pipe', 'ignore'] }); cc.stdout.resume();
+  const asked = async (c, name, args) => (await c.send('tools/call', { name, arguments: args, _meta: { threadId: me } })).result.content[0].text;
+  try {
+    models.brain = async (c) => { if (/HOLD/.test(c.prompt)) await new Promise((ok) => { hold = ok; }); return { text: 'did it' }; };
+    cc.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: 'Terminal work' } })}\n`);
+    let c = mac(); const to = (await eventually(async () => JSON.parse(await asked(c, 'sessions', {})).find((s) => s.title === 'Terminal work' && s.state === 'free'), 'listed')).id;
+    const cut = asked(c, 'ask', { task: 'HOLD this', folder: repo, session: to }); await eventually(() => hold, 'it reads the message');
+    await eventually(async () => /^delivered/.test(JSON.parse(await asked(c, 'messages', {}))[0].state), 'known to have arrived');
+    // Interline goes away without a word, and the sender is told what it can know.
+    p.kill('SIGKILL'); assert.match(await cut, /broke before an answer came\. The message may have arrived/); c.close();
+    [p, at] = await start(own); c = mac(); await eventually(async () => /^delivered, and/.test(JSON.parse(await asked(c, 'messages', {}))[0].state), 'still known');
+    hold(); await eventually(async () => JSON.parse(await asked(c, 'messages', {}))[0].answer === 'did it', 'and its answer is heard'); assert.equal(models.calls.filter((x) => /HOLD this/.test(x.prompt ?? '')).length, 1); c.close();
+  } finally { hold?.(); cc.kill(); await quit(p).catch(() => {}); }
+});
+
 it('calls skills, agents and commands by name, each in the way of its CLI', async () => {
   const put = (dir, file, text) => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, file), text); };
   for (const h of [claudeHome, codexHome]) put(join(h, 'skills/greet'), 'SKILL.md', '---\nname: greet\ndescription: Says hi\n---\nGREETWORD: say hi.\n');

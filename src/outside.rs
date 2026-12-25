@@ -2,7 +2,7 @@
 //! `codex queue`, and the inbox that every Claude Code session keeps for messages from its neighbours.
 //! What comes of a message is read from the session's own record.
 use crate::accounts;
-use crate::error::{Stopped, user};
+use crate::error::user;
 use crate::paths::HOME;
 use crate::proc::{self, Keep};
 use crate::types::*;
@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tokio_util::sync::CancellationToken;
 
 /// A command line holds only so much.
 const MOST: usize = 100_000;
@@ -29,15 +28,18 @@ pub fn reachable(a: &Account, id: &str) -> bool {
     match a.agent { Agent::Codex => true, Agent::Claude => inbox(&accounts::home(a), id).is_some(), Agent::Agy => false }
 }
 /// Hands the text over. Codex reads it when it is free, Claude Code also between two steps of its work.
-pub async fn put(a: &Account, id: &str, text: &str) -> Result<()> {
+/// An error means that it did not arrive, and false that this is not known.
+pub async fn put(a: &Account, id: &str, text: &str) -> Result<bool> {
     if !plain(id) { return Err(user("That is not the id of a session.")); }
     if text.len() > MOST { return Err(user("The message is too long. Write it to a file and send the path.")); }
     match a.agent {
         Agent::Codex => {
             let mut c = proc::command(accounts::bin(a.agent), &HOME, &accounts::env_for(a));
             c.args(["queue", "--thread", id]).arg(format!("--message={text}"));
-            let d = tokio::time::timeout(Duration::from_secs(30), proc::run(c, Keep::Head(8000))).await.map_err(|_| user("Codex did not take the message within 30 seconds."))??;
-            if d.code == 0 { return Ok(()); }
+            // It may have written the message down and only not said so in time.
+            let Ok(d) = tokio::time::timeout(Duration::from_secs(30), proc::run(c, Keep::Head(8000))).await else { return Ok(false) };
+            let d = d?;
+            if d.code == 0 { return Ok(true); }
             if d.err.contains("unrecognized subcommand") || d.err.contains("unexpected argument") { return Err(user("Codex CLI on this computer is too old to take messages for open sessions. It needs 0.149 or later: codex update")); }
             Err(user(format!("Codex did not take the message: {}", proc::tail(d.err.lines().rfind(|l| !l.trim().is_empty() && !l.starts_with("WARNING")).unwrap_or("it gave no reason"), 600))))
         }
@@ -49,28 +51,32 @@ pub async fn put(a: &Account, id: &str, text: &str) -> Result<()> {
     }
 }
 #[cfg(unix)]
-async fn knock(door: &Path, line: &str) -> Result<()> {
+async fn knock(door: &Path, line: &str) -> Result<bool> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let work = async {
-        let mut s = tokio::net::UnixStream::connect(door).await?;
+    let no = |e: String| user(format!("That Claude Code session did not take the message: {e}"));
+    let mut s = match tokio::time::timeout(Duration::from_secs(5), tokio::net::UnixStream::connect(door)).await { Ok(s) => s.map_err(|e| no(e.to_string()))?, Err(_) => return Err(no("it does not answer".into())) };
+    let give = async {
         s.write_all(line.as_bytes()).await?;
         s.shutdown().await?;
         // It hangs up once it has read the line.
         let mut rest = [0u8; 256];
-        while s.read(&mut rest).await.is_ok_and(|n| n > 0) {}
+        while s.read(&mut rest).await? > 0 {}
         std::io::Result::Ok(())
     };
-    match tokio::time::timeout(Duration::from_secs(5), work).await { Ok(Err(e)) => Err(user(format!("That Claude Code session did not take the message: {e}"))), _ => Ok(()) }
+    // From the first byte on it may have been read, whatever goes wrong after that.
+    Ok(matches!(tokio::time::timeout(Duration::from_secs(5), give).await, Ok(Ok(()))))
 }
 #[cfg(not(unix))]
-async fn knock(_: &Path, _: &str) -> Result<()> { Err(user("Messages to Claude Code sessions outside Interline work on macOS and Linux only.")) }
+async fn knock(_: &Path, _: &str) -> Result<bool> { Err(user("Messages to Claude Code sessions outside Interline work on macOS and Linux only.")) }
 
 #[derive(Debug, PartialEq)]
-enum Heard { Nothing, Arrived, Answer(String), Broken(String) }
+pub enum Heard { Nothing, /** It is in the CLI's own line. */ Lined, Arrived, Answer(String), Broken(String) }
+/// What a sender can be told meanwhile. `Quiet` says whether it has been so for long.
+pub enum News { Lined, Read, Quiet(bool) }
 /// Follows the record of a session from the moment before a message was sent.
-struct Ear { agent: Agent, mark: String, at: u64, rest: Vec<u8>, arrived: bool, said: Option<String> }
+struct Ear { agent: Agent, mark: String, at: u64, rest: Vec<u8>, lined: bool, arrived: bool, said: Option<String> }
 impl Ear {
-    fn new(agent: Agent, mark: &str, at: u64) -> Ear { Ear { agent, mark: mark.into(), at, rest: vec![], arrived: false, said: None } }
+    fn new(agent: Agent, mark: &str, at: u64) -> Ear { Ear { agent, mark: mark.into(), at, rest: vec![], lined: false, arrived: false, said: None } }
     fn listen(&mut self, file: &Path) -> Heard {
         let mut new = vec![];
         if let Ok(mut f) = std::fs::File::open(file) && f.seek(SeekFrom::Start(self.at)).is_ok() { let _ = f.take(16 << 20).read_to_end(&mut new); }
@@ -79,12 +85,12 @@ impl Ear {
         // A line may still be on its way.
         let whole = self.rest.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
         let lines: Vec<u8> = self.rest.drain(..whole).collect();
-        for l in String::from_utf8_lossy(&lines).lines() { match self.line(l) { Heard::Nothing | Heard::Arrived => {} end => return end } }
-        if self.arrived { Heard::Arrived } else { Heard::Nothing }
+        for l in String::from_utf8_lossy(&lines).lines() { match self.line(l) { Heard::Nothing | Heard::Lined | Heard::Arrived => {} end => return end } }
+        if self.arrived { Heard::Arrived } else if self.lined { Heard::Lined } else { Heard::Nothing }
     }
     fn line(&mut self, l: &str) -> Heard {
         // Claude Code first notes that a message is in line, which is not yet that it was read.
-        if !self.arrived { self.arrived = l.contains(&self.mark) && !l.contains("\"type\":\"queue-operation\""); return Heard::Nothing; }
+        if !self.arrived { if l.contains(&self.mark) { if l.contains("\"type\":\"queue-operation\"") { self.lined = true; } else { self.arrived = true; } } return Heard::Nothing; }
         let Ok(r) = serde_json::from_str::<Value>(l) else { return Heard::Nothing };
         match self.agent {
             Agent::Codex => match r["payload"]["type"].as_str().filter(|_| r["type"] == "event_msg") {
@@ -109,28 +115,34 @@ impl Ear {
     }
 }
 
-/// Sends one message to a session outside, and stays for the answer with `wait`. `mark` stands in the text and nowhere else.
-#[allow(clippy::too_many_arguments)]
-pub async fn letter(a: &Account, id: &str, folder: &str, text: &str, mark: &str, wait: bool, doing: impl Fn(&str), begun: impl FnOnce(), stop: &CancellationToken) -> Result<String> {
-    let record = || crate::sessions::find_record(a, id, folder);
-    let mut file = record();
-    let from = file.as_ref().and_then(|f| f.metadata().ok()).map_or(0, |m| m.len());
-    put(a, id, text).await?;
-    let (mut ear, mut begun, since) = (Ear::new(a.agent, mark, from), Some(begun), tokio::time::Instant::now());
+/// How long the record of a session is now. What comes of a message is behind that.
+pub fn end_of(a: &Account, id: &str, folder: &str) -> u64 { crate::sessions::find_record(a, id, folder).and_then(|f| f.metadata().ok()).map_or(0, |m| m.len()) }
+/// What the whole record says about a message that was sent some time ago.
+pub fn look_back(a: &Account, id: &str, folder: &str, mark: &str) -> Heard {
+    let Some(f) = crate::sessions::find_record(a, id, folder) else { return Heard::Nothing };
+    let mut ear = Ear::new(a.agent, mark, 0);
     loop {
-        if file.is_none() { file = record(); }
+        let at = ear.at;
+        let h = ear.listen(&f);
+        if ear.at == at || matches!(h, Heard::Answer(_) | Heard::Broken(_)) { return h; }
+    }
+}
+/// Stays for the answer to a message that was handed over. `mark` stands in the message and nowhere else, and `at` is where the record ended before it.
+pub async fn listen(a: &Account, id: &str, folder: &str, mark: &str, at: u64, news: impl Fn(News)) -> Result<String> {
+    let (mut file, mut ear, since) = (None, Ear::new(a.agent, mark, at), tokio::time::Instant::now());
+    loop {
+        if file.is_none() { file = crate::sessions::find_record(a, id, folder); }
         match file.as_ref().map_or(Heard::Nothing, |f| ear.listen(f)) {
-            Heard::Answer(t) => { if let Some(f) = begun.take() { f(); } return Ok(proc::clip(&t, 45_000)); }
-            Heard::Broken(why) => return Err(user(why)),
-            Heard::Arrived => { if let Some(f) = begun.take() { f(); } doing("กำลังทำงานใน session นั้น"); }
-            Heard::Nothing => {
-                doing(if since.elapsed() < Duration::from_secs(20) { "ส่งแล้ว รอ session นั้นอ่าน" } else { "ส่งแล้ว session นั้นยังไม่ว่าง หรือรอคุณอนุญาตให้รับข้อความ" });
-                if a.agent == Agent::Claude && !reachable(a, id) { return Err(user("That session was closed before it read the message.")); }
+            Heard::Answer(t) => { news(News::Read); return Ok(proc::clip(&t, 45_000)); }
+            Heard::Broken(why) => { news(News::Read); return Err(user(why)); }
+            Heard::Arrived => news(News::Read),
+            h => {
+                news(if h == Heard::Lined { News::Lined } else { News::Quiet(since.elapsed() > Duration::from_secs(20)) });
+                if a.agent == Agent::Claude && !reachable(a, id) { return Err(user("That session was closed before it was seen to read the message.")); }
             }
         }
         if since.elapsed() > Duration::from_secs(12 * 3600) { return Err(user("That session has not answered for 12 hours.")); }
-        let pause = if since.elapsed() < Duration::from_secs(120) { 500 } else { 4000 };
-        tokio::select! { () = stop.cancelled(), if wait => return Err(Stopped.into()), () = stop.cancelled(), if !wait => return Ok(String::new()), () = tokio::time::sleep(Duration::from_millis(pause)) => {} }
+        tokio::time::sleep(Duration::from_millis(if since.elapsed() < Duration::from_secs(120) { 500 } else { 4000 })).await;
     }
 }
 
@@ -165,4 +177,17 @@ mod tests {
     }
     #[test]
     fn takes_only_what_can_be_an_id() { assert!(plain("01a2-b") && !plain("--resume") && !plain("a/b") && !plain("")); }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn says_only_what_it_knows_about_an_inbox() {
+        use tokio::io::AsyncReadExt;
+        let door = std::env::temp_dir().join(format!("interline-door-{}", std::process::id()));
+        assert!(knock(&door, "x\n").await.is_err(), "nobody is there");
+        let l = tokio::net::UnixListener::bind(&door).unwrap();
+        let there = tokio::spawn(async move { let (mut a, _) = l.accept().await.unwrap(); let mut t = String::new(); a.read_to_string(&mut t).await.unwrap(); drop(a); let (b, _) = l.accept().await.unwrap(); tokio::time::sleep(Duration::from_secs(8)).await; drop(b); t });
+        assert!(knock(&door, "hello\n").await.unwrap());
+        assert!(!knock(&door, "hello\n").await.unwrap(), "taken, but never read as far as is known");
+        assert_eq!(there.await.unwrap(), "hello\n");
+        std::fs::remove_file(door).unwrap();
+    }
 }

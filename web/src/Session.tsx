@@ -147,7 +147,7 @@ export function NativePage({ id }: { id: string }) {
   // A request can only be answered where it stands, and so can any question of Claude Code's. What Codex asked at the end of a turn is answered by the next message.
   const there = s.state === 'waiting' || (s.agent === 'claude' && standing(s) === 'waiting');
   const [text, setText] = useDraft(id);
-  const send = () => { const t = text.trim(); if (!t) return; setText(''); api('POST', `sessions/${id}/send`, { text: outgoing(t) }).then(() => { setTick((x) => x + 1); toast(working ? 'เข้าคิวแล้ว session จะอ่านเมื่อว่าง' : 'ส่งแล้ว อีกไม่กี่วินาที session จะเริ่มทำ'); }, (e) => { setText(t); fail(e); }); };
+  const send = () => { const t = text.trim(); if (!t) return; setText(''); api('POST', `sessions/${id}/send`, { text: outgoing(t) }).then((r) => { setTick((x) => x + 1); toast(!(r as { sure: boolean }).sure ? 'ส่งแล้ว แต่ไม่แน่ใจว่าถึงไหม ดูในบทสนทนาก่อนส่งซ้ำ' : working ? 'เข้าคิวแล้ว session จะอ่านเมื่อว่าง' : 'ส่งแล้ว อีกไม่กี่วินาที session จะเริ่มทำ'); }, (e) => { setText(t); fail(e); }); };
   const fork = () => api<{ id: string }>('POST', 'talks/fork', { native: id }).then((r) => { location.hash = `#/s/${r.id}`; }, fail);
   return (
     <main className={`session${side ? ' with-side' : ''}`}>
@@ -260,10 +260,19 @@ function Step({ i, folder, waits }: { i: Item; folder: string; waits: boolean })
   return shots ? <div>{more}{shots}</div> : more;
 }
 
+/** Whether a message has arrived, as far as is known. */
+export function Got({ ask }: { ask: Ask }) {
+  const p = ask.post, over = ask.endedAt !== null;
+  if (!p || ask.status === 'done') return null;
+  const [tone, say] = p.got === 'yes' ? (over ? ['stopped', 'ถึงแล้ว แต่ไม่ได้คำตอบ'] : ['running', 'ถึงแล้ว']) : p.got === 'handed' ? ['queued', 'อยู่ในคิวของผู้รับ ยังไม่อ่าน'] : p.got === 'unsure' ? ['queued', 'ไม่แน่ใจว่าถึงหรือยัง'] : over ? ['failed', 'ไม่ได้ส่ง'] : ['queued', 'ยังไม่ถึง รอผู้รับว่าง'];
+  return <span className={`status s-${tone}`}>{say}</span>;
+}
+/** The person can take back what has not left, and end a wait. */
+export const canEnd = (a: Ask) => !a.post || a.post.waits || (a.post.got === 'no' && a.endedAt === null);
 /** The session that a message went to, on this page or elsewhere. */
-export function To({ id }: { id: string }) {
+export function To({ id, title }: { id: string; title?: string | undefined }) {
   const { state } = useApp(), t = state.talks.find((x) => x.id === id), n = state.sessions.find((x) => x.id === id);
-  return t ? <a href={`#/s/${id}`}>{t.title}</a> : n ? <a href={`#/n/${id}`}>{n.name ?? n.asked ?? 'session อื่น'}</a> : <>session ที่ปิดไปแล้ว</>;
+  return t ? <a href={`#/s/${id}`}>{t.title}</a> : n ? <a href={`#/n/${id}`}>{n.name ?? n.asked ?? 'session อื่น'}</a> : <>{title ?? 'session ที่ปิดไปแล้ว'}</>;
 }
 /** A job on the helper's line, drawn from where it left to where it came back. */
 function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent }) {
@@ -279,11 +288,11 @@ function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent
       <span className={`way c-${agent}${live ? ' live' : ''}`} aria-hidden="true"><svg><defs><linearGradient id={`${hue}a`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="home-end" /><stop offset="1" className="away-end" /></linearGradient></defs><path d="M0 0C0 20 28 16 28 36" stroke={`url(#${hue}a)`} />{live && <path className="flow" pathLength={100} d="M0 0C0 20 28 16 28 36" />}</svg><i />{!live && <svg><defs><linearGradient id={`${hue}b`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="away-end" /><stop offset="1" className="home-end" /></linearGradient></defs><path d="M28 0C28 20 0 16 0 36" stroke={`url(#${hue}b)`} /></svg>}</span>
       <i className={`node c-${agent}${live ? ' live' : ' full'}`} />
       <div>
-        <p>{ask?.to ? <>ส่งข้อความถึง <To id={ask.to} /></> : <><b>{cliName(agent)}</b> มาช่วย</>}{role && <> ในบทบาท {role}</>}{pass !== null && !live && <> <span className={`status s-${pass ? 'done' : 'failed'}`}>{pass ? 'ผ่าน' : 'ไม่ผ่าน'}</span></>}</p>
+        <p>{ask?.to ? <>ส่งข้อความถึง <To id={ask.to} title={ask.post?.title} /></> : <><b>{cliName(agent)}</b> มาช่วย</>}{role && <> ในบทบาท {role}</>}{pass !== null && !live && <> <span className={`status s-${pass ? 'done' : 'failed'}`}>{pass ? 'ผ่าน' : 'ไม่ผ่าน'}</span></>}</p>
         <p className="clamp">{item.text}</p>
-        {live ? <><small role="status">{ask ? `${ask.activity || 'กำลังเริ่ม'}` : 'รอให้เริ่ม'}</small>{ask && <div className="row"><small>{[took(ask.startedAt, Date.now()), now && ram(now.currentMb)].filter(Boolean).join(', ')}</small><Action className="quiet" run={() => api('POST', `asks/${ask.id}/stop`, {}).catch(fail)}>{ask.to ? 'เลิกรอ' : 'หยุดผู้ช่วย'}</Action></div>}</>
+        {live ? <><small role="status">{ask ? `${ask.activity || 'กำลังเริ่ม'}` : 'รอให้เริ่ม'}</small>{ask && <div className="row"><Got ask={ask} /><small>{[took(ask.startedAt, Date.now()), now && ram(now.currentMb)].filter(Boolean).join(', ')}</small>{canEnd(ask) && <Action className="quiet" run={() => api('POST', `asks/${ask.id}/stop`, {}).catch(fail)}>{ask.to ? 'เลิกรอ' : 'หยุดผู้ช่วย'}</Action>}</div>}</>
           : <>
-            {over && <p className="bad">{ask?.status === 'stopped' ? 'ถูกหยุดกลางทาง' : 'ทำไม่สำเร็จ'}</p>}
+            {ask?.post && <Got ask={ask} />}{over && !ask?.post && <p className="bad">{ask?.status === 'stopped' ? 'ถูกหยุดกลางทาง' : 'ทำไม่สำเร็จ'}</p>}
             {report && <details className="more"><summary>{said || 'อ่านรายงาน'}</summary><div className="paper"><Markdown text={report} files />{files > 0 && <pre>{ask!.changed.trim()}</pre>}</div></details>}
             {ask?.endedAt && <small>{[took(ask.startedAt, ask.endedAt), files > 0 && `แก้ ${files} ไฟล์`, ask.branch && `อยู่ที่ branch ${ask.branch}`].filter(Boolean).join(', ')}</small>}
           </>}

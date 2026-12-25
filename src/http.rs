@@ -146,7 +146,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/seen", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.seen(&id, body::<Look>(&b)?.all)?; done() }))
         .route("/api/sessions/{id}/seen", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.settle(&id); done() }))
         // What the person types here for a session that is open elsewhere.
-        .route("/api/sessions/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.say(&id, &body::<Words>(&b)?.text).await?; done() }))
+        .route("/api/sessions/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { ok(json!({ "sure": e.bridge.say(&id, &body::<Words>(&b)?.text).await? })) }))
         // Brings the window that it is open in to the front.
         .route("/api/sessions/{id}/show", post(|State(e): App, Seg(id): Seg<String>| async move { let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?; ok(json!({ "exact": crate::front::show(&n).await? })) }))
         // Files that a conversation names.
