@@ -42,6 +42,8 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
     if let Some(m) = &t.model { c.args(["--model", m]); }
     if let Some(e) = &t.effort { c.args(["--effort", e]); }
     c.args(["--append-system-prompt", super::PAGE]);
+    // What the person attaches can be read without asking them for it.
+    c.arg("--add-dir").arg(crate::paths::at(crate::files::ATTACHED));
     c.args(["--prompt-suggestions", if suggest { "true" } else { "false" }]);
     (c, Box::new(Claude { full: None, asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), asked_effort: String::new(), mode: t.mode, asked_mode: None, nameless: t.naming == Some(Naming::Open), about: String::new(), naming: None, jobs: HashMap::new(), waited: HashMap::new(), calls: HashMap::new(), commands: Default::default() }))
 }
@@ -120,9 +122,11 @@ fn control(say: &Say, request: &Value) -> String {
 impl Driver for Claude {
     fn begin(&mut self, say: &Say) { self.ask_effort(say); }
     fn send(&mut self, text: &str, say: &Say) {
-        say.send(&json!({ "type": "user", "message": { "role": "user", "content": text }, "parent_tool_use_id": null, "session_id": "" }));
+        let seen = crate::files::pictures_in(text);
+        let content = if seen.is_empty() { json!(text) } else { json!(std::iter::once(json!({ "type": "text", "text": text })).chain(seen.iter().map(|(_, kind, b)| json!({ "type": "image", "source": { "type": "base64", "media_type": kind, "data": crate::files::encode(b) } }))).collect::<Vec<_>>()) };
+        say.send(&json!({ "type": "user", "message": { "role": "user", "content": content }, "parent_tool_use_id": null, "session_id": "" }));
         // A command says nothing about what the session is for.
-        if !text.starts_with('/') { self.about = super::letters::unwrap(text).map_or_else(|| text.into(), |(_, t)| t); }
+        if !text.starts_with('/') { self.about = super::letters::unwrap(text).map_or_else(|| text.into(), |(_, t)| t); self.about = crate::files::apart(&self.about).0; }
         if self.nameless { self.find_name(say); }
     }
     fn name(&mut self, title: &str, say: &Say) {

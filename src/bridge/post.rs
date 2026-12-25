@@ -74,7 +74,7 @@ impl Bridge {
         let (id, account) = (new_id(), accounts::full(&n.account)?);
         let (whole, mark) = if n.agent == Agent::Claude { (letters::own(&id, text), mark(&id)) } else { (text.into(), serde_json::to_string(text)?.trim_matches('"').to_string()) };
         let at = outside::end_of(&account, to, &n.folder);
-        self.said(|all| { all.push(Said { id: id.clone(), to: to.into(), text: text.into(), at: now(), got: Got::No, lost: None }); if all.len() > 50 { all.remove(0); } });
+        self.said(|all| { { let (text, media) = crate::files::apart(text); all.push(Said { id: id.clone(), to: to.into(), text, at: now(), got: Got::No, lost: None, media }); } if all.len() > 50 { all.remove(0); } });
         let sure = match outside::put(&account, to, &whole).await {
             Ok(s) => s,
             // The page puts the words back where they were typed.

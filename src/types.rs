@@ -141,7 +141,7 @@ pub enum AskStatus { Queued, Running, Done, Failed, Stopped }
 /// What the person wrote on the page to a session that is open elsewhere, until that session has read it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Said { pub id: String, pub to: String, pub text: String, pub at: u64, pub got: Got, /** Why it never will be. */ pub lost: Option<String> }
+pub struct Said { pub id: String, pub to: String, pub text: String, pub at: u64, pub got: Got, /** Why it never will be. */ pub lost: Option<String>, pub media: Vec<String> }
 /// How far a message has got. Only what is known is said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -406,7 +406,8 @@ impl Item {
     /// What was said to the session. `detail` is who said it when that was not the person.
     pub fn user(t: &str) -> Item {
         let (from, text) = crate::host::letters::unwrap(t).unwrap_or_else(|| (String::new(), t.into()));
-        Item { detail: from, ..Item::new(&crate::bridge::new_id(), ItemKind::User, &text) }
+        let (text, media) = crate::files::apart(&text);
+        Item { detail: from, media, ..Item::new(&crate::bridge::new_id(), ItemKind::User, &text) }
     }
     pub fn text(id: &str, t: &str) -> Item { Item::new(id, ItemKind::Text, t) }
     pub fn note(id: &str, t: &str) -> Item { Item::new(id, ItemKind::Note, t) }

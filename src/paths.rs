@@ -34,7 +34,7 @@ pub fn write_atomic(file: &Path, text: &str) -> Result<()> {
 
 /// Creates ~/.interline on first use. Files that the person has changed are never overwritten.
 pub fn ensure_home() -> Result<()> {
-    for d in ["", "accounts", "runs", "helpers", "backups"] { private_dir(&at(d))?; }
+    for d in ["", "accounts", "runs", "helpers", "backups", "attached"] { private_dir(&at(d))?; }
     for kind in ["roles", "pipelines"] {
         let dir = at(kind);
         if dir.read_dir().is_ok_and(|mut d| d.next().is_some()) { continue; }

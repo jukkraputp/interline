@@ -266,6 +266,10 @@ it('a session of AGY: asks, edits, stops, calls a helper, waits for its quota, a
   writeFileSync(join(own, 'out'), ''); const out = await api('POST', 'talks', { agent: 'agy', account: 'agy', folder: repo, text: 'x' }, at);
   await eventually(async () => /ล็อกอิน/.test((await api('GET', 'state', undefined, at)).talks.find((y) => y.id === out.id).error ?? ''), 'it says that it is signed out');
   rmSync(join(own, 'out')); await api('POST', `talks/${out.id}/send`, { text: 'again' }, at); await eventually(async () => (await api('GET', 'state', undefined, at)).talks.find((y) => y.id === out.id).needs === 'look', 'and works once signed in');
+  // A picture goes to it as one, when it says that it takes them.
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const { path } = await (await fetch(`http://127.0.0.1:${at}/api/files/attach?name=a.png`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: png })).json(), look = await api('POST', 'talks', { agent: 'agy', account: 'agy', folder: repo, text: 'look', mode: 'edit', files: [path] }, at);
+  const blocks = await eventually(async () => sent('session/prompt').find((m) => m.params.prompt[0].text.startsWith('look')), 'it is sent'); assert.deepEqual(blocks.params.prompt[1], { type: 'image', mimeType: 'image/png', data: png.toString('base64') }); await api('DELETE', `talks/${look.id}`, {}, at);
 });
 
 it('another account signed in on this computer: a session that is open goes on with it', async (t) => {
@@ -1855,6 +1859,35 @@ it('a session of Codex that was archived comes back when the person goes on with
     assert.ok((await api('GET', `talks/${id}`, null, at)).items.some((i) => i.text === 'put me away'), 'it can be read all the same');
     await api('POST', `talks/${id}/send`, { text: 'come back' }, at); await idle(id); const { items } = await api('GET', `talks/${id}`, null, at);
     assert.equal((await one(id)).error, null); assert.match(items.at(-1).text, /^turn/); assert.ok(items.some((i) => i.kind === 'note' && /archive/.test(i.text)));
+  } finally { await quit(p); }
+});
+
+it('pictures and other files go with a message, and are shown with it afterwards', async () => {
+  const own = { INTERLINE_HOME: join(mkdtempSync(join(base, 'clip-')), 'home') }; let [p, at] = await start(own);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const put = (name, body, type = 'application/octet-stream') => fetch(`http://127.0.0.1:${at}/api/files/attach?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': type }, body }), add = async (...a) => (await (await put(...a)).json()).path;
+  try {
+    // Only this page can put one here, and it stays in the one folder.
+    assert.equal((await put('a.png', png, 'text/plain')).status, 415); assert.equal((await put('empty.png', Buffer.alloc(0))).status, 400);
+    const shot = await add('../../ภาพ หน้าจอ.png', png), clip = await add('play test.mov', Buffer.from('not really a video')), fake = await add('fake.png', Buffer.from('<html>'));
+    for (const x of [shot, clip, fake]) assert.equal(dirname(x), realpathSync(join(own.INTERLINE_HOME, 'attached'))); assert.match(shot, /ภาพ-หน้าจอ\.png$/);
+    await assert.rejects(api('POST', 'talks', { agent: 'claude', folder: repo, text: 'x', files: ['/etc/hostname'] }, at), /ไฟล์ที่แนบ/);
+    await api('PUT', 'accounts/claude', { billing: 'api' }, at);
+    // Either CLI may write the picture anew on its way.
+    models.brain = (c) => ({ text: `saw ${c.body.split(/"media_type":"image\/|data:image\//).length - 1}` });
+    const one = async (id) => (await api('GET', 'state', null, at)).talks.find((x) => x.id === id), idle = (id) => eventually(async () => (await one(id)).state === 'idle', 'done'), said = async (id) => (await api('GET', `talks/${id}`, null, at)).items.filter((i) => i.kind === 'user').map((i) => [i.text, i.media ?? []]), ids = {};
+    for (const agent of ['claude', 'codex']) {
+      const { id } = await api('POST', 'talks', { agent, folder: repo, text: 'what is this', mode: 'edit', files: [shot, fake] }, at); ids[agent] = id; await idle(id); assert.equal((await one(id)).error, null);
+      assert.match((await api('GET', `talks/${id}`, null, at)).items.at(-1).text, /^saw [1-9]/, `${agent} hands the picture to its model`);
+      const got = models.calls.findLast((c) => c.cli === agent).body; assert.ok(got.includes(fake) && !got.includes(Buffer.from('<html>').toString('base64')), 'what is no picture goes as a path');
+      await api('POST', `talks/${id}/send`, { text: '', files: [clip] }, at); await idle(id); assert.ok(models.calls.findLast((c) => c.cli === agent).body.includes(clip));
+      assert.deepEqual(await said(id), [['what is this', [shot, fake]], ['', [clip]]], agent); assert.equal((await one(id)).title.includes('Attached'), false);
+    }
+    await assert.rejects(api('POST', `talks/${ids.codex}/send`, { text: ' ', files: [] }, at), /ยังไม่ได้พิมพ์/);
+    // Read back from what each CLI keeps.
+    await quit(p); [p, at] = await start(own);
+    for (const agent of ['claude', 'codex']) assert.deepEqual(await said(ids[agent]), [['what is this', [shot, fake]], ['', [clip]]], `${agent}, from its record`);
+    assert.equal((await fetch(`http://127.0.0.1:${at}/api/files/media?path=${encodeURIComponent(shot)}`)).headers.get('content-type'), 'image/png');
   } finally { await quit(p); }
 });
 

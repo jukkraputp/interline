@@ -93,6 +93,8 @@ pub struct Answer {
     #[serde(default)] pub always: bool,
     /// Said with a no: what to do instead.
     #[serde(default)] pub note: String,
+    /// What goes with it, as files that were attached here.
+    #[serde(default)] pub files: Vec<String>,
     /// Question to chosen answers.
     #[serde(default)] pub answers: HashMap<String, Vec<String>>,
     /// With a yes to a plan: how to go on.
@@ -126,7 +128,7 @@ impl Live { fn new(talk: Talk, items: Option<VecDeque<Item>>) -> Live { Live { t
 pub struct Hosts { bridge: Arc<Bridge>, all: Mutex<HashMap<String, Live>> }
 
 #[derive(Deserialize)]
-pub struct NewTalk { pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub mode: Mode, #[serde(default)] pub model: Option<String>, #[serde(default)] pub effort: Option<String>, #[serde(default)] pub helpers: Option<Vec<String>>, #[serde(default)] pub parent: Option<String> }
+pub struct NewTalk { pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub files: Vec<String>, #[serde(default)] pub mode: Mode, #[serde(default)] pub model: Option<String>, #[serde(default)] pub effort: Option<String>, #[serde(default)] pub helpers: Option<Vec<String>>, #[serde(default)] pub parent: Option<String> }
 
 /// Where sessions that were given no folder work, each in one of its own. The page knows it by this name.
 const NO_FOLDER: &str = "no-folder";
@@ -185,7 +187,8 @@ impl Hosts {
     }
 
     pub async fn start(self: &Arc<Self>, n: NewTalk) -> Result<String> {
-        if n.text.trim().is_empty() { return Err(user("พิมพ์สิ่งที่อยากให้ทำก่อน")); }
+        let text = crate::files::with(&n.text, &n.files)?;
+        if text.is_empty() { return Err(user("พิมพ์สิ่งที่อยากให้ทำก่อน")); }
         // Without a folder it gets an empty one of its own, so that it starts among nobody's files.
         let place = if n.folder.is_empty() { at(NO_FOLDER).join(new_id()) } else { PathBuf::from(&n.folder) };
         if !n.folder.is_empty() && !place.is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", n.folder))); }
@@ -195,10 +198,10 @@ impl Hosts {
         if n.folder.is_empty() { std::fs::create_dir_all(&place)?; }
         let folder = place.canonicalize()?;
         let helpers = n.helpers.clone();
-        let id = self.add(&account, &folder.to_string_lossy(), &n.text, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty()), n.effort.filter(|e| !e.trim().is_empty())), None);
+        let id = self.add(&account, &folder.to_string_lossy(), if n.text.trim().is_empty() { "ไฟล์แนบ" } else { &n.text }, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty()), n.effort.filter(|e| !e.trim().is_empty())), None);
         if !n.folder.is_empty() { for f in [n.folder.as_str(), &folder.to_string_lossy()] { habits::note(f, account.agent, &account.id, &helpers); } }
         if n.parent.is_some() { self.put_under(&id, n.parent)?; }
-        self.send(&id, n.text)?;
+        self.send(&id, text)?;
         Ok(id)
     }
     /// Goes on from a session that is open somewhere else, as a copy. The other one is not touched.
@@ -288,7 +291,8 @@ impl Hosts {
         if self.get(id)?.needs.is_some_and(|n| all || n == Needs::Look) { self.change(id, |t| { t.needs = None; if all { t.full = None; } }); self.save(); }
         Ok(())
     }
-    pub fn answer(self: &Arc<Self>, id: &str, a: Answer) -> Result<()> {
+    pub fn answer(self: &Arc<Self>, id: &str, mut a: Answer) -> Result<()> {
+        a.note = crate::files::with(&a.note, &a.files)?;
         if !self.get(id)?.pending.iter().any(|p| p.id == a.id) { return Err(user("คำขอนี้ตอบไปแล้ว หรือไม่ต้องตอบแล้ว")); }
         if !a.note.trim().is_empty() { self.item(id, Item::user(a.note.trim())); }
         self.change(id, |t| { t.pending.retain(|p| p.id != a.id); if t.pending.is_empty() { t.state = TalkState::Working; }

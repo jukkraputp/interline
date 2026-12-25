@@ -15,7 +15,8 @@ import { api, useApp, useTalk, usePlace } from './api.ts';
 import { NEEDS, clock, standing } from './turn.ts';
 import { keepDraft, useDraft } from './draft.ts';
 import { back, level, newLine, outgoing, shown as points, space, toggle, type Edit } from './list.ts';
-import { Folder, Place, Shots, picture } from './Files.tsx';
+import { Folder, Place, Shots, picture, type Found } from './Files.tsx';
+import { AttachButton, Tray, pasted, realName, useAttached, type Attached } from './Attach.tsx';
 import { Side, SideButton, useSide } from './Side.tsx';
 import { Action, Diff, Linked, Markdown, Field, Popover, base, cliName, gist, ram, took } from './bits.tsx';
 
@@ -146,8 +147,8 @@ export function NativePage({ id }: { id: string }) {
   const show = () => api<{ exact: boolean }>('POST', `sessions/${id}/show`, {}).then((r) => { if (!r.exact) toast(`เปิด ${s.app} แล้ว หา session ชื่อ "${s.name ?? s.asked ?? base(s.folder)}"`); }, fail);
   // A request can only be answered where it stands, and so can any question of Claude Code's. What Codex asked at the end of a turn is answered by the next message.
   const there = s.state === 'waiting' || (s.agent === 'claude' && standing(s) === 'waiting');
-  const [text, setText] = useDraft(id);
-  const send = () => { const t = text.trim(); if (!t) return; setText(''); api('POST', `sessions/${id}/send`, { text: outgoing(t) }).catch((e) => { setText(t); fail(e); }); };
+  const [text, setText] = useDraft(id), files = useAttached(id);
+  const send = () => { const t = text.trim(); if (files.busy) { toast('รอไฟล์แนบเสร็จก่อน'); return; } if (!t && !files.any) return; const with_ = files.paths(), back = files.take(); setText(''); api('POST', `sessions/${id}/send`, { text: outgoing(t), files: with_ }).catch((e) => { setText(t); back(); fail(e); }); };
   const unread = state.said.filter((m) => m.to === id), left = unread.length;
   // Once it is read it stands in the record.
   useEffect(() => setTick((x) => x + 1), [left]);
@@ -155,17 +156,19 @@ export function NativePage({ id }: { id: string }) {
   return (
     <main className={`session${side ? ' with-side' : ''}`}>
       <Head id={id} agent={s.agent} account={s.account} title={s.name ?? s.asked ?? 'session ใหม่'} folder={s.folder} state={n ? standing(s) : 'idle'} jobs={n ? running(s.jobs) : 0}><SideButton side={sides} /></Head>
-      <Conversation native={id} agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} unread={unread.map((m) => <Unread key={m.id} m={m} s={s} open={!!n} again={() => fork(m.text)} />)} trouble={null} mark={undefined} dock={<>
+      <Conversation native={id} agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} unread={unread.map((m) => <Unread key={m.id} m={m} s={s} open={!!n} again={() => fork(m.text + (m.media.length ? `\n\n${m.media.join('\n')}` : ''))} />)} trouble={null} mark={undefined} dock={<>
         {n && <Jobs jobs={s.jobs} helpers={helpers} agent={s.agent} />}
         {n && s.state === 'idle' && s.needs && <Left why={s.needs} done={() => api('POST', `sessions/${id}/seen`, {}).catch(fail)} />}
         {!n ? <div className="outside"><Eye aria-hidden="true" /><p>session นี้ปิดไปแล้ว</p></div> : <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
-          <Words bare agent={s.agent} account={s.account} folder={s.folder} value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={working ? 'สั่งต่อ จะเข้าคิวรอจนว่าง' : 'สั่งต่อ'} />
+          <Tray a={files} />
+          <Words files={files} bare agent={s.agent} account={s.account} folder={s.folder} value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={working ? 'สั่งต่อ จะเข้าคิวรอจนว่าง' : 'สั่งต่อ'} />
           <div className="row">
             <div className="row tools">
+              <AttachButton a={files} />
               {n.app === 'Interline' ? <small className="where">{s.state === 'waiting' ? `ถ้าขออนุญาตอยู่ ให้ตอบใน${appOf(s.agent)} ที่ต่อรีโมต` : 'เปิดผ่านรีโมต'}</small> : n.app ? <Action className={there ? 'ask' : 'quiet'} run={show}><AppWindow aria-hidden="true" />{there ? 'ไปตอบใน' : 'เปิดอยู่ใน'} {n.app}</Action> : <small className="where">เปิดอยู่ใน terminal หรือแอพอื่น</small>}
               <Action className="quiet" run={() => fork()}>แยกมาทำต่อที่นี่</Action>
             </div>
-            <button className="primary send" disabled={!text.trim()} aria-label="ส่ง"><ArrowUp aria-hidden="true" /></button>
+            <button className="primary send" disabled={(!text.trim() && !files.any) || files.busy} aria-label="ส่ง"><ArrowUp aria-hidden="true" /></button>
           </div>
           {s.agent === 'claude' && text.trim() && <small className="aside">Claude Code นับเป็นข้อความจากโปรแกรมอื่น จึงใช้อนุมัติแทนคุณไม่ได้ ถ้ามันขออนุญาตอยู่ ให้ไปตอบในแอพ</small>}
         </form>}
@@ -179,6 +182,12 @@ const SHORT: Record<Agent, string> = { claude: 'Claude', codex: 'Codex', agy: 'A
 type Block = { kind: 'one'; item: Item } | { kind: 'steps'; items: Item[] } | { kind: 'ask'; item: Item; ask: Ask | undefined };
 /** Whether the person spoke last, so that what follows begins the agent's side. */
 const said = (b: Block | undefined) => !b || (b.kind === 'one' && b.item.kind === 'user');
+/** The files that the person sent along. */
+function Sent({ files }: { files: string[] }) {
+  const kind = (p: string): Found['kind'] => (/\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(p) ? 'image' : /\.(mp4|m4v|webm|mov|ogv)$/i.test(p) ? 'video' : 'other');
+  const all = files.map((path): Found => ({ path, kind: kind(path), size: 0, title: realName(path) }));
+  return <div className="sent"><Shots files={all.filter((f) => f.kind !== 'other')} />{all.filter((f) => f.kind === 'other').map((f) => <span key={f.path} className="sheet"><FileText aria-hidden="true" /><Place name={f.path}>{f.title}</Place></span>)}</div>;
+}
 /** A message that the session has not read yet, and why, as far as that can be told. */
 function Unread({ m, s, open, again }: { m: Said; s: Native; open: boolean; again: () => Promise<unknown> }) {
   const { fail } = useApp(), [, beat] = useState(0);
@@ -187,7 +196,7 @@ function Unread({ m, s, open, again }: { m: Said; s: Native; open: boolean; agai
   // A session that is free reads at once. One that does not has most likely stopped answering.
   const hangs = !lost && long && (m.got === 'unsure' || s.state === 'idle');
   const say = lost ? 'ไม่ถึง session ปิดไปก่อนอ่าน' : m.got === 'no' ? 'กำลังส่ง' : s.state === 'waiting' ? `ยังไม่อ่าน ต้องตอบเรื่องที่ขออนุญาตก่อน${s.app === 'Interline' ? ` ใน${appOf(s.agent)} ที่ต่อรีโมต` : s.app ? ` ใน ${s.app}` : ''}` : hangs ? 'ยังไม่อ่าน session นี้อาจค้าง' : m.got === 'unsure' ? 'ไม่แน่ใจว่าถึงไหม กำลังรอดูว่าอ่านหรือยัง' : s.state === 'working' ? `ยังไม่อ่าน จะอ่านเมื่อทำ${s.agent === 'claude' ? 'ขั้น' : 'งาน'}นี้เสร็จ` : 'ส่งแล้ว รออ่าน';
-  return <li className="mine"><i className="node" /><p className="said unread"><span className="sr">คุณ: </span><Linked text={points(m.text)} /></p>
+  return <li className="mine"><i className="node" /><p className="said unread" hidden={!m.text}><span className="sr">คุณ: </span><Linked text={points(m.text)} /></p><Sent files={m.media} />
     <p className="fate" role="status"><small className={lost ? 'bad' : ''}>{say}{long && !lost && `, ส่งมาแล้ว ${took(m.at, Date.now())}`}</small>{(lost || long) && <><Action className="quiet" run={again}>แยกไปทำต่อที่นี่พร้อมข้อความนี้</Action><Action className="quiet" run={() => api('DELETE', `said/${m.id}`, {}).catch(fail)}>ซ่อน</Action></>}</p></li>;
 }
 function Conversation({ held, unread, agent, account, folder, items, words, error, busy, waits, trouble, mark, dock, live, native }: { /** What keeps it, when something does, and the way out. */ held?: { snag: string | null; quiet: number | null; again: () => Promise<unknown> } | undefined; unread?: ReactNode[]; live?: boolean; /** The id its CLI knows it by. */ native?: string | null; agent: Agent; account: string; folder: string; items: Item[] | null; words: string; error: string; busy: boolean; waits: boolean; trouble: string | null; mark: string | undefined; dock: ReactNode }) {
@@ -225,7 +234,7 @@ function Conversation({ held, unread, agent, account, folder, items, words, erro
       <ol className={`talk c-${agent}${busy ? ' on' : ''}`}>
         {blocks.map((b, n) => { const mine = b.kind === 'one' && b.item.kind === 'user', opens = !mine && b.kind !== 'ask' && (said(blocks[n - 1]) || blocks[n - 1]?.kind === 'ask'); return b.kind === 'steps' ? <li key={b.items[0]!.id} className={opens ? 'opens' : ''}>{opens && by}<Steps items={b.items} folder={folder} waits={waits} /></li>
           : b.kind === 'ask' ? <Branch key={b.item.id} item={b.item} ask={b.ask} me={agent} />
-          : <li key={b.item.id} className={mine ? 'mine' : opens ? 'opens' : ''}>{mine ? <i className="node" /> : opens && by}{b.item.kind === 'user' ? <>{b.item.detail && <p className="sent-by">จาก {b.item.detail.replace(' in ', ' ใน ')} ไม่ใช่คุณ</p>}<p className={b.item.detail ? 'said theirs' : 'said'}>{!b.item.detail && <span className="sr">คุณ: </span>}<Linked text={points(b.item.text)} /></p></> : b.item.kind === 'note' ? <p className="note"><Linked text={b.item.text} /></p> : <Markdown text={b.item.text} files />}</li>; })}
+          : <li key={b.item.id} className={mine ? 'mine' : opens ? 'opens' : ''}>{mine ? <i className="node" /> : opens && by}{b.item.kind === 'user' ? <>{b.item.detail && <p className="sent-by">จาก {b.item.detail.replace(' in ', ' ใน ')} ไม่ใช่คุณ</p>}<p className={b.item.detail ? 'said theirs' : 'said'} hidden={!b.item.text}>{!b.item.detail && <span className="sr">คุณ: </span>}{b.item.text ? <Linked text={points(b.item.text)} /> : <span className="sr">ไฟล์แนบ</span>}</p>{b.item.media && <Sent files={b.item.media} />}</> : b.item.kind === 'note' ? <p className="note"><Linked text={b.item.text} /></p> : <Markdown text={b.item.text} files />}</li>; })}
         {words && <li className={fresh ? 'opens' : ''}>{fresh && by}<Markdown text={words} /></li>}
         {now && <Now say={now} first={!words && said(blocks.at(-1))} since={live ? items?.findLast((i) => i.kind === 'user')?.at : undefined} mark={`${items?.length}${words.length}`} />}
         {busy && (held?.quiet || held?.snag) && <Stuck {...held} agent={agent} />}
@@ -325,9 +334,9 @@ function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent
 }
 
 function Dock({ talk }: { talk: Talk }) {
-  const { state, fail } = useApp(), goesOn = talk.goOn ?? state.settings.goOn;
+  const { state, fail, toast } = useApp(), goesOn = talk.goOn ?? state.settings.goOn;
   const goOn = (on: boolean) => api('PUT', `talks/${talk.id}/go-on`, { on }).catch(fail);
-  const [text, setText] = useDraft(talk.id);
+  const [text, setText] = useDraft(talk.id), files = useAttached(talk.id);
   const p = talk.pending[0], busy = talk.state !== 'idle';
   const answer = (more: object) => api('POST', `talks/${talk.id}/answer`, { id: p!.id, ...more }).catch(fail);
   const think = (effort: string | null) => api('PUT', `talks/${talk.id}/effort`, { effort });
@@ -335,10 +344,12 @@ function Dock({ talk }: { talk: Talk }) {
   useEffect(() => { if (!busy) return; const f = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) void stop(); }; addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, [busy, talk.id]);
   const send = () => {
     const t = text.trim();
-    if (!t) return;
+    if (files.busy) { toast('รอไฟล์แนบเสร็จก่อน'); return; }
+    if (!t && !files.any) return;
+    const with_ = files.paths(), back = files.take();
     setText('');
     // Words typed over a request are the answer to it: no, and this instead.
-    (p ? api('POST', `talks/${talk.id}/answer`, { id: p.id, yes: false, note: outgoing(t) }) : api('POST', `talks/${talk.id}/send`, { text: outgoing(t) })).catch((e) => { setText(t); fail(e); });
+    (p ? api('POST', `talks/${talk.id}/answer`, { id: p.id, yes: false, note: outgoing(t), files: with_ }) : api('POST', `talks/${talk.id}/send`, { text: outgoing(t), files: with_ })).catch((e) => { setText(t); back(); fail(e); });
   };
   return <>
     {talk.full && !busy ? <Quota at={talk.full} on={goesOn} set={goOn} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />
@@ -346,15 +357,17 @@ function Dock({ talk }: { talk: Talk }) {
     {!busy && !talk.full && talk.needs && talk.needs !== 'look' && <Left why={talk.needs} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />}
     {p && <Decide key={p.id} p={p} talk={talk} more={talk.pending.length - 1} answer={answer} />}
     <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
-      <Words up agent={talk.agent} account={talk.account} folder={talk.folder} guess={!busy && !p ? talk.suggestion : null} value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={p ? (p.kind === 'plan' ? 'บอกว่าอยากให้ปรับแผนตรงไหน' : p.kind === 'question' ? 'หรือไม่ตอบ แล้วบอกอย่างอื่นแทน' : 'ไม่อนุญาต และบอกว่าให้ทำอะไรแทน') : busy ? 'บอกเพิ่มระหว่างที่ทำอยู่' : talk.forkFrom ? 'บอกว่าจะให้ทำอะไรต่อจากบทสนทนานี้' : 'สั่งต่อ'} />
+      <Tray a={files} />
+      <Words files={files} up agent={talk.agent} account={talk.account} folder={talk.folder} guess={!busy && !p ? talk.suggestion : null} value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={p ? (p.kind === 'plan' ? 'บอกว่าอยากให้ปรับแผนตรงไหน' : p.kind === 'question' ? 'หรือไม่ตอบ แล้วบอกอย่างอื่นแทน' : 'ไม่อนุญาต และบอกว่าให้ทำอะไรแทน') : busy ? 'บอกเพิ่มระหว่างที่ทำอยู่' : talk.forkFrom ? 'บอกว่าจะให้ทำอะไรต่อจากบทสนทนานี้' : 'สั่งต่อ'} />
       <div className="row">
         <div className="row tools">
+        <AttachButton a={files} />
         <ModePick value={talk.mode} onPick={(mode) => { void api('PUT', `talks/${talk.id}/mode`, { mode }).catch(fail); }} />
         <ModelPick up account={talk.account} value={talk.model} using={talk.using} effort={talk.effort} usingEffort={talk.usingEffort} onPick={(m, e) => { if (m) void api('PUT', `talks/${talk.id}/model`, { model: m }).then(() => (e === talk.effort ? undefined : think(e))).catch(fail); }} onEffort={(e) => void think(e).catch(fail)} />
         <AccountPick up about={{ id: talk.id, text: talk.about, recent: talk.recent, write: (text) => { void api('PUT', `talks/${talk.id}/about`, { text }).catch(fail); } }} agent={talk.agent} own={talk.account} helpers={talk.helpers} onHelpers={(helpers) => { void api('PUT', `talks/${talk.id}/helpers`, { helpers }).catch(fail); }} />
         </div>
         {busy && <Action run={stop}><Square aria-hidden="true" />หยุด <kbd>Esc</kbd></Action>}
-        <button className="primary send" disabled={!text.trim()} aria-label="ส่ง"><ArrowUp aria-hidden="true" /></button>
+        <button className="primary send" disabled={(!text.trim() && !files.any) || files.busy} aria-label="ส่ง"><ArrowUp aria-hidden="true" /></button>
       </div>
     </form>
   </>;
@@ -375,7 +388,7 @@ function Left({ why, done }: { why: Needs; done: () => Promise<unknown> }) {
 /** Some are described at length, for the model. The first sentence says what one is. */
 const first = (s: string) => /^[\s\S]*?[.!?。](?=\s|$)/.exec(s)?.[0].replace(/\.$/, '') ?? s;
 const KINDS: Record<Call['kind'], string> = { skill: 'Skill และคำสั่งของคุณ', agent: 'Agent', command: 'คำสั่งของ CLI' };
-export function Words({ value, onChange, onSend, label, placeholder, rows = 1, guess, agent, account, folder, up, bare: words }: { /** Only words go through, no calls. */ bare?: boolean; /** Whose commands, skills and agents can be called, and from which folder. */ agent: Agent; account: string | undefined; folder: string; up?: boolean; /** What the person may want to say. Tab takes it over. */ guess?: string | null | undefined; value: string; onChange: (s: string) => void; onSend: () => void; label: string; placeholder: string; rows?: number }) {
+export function Words({ files, value, onChange, onSend, label, placeholder, rows = 1, guess, agent, account, folder, up, bare: words }: { /** Where a pasted file goes. */ files?: Attached; /** Only words go through, no calls. */ bare?: boolean; /** Whose commands, skills and agents can be called, and from which folder. */ agent: Agent; account: string | undefined; folder: string; up?: boolean; /** What the person may want to say. Tab takes it over. */ guess?: string | null | undefined; value: string; onChange: (s: string) => void; onSend: () => void; label: string; placeholder: string; rows?: number }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const [not, setNot] = useState<string | null>(null), offer = !value && guess && guess !== not ? guess : null;
   const [caret, setCaret] = useState(value.length), [shut, setShut] = useState(''), [at, setAt] = useState(0);
@@ -418,7 +431,7 @@ export function Words({ value, onChange, onSend, label, placeholder, rows = 1, g
     if (done) e.preventDefault();
   };
   return <div className={`words-box${offer ? ' offers' : ''}`}>
-    <textarea ref={box} autoFocus rows={rows} value={value} aria-label={label} placeholder={offer ?? placeholder} onChange={(e) => { setCaret(e.target.selectionStart); onChange(e.target.value); }} onSelect={(e) => setCaret(e.currentTarget.selectionStart)} onKeyDown={press}
+    <textarea ref={box} autoFocus rows={rows} value={value} aria-label={label} placeholder={offer ?? placeholder} onChange={(e) => { setCaret(e.target.selectionStart); onChange(e.target.value); }} onSelect={(e) => setCaret(e.currentTarget.selectionStart)} onKeyDown={press} onPaste={(e) => { const f = files ? pasted(e.clipboardData) : []; if (f.length) { e.preventDefault(); files!.add(f); } }}
       role="combobox" aria-expanded={calling} aria-controls={menu} aria-autocomplete="list" aria-activedescendant={calling && pick ? `${menu}-${found.indexOf(pick)}` : undefined} />
     {calling && <div className={`pop calls${up ? ' up' : ''}`} id={menu} role="listbox" aria-label="เรียกใช้" ref={rolls}>
       {!list && <p className={error ? 'bad' : 'muted'} role="status">{error || `กำลังถาม ${cliName(agent)} ว่ามีอะไรให้เรียกบ้าง`}</p>}

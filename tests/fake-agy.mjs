@@ -69,7 +69,7 @@ createInterface({ input: process.stdin }).on('line', async (l) => {
   const file = () => join(at, session), told = () => readFileSync(file(), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   const menu = () => update({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'usage', description: 'Show usage' }, { name: 'ship', description: 'Ship it', input: { hint: 'where to' } }] });
   switch (m.method) {
-    case 'initialize': return ok({ protocolVersion: 1, agentInfo: { name: 'agy', title: 'Antigravity ACP Server', version: '1.6.0' }, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, close: {} } }, authMethods: [] });
+    case 'initialize': return ok({ protocolVersion: 1, agentInfo: { name: 'agy', title: 'Antigravity ACP Server', version: '1.6.0' }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { resume: {}, close: {} } }, authMethods: [] });
     case 'session/new': if (existsSync(join(at, 'out'))) return no(-32000, 'Authentication required'); session = `s-${process.pid}`; cwd = p.cwd; servers = p.mcpServers; writeFileSync(file(), JSON.stringify(cwd) + '\n'); ok({ sessionId: session, modes: modes(), configOptions: options() }); return menu();
     case 'session/close': return ok({});
     case 'session/load': session = p.sessionId; again = true; for (const x of told().slice(1)) update(x); return ok({ modes: modes(), configOptions: options() });

@@ -136,7 +136,7 @@ struct Acp {
     account: Account, talk: String, folder: String, native: Option<String>,
     next: u64, sent: HashMap<u64, Sent>, session: Option<String>,
     /// What it says it can be set to, and what it still has to be set to before the next message goes out.
-    modes: Value, options: Value, mode: Option<Mode>, wants: (Option<Mode>, Option<String>, Option<String>), setting: bool,
+    modes: Value, options: Value, mode: Option<Mode>, wants: (Option<Mode>, Option<String>, Option<String>), setting: bool, /** It takes pictures. */ sees: bool,
     queue: VecDeque<String>, turns: usize, stopped: bool, why: Option<String>, full: Option<u64>,
     asked: HashMap<String, (Value, Value)>, told: Told,
     /// What came of something the person did, and that it cannot go on.
@@ -147,7 +147,7 @@ pub fn open(a: &Account, t: &Talk) -> (Command, Box<dyn Driver>) {
     let mut c = proc::command(bin(a.agent), Path::new(&t.folder), &env_for(a));
     c.arg("acp");
     (c, Box::new(Acp { account: a.clone(), talk: t.id.clone(), folder: t.folder.clone(), native: t.native.clone(), next: 0, sent: HashMap::new(), session: None, modes: Value::Null, options: Value::Null, mode: None,
-        wants: (Some(t.mode), t.model.clone(), t.effort.clone()), setting: false, queue: VecDeque::new(), turns: 0, stopped: false, why: None, full: None, asked: HashMap::new(), told: Told::new(&t.folder, false), late: vec![], gone: false }))
+        wants: (Some(t.mode), t.model.clone(), t.effort.clone()), setting: false, sees: false, queue: VecDeque::new(), turns: 0, stopped: false, why: None, full: None, asked: HashMap::new(), told: Told::new(&t.folder, false), late: vec![], gone: false }))
 }
 pub fn hello() -> Value { json!({ "protocolVersion": 1, "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false }, "clientInfo": { "name": "interline", "title": "Interline", "version": env!("CARGO_PKG_VERSION") } }) }
 /// An error in the CLI's words, or in ours where the person has to do something about it.
@@ -218,8 +218,10 @@ impl Acp {
     fn go(&mut self, say: &Say) {
         let Some(session) = self.session.clone().filter(|_| !self.setting && !self.queue.is_empty()) else { return };
         let t = self.queue.drain(..).collect::<Vec<_>>().join("\n\n");
+        let mut prompt = vec![json!({ "type": "text", "text": t })];
+        if self.sees { prompt.extend(crate::files::pictures_in(&t).iter().map(|(_, kind, b)| json!({ "type": "image", "mimeType": kind, "data": crate::files::encode(b) }))); }
         self.turns += 1;
-        self.call(Sent::Prompt, "session/prompt", &json!({ "sessionId": session, "prompt": [{ "type": "text", "text": t }] }), say);
+        self.call(Sent::Prompt, "session/prompt", &json!({ "sessionId": session, "prompt": prompt }), say);
     }
     fn answered(&mut self, what: Sent, m: &mut Value, say: &Say) -> Vec<Change> {
         let failed = (!m["error"].is_null()).then(|| failure(&m["error"]));
@@ -228,6 +230,7 @@ impl Acp {
             Sent::Hello => {
                 if let Some(e) = failed { return self.lost(e); }
                 if r["protocolVersion"] != 1 { return self.lost(format!("AGY ใช้ ACP รุ่น {} ซึ่ง Interline ยังไม่รู้จัก", r["protocolVersion"])); }
+                self.sees = r["agentCapabilities"]["promptCapabilities"]["image"] == true;
                 let mut env = vec![json!({ "name": "INTERLINE_TALK", "value": self.talk })];
                 if let Ok(h) = std::env::var("INTERLINE_HOME") { env.push(json!({ "name": "INTERLINE_HOME", "value": h })); }
                 let ours = bridge_command(&self.account);

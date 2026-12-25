@@ -9,6 +9,7 @@ import { ModePick, Words } from './Session.tsx';
 import type { Row } from './Shell.tsx';
 import { Board } from './Board.tsx';
 import { useDraft } from './draft.ts';
+import { AttachButton, Tray, useAttached } from './Attach.tsx';
 import { LimitWarning } from './Limits.tsx';
 import { outgoing } from './list.ts';
 
@@ -34,10 +35,10 @@ export function Home({ statuses, under, rows, onShown }: { statuses: Record<stri
   );
 }
 function Start({ statuses, under, docked, onWriting }: { statuses: Record<string, AccountStatus>; /** The session that the new one is to be a part of. */ under: string; /** At the foot of the page, under the map. */ docked?: boolean; onWriting?: (on: boolean) => void }) {
-  const { state, fail } = useApp(), parent = state.talks.find((t) => t.id === under);
+  const { state, fail, toast } = useApp(), parent = state.talks.find((t) => t.id === under);
   // A part of another one begins where that one works, and in the same way.
   const was = useRef<Partial<Last>>(parent ? { ...last(), agent: parent.agent, folder: homeless(parent.folder) ? NONE : parent.folder, how: parent.mode } : last()).current;
-  const [text, setText] = useDraft('new');
+  const [text, setText] = useDraft('new'), files = useAttached('new');
   const [agent, setAgent] = useState<Agent>(was.agent && state.accounts.some((a) => a.agent === was.agent) ? was.agent : 'claude');
   const [folder, setFolder] = useState(was.folder || (state.projects[0]?.path ?? state.sessions[0]?.folder ?? NONE));
   const [mode, setMode] = useState<Mode>(was.how ?? 'auto');
@@ -54,12 +55,13 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
   const picked = models[agent] ?? null, model = picked && list && !list.some((m) => m.id === picked) ? null : picked, effort = kept(list, model, efforts[agent] ?? null);
   const s = used && statuses[used.id], out = s && !s.loggedIn;
   const go = async () => {
-    if (!text.trim() || busy) return;
+    if (files.busy) { toast('รอไฟล์แนบเสร็จก่อน'); return; }
+    if ((!text.trim() && !files.any) || busy) return;
     setBusy(true);
     if (!parent) try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, how: mode, models, efforts, accounts: { ...was.accounts, ...(used ? { [agent]: used.id } : {}) } })); } catch { /* the choice is only a convenience */ }
-    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder: folder === NONE ? '' : folder, text: outgoing(text), mode, model, effort, helpers, parent: parent?.id ?? null }); setText(''); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
+    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder: folder === NONE ? '' : folder, text: outgoing(text), files: files.paths(), mode, model, effort, helpers, parent: parent?.id ?? null }); setText(''); files.take(); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
   };
-  const writing = !!text.trim();
+  const writing = !!text.trim() || files.any;
   useEffect(() => onWriting?.(writing), [writing]);
   const bare = (['claude', 'codex'] as Agent[]).filter((g) => { const all = state.accounts.filter((a) => a.agent === g && statuses[a.id]); return all.length > 0 && !all.some((a) => statuses[a.id]!.bridge); });
   const hints = <>
@@ -76,14 +78,16 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
           <Picker up={!!docked} folder={folder} onPick={(f) => { setFolder(f); if (state.habits[f]) { setAccount(''); setHelpers(undefined); } }} />
           <AccountPick up={!!docked} agent={agent} own={used?.id} helpers={helpers} onOwn={setAccount} onHelpers={setHelpers} note={habit && !account && chosen === undefined && habit.accounts[agent] === used?.id ? 'ตามที่ใช้กับโฟลเดอร์นี้ครั้งก่อน' : ''} />
         </div>
-        <Words up={!!docked} agent={agent} account={used?.id} folder={folder === NONE ? '' : folder} value={text} onChange={setText} onSend={() => void go()} rows={docked ? 1 : 3} label="งานที่จะให้ทำ" placeholder={`ให้ ${cliName(agent)} ทำอะไร`} />
+        <Tray a={files} />
+        <Words files={files} up={!!docked} agent={agent} account={used?.id} folder={folder === NONE ? '' : folder} value={text} onChange={setText} onSend={() => void go()} rows={docked ? 1 : 3} label="งานที่จะให้ทำ" placeholder={`ให้ ${cliName(agent)} ทำอะไร`} />
         <div className="row">
           <div className="row tools">
+          <AttachButton a={files} />
           <span className="pair" role="radiogroup" aria-label="ใช้อะไร">{(['claude', 'codex', ...(state.accounts.some((a) => a.agent === 'agy') ? ['agy'] : [])] as Agent[]).map((a) => <label key={a}><input type="radio" name="agent" checked={agent === a} onChange={() => { setAgent(a); setAccount(''); }} /><i className={`bead c-${a}`} />{cliName(a)}</label>)}</span>
           <ModelPick up={!!docked} key={used?.id} account={used?.id} value={model} effort={effort} onPick={(m, e) => { setModels({ ...models, [agent]: m }); setEfforts({ ...efforts, [agent]: e }); }} onEffort={(e) => setEfforts({ ...efforts, [agent]: e })} />
           <ModePick value={mode} onPick={setMode} />
           </div>
-          <button className="primary send" disabled={!text.trim() || busy} aria-label="เริ่ม session"><ArrowUp aria-hidden="true" /></button>
+          <button className="primary send" disabled={(!text.trim() && !files.any) || files.busy || busy} aria-label="เริ่ม session"><ArrowUp aria-hidden="true" /></button>
         </div>
       </form>
       {!docked ? hints : writing && (mode === 'auto' || folder === NONE) && <div className="hints">{hints}</div>}

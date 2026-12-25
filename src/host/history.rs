@@ -129,7 +129,20 @@ fn codex_row(r: &Value) -> Vec<Change> {
     let words = || p["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
     let call = p["call_id"].as_str().unwrap_or_default();
     let item = match (p["type"].as_str().unwrap_or_default(), p["role"].as_str()) {
-        ("message", Some("user")) => { let t = words(); if typed(&t).is_none() { return vec![]; } Item { id: p["id"].as_str().map_or_else(|| format!("{at}.{}.u", r["ordinal"]), String::from), ..Item::user(t.trim()) } }
+        ("message", Some("user")) => {
+            // Codex writes each picture down between tags of its own, with the place it came from.
+            let (mut t, mut seen) = (vec![], vec![]);
+            for c in p["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()) {
+                if c.trim() == "</image>" { continue; }
+                if let Some(tag) = c.trim().strip_prefix("<image name=") { seen.extend(tag.split_once("path=\"").and_then(|(_, r)| r.split_once('"')).map(|(p, _)| p.to_string())); continue; }
+                t.push(c);
+            }
+            let t = t.join("\n");
+            if typed(&t).is_none() && seen.is_empty() { return vec![]; }
+            let mut i = Item::user(t.trim());
+            for p in seen { if !i.media.contains(&p) { i.media.push(p); } }
+            Item { id: p["id"].as_str().map_or_else(|| format!("{at}.{}.u", r["ordinal"]), String::from), ..i }
+        }
         ("message", Some("assistant")) => { let t = words(); if t.trim().is_empty() { return vec![]; } Item::text(p["id"].as_str().unwrap_or(&format!("{at}.{}.a", r["ordinal"])), &t) }
         ("function_call", _) => {
             let a: Value = p["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();

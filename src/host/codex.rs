@@ -59,7 +59,7 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
     (c, Box::new(Codex { nameless: t.naming == Some(Naming::Open), naming: None, ended: Value::Null, full: None, folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None, reviewing: false, last: String::new(), account: a.clone(), fresh, carried: false, fetched: false }))
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
-fn input(t: &str) -> Value { json!([{ "type": "text", "text": t, "text_elements": [] }]) }
+fn input(t: &str) -> Value { json!(std::iter::once(json!({ "type": "text", "text": t, "text_elements": [] })).chain(crate::files::pictures_in(t).iter().map(|(p, ..)| json!({ "type": "localImage", "path": p }))).collect::<Vec<_>>()) }
 
 fn subagent(thread: &str) -> Job { Job { can_stop: true, ..Job::new(thread, JobKind::Agent, "sub-agent", "") } }
 

@@ -243,6 +243,8 @@ Installing the bridge changes that CLI's settings: through `claude mcp add --sco
 
 ### Pictures, videos and files
 
+Files go with a message too: paste them, drop them anywhere on the page, or press the paper clip. Claude, Codex and AGY see pictures themselves. Pictures wider or higher than 2000 pixels, and HEIC ones where the browser can read them, are made to fit first. Videos, PDFs and other files are handed over as a path, and it is up to the agent what it can do with them: none of the CLIs watches a video, but it can take stills from one. A session that is open elsewhere gets the path of a picture as well. The files are copied into `~/.interline/attached`, for up to eight weeks or 2.3 GB, and one file can be up to 500 MB.
+
 Pictures and videos that an agent makes or names appear in the conversation, and so do pictures that a tool hands back. A picture opens large, a video plays in place. A path in an answer becomes a link once the file is there: it opens inside Interline at the line it names, with buttons for Cursor, VS Code, Windsurf or Zed when you have them, and for Finder.
 
 The page can only read files in the folders your sessions work in and in the folders for temporary files, plus pictures and videos elsewhere in your home folder that are not hidden. It never runs a file. Pictures from the internet are shown as links, since loading one tells its owner that you read the answer.

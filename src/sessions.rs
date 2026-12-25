@@ -206,7 +206,11 @@ pub fn called(s: &str) -> Option<String> {
     let name = part("command-name").filter(|n| n.starts_with('/'))?;
     Some(format!("{name} {}", part("command-args").unwrap_or_default()).trim_end().to_string())
 }
-pub fn typed(s: &str) -> Option<String> { let s = s.trim(); if let Some(c) = called(s).filter(|_| s.starts_with('<')) { return line(&c, 300); }
+pub fn typed(s: &str) -> Option<String> {
+    let (s, files) = crate::files::apart(s);
+    let s = s.trim();
+    if s.is_empty() && !files.is_empty() { return Some("ไฟล์แนบ".into()); }
+    if let Some(c) = called(s).filter(|_| s.starts_with('<')) { return line(&c, 300); }
     if s.starts_with('<') || s.starts_with("Caveat:") || s.starts_with("[Request interrupted") { None } else { line(s, 300) } }
 
 /// In a subagent's own record every row is marked as a side of another conversation.

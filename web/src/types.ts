@@ -179,7 +179,7 @@ export interface Errand { id: string; what: What['what']; account?: string; name
 export interface Limit { minutes: number; scope: string | null; used: number; resetsAt: number | null }
 export interface Reading { windows: Limit[]; note: string | null; at: number }
 /** What the person wrote to a session open elsewhere, until it has read it. */
-export interface Said { id: string; to: string; text: string; at: number; got: 'no' | 'handed' | 'yes' | 'unsure'; /** Why it never will be read. */ lost: string | null }
+export interface Said { id: string; to: string; text: string; at: number; got: 'no' | 'handed' | 'yes' | 'unsure'; /** Why it never will be read. */ lost: string | null; media: string[] }
 export type Push = { t: 'said'; said: Said[] } | { t: 'limits'; limits: Record<string, Reading> } | { t: 'errands'; errands: Errand[] } | { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'pins'; pins: string[]; order: string[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'improve'; improve: Improve } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
 
 /** A skill or an agent, as an account's CLI finds it. */

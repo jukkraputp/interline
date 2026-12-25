@@ -57,7 +57,7 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Text { source: String }
 #[derive(Deserialize)] struct NewAccount { agent: Agent, label: String, billing: Billing, #[serde(default)] local: Option<Local> }
 #[derive(Deserialize)] struct Auth { billing: Billing, #[serde(default)] var: Option<String> }
-#[derive(Deserialize)] struct Say { text: String }
+#[derive(Deserialize)] struct Say { text: String, #[serde(default)] files: Vec<String> }
 #[derive(Deserialize)] struct LookUp { folder: String, names: Vec<String> }
 #[derive(Deserialize)] struct OpenIt { path: String, with: String, #[serde(default)] line: Option<u32> }
 #[derive(Deserialize)] struct Fork { native: String }
@@ -81,7 +81,7 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Files { files: Vec<Taken> }
 #[derive(Deserialize)] struct Helpers { helpers: Option<Vec<String>> }
 #[derive(Deserialize)] struct At { path: String }
-#[derive(Deserialize)] struct Words { text: String }
+#[derive(Deserialize)] struct Words { text: String, #[serde(default)] files: Vec<String> }
 #[derive(Deserialize)] struct On { on: bool }
 #[derive(Deserialize)] struct Under { parent: Option<String> }
 #[derive(Deserialize)] struct Key { key: String }
@@ -125,7 +125,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/fork", post(|State(e): App, b: Bytes| async move { let f: Fork = body(&b)?; ok(json!({ "id": e.hosts.fork(&f.native)? })) }))
         .route("/api/talks/{id}", get(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.bring(&id).await?; let (items, words) = e.hosts.read(&id)?; ok(json!({ "items": items, "words": words })) })
             .delete(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.close(&id); done() }))
-        .route("/api/talks/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let text = body::<Say>(&b)?.text; e.hosts.bring(&id).await?; e.hosts.send(&id, text)?; done() }))
+        .route("/api/talks/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let s = body::<Say>(&b)?; let text = named::with(&s.text, &s.files)?; e.hosts.bring(&id).await?; e.hosts.send(&id, text)?; done() }))
         .route("/api/talks/{id}/again", post(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.again(&id).await?; done() }))
         .route("/api/talks/{id}/stop", post(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.stop(&id)?; done() }))
         .route("/api/talks/{id}/jobs/{job}/output", get(|State(e): App, Seg((id, job)): Seg<(String, String)>| async move { ok(json!({ "text": e.hosts.printed(&id, &job)? })) }))
@@ -149,13 +149,14 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/seen", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.seen(&id, body::<Look>(&b)?.all)?; done() }))
         .route("/api/sessions/{id}/seen", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.settle(&id); done() }))
         // What the person types here for a session that is open elsewhere.
-        .route("/api/sessions/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.say(&id, &body::<Words>(&b)?.text).await?; done() }))
+        .route("/api/sessions/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let w = body::<Words>(&b)?; e.bridge.say(&id, &named::with(&w.text, &w.files)?).await?; done() }))
         // Brings the window that it is open in to the front.
         .route("/api/sessions/{id}/show", post(|State(e): App, Seg(id): Seg<String>| async move { let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?; ok(json!({ "exact": crate::front::show(&n).await? })) }))
         // Files that a conversation names.
         .route("/api/files/look", post(|State(e): App, b: Bytes| async move { let w: LookUp = body(&b)?; let all = at_work(&e); ok(tokio::task::spawn_blocking(move || w.names.into_iter().take(200).filter_map(|n| named::look(&w.folder, &n, &all).map(|f| (n, f))).collect::<HashMap<_, _>>()).await?) }))
         .route("/api/files/text", get(|State(e): App, Query(q): Q| async move { let (text, cut) = named::read(want(&q, "path")?, &at_work(&e))?; ok(json!({ "text": text, "cut": cut })) }))
         .route("/api/files/media", get(media))
+        .route(ATTACH, post(attach))
         .route("/api/files/open", post(|State(e): App, b: Bytes| async move { let w: OpenIt = body(&b)?; ok(json!({ "opened": named::open(&w.path, &w.with, w.line, &at_work(&e))? })) }))
         // A session run from here by its id in Interline, one open elsewhere by its CLI's.
         .route("/api/said/{id}", delete(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.unsay(&id); done() }))
@@ -265,6 +266,28 @@ async fn media(State(e): App, Query(q): Q, h: HeaderMap) -> Result<Response, Fai
     Ok(r)
 }
 
+/// Takes a file as it is, piece by piece, for one can be larger than what should be in memory.
+async fn attach(Query(q): Q, b: axum::body::Body) -> Reply {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    let to = named::place_for(q.get("name").map_or("", String::as_str))?;
+    let write = async {
+        let (mut f, mut parts, mut size) = (tokio::fs::File::create(&to).await?, b.into_data_stream(), 0);
+        while let Some(p) = parts.next().await {
+            let p = p?;
+            size += p.len() as u64;
+            if size > named::MOST_ATTACHED { return Err(user("ไฟล์ใหญ่เกิน 500 MB ใส่ path ของไฟล์ในข้อความแทนได้")); }
+            f.write_all(&p).await?;
+        }
+        f.flush().await?;
+        if size == 0 { return Err(user("ไฟล์นี้ว่างเปล่า")); }
+        Ok(())
+    };
+    let r: anyhow::Result<()> = write.await;
+    if let Err(e) = r { let _ = tokio::fs::remove_file(&to).await; return Err(e.into()); }
+    ok(json!({ "path": to }))
+}
+const ATTACH: &str = "/api/files/attach";
 /// This server can run commands, so another website must not be able to reach it through the browser.
 async fn guard(port: u16, req: Request, next: Next) -> Response {
     let refuse = |code, msg: &str| (code, Json(json!({ "error": msg }))).into_response();
@@ -273,7 +296,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
     let ours = |host: &str| host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}");
     if !get(header::HOST).is_some_and(ours) { return refuse(StatusCode::FORBIDDEN, "host ไม่ถูกต้อง"); }
     if h.contains_key(header::ORIGIN) && !get(header::ORIGIN).and_then(|o| o.strip_prefix("http://")).is_some_and(ours) { return refuse(StatusCode::FORBIDDEN, "origin ไม่ถูกต้อง"); }
-    if req.method() != Method::GET && !get(header::CONTENT_TYPE).is_some_and(|c| c.starts_with("application/json")) { return refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "ต้องส่งเป็น JSON"); }
+    if req.method() != Method::GET && !get(header::CONTENT_TYPE).is_some_and(|c| c.starts_with("application/json") || c == "application/octet-stream" && req.uri().path() == ATTACH) { return refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "ต้องส่งเป็น JSON"); }
     next.run(req).await
 }
 
@@ -338,6 +361,6 @@ async fn page(method: Method, uri: Uri) -> Response {
     let kind = match f.path().extension().and_then(|e| e.to_str()) { Some("html") => "text/html; charset=utf-8", Some("js") => "text/javascript", Some("css") => "text/css", Some("woff2") => "font/woff2", Some("svg") => "image/svg+xml", _ => "application/octet-stream" };
     let mut h = HeaderMap::new();
     for (k, v) in [(header::CONTENT_TYPE, kind), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"), (header::REFERRER_POLICY, "no-referrer"),
-        (header::CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'")] { h.insert(k, header::HeaderValue::from_static(v)); }
+        (header::CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors 'none'")] { h.insert(k, header::HeaderValue::from_static(v)); }
     (h, f.contents()).into_response()
 }

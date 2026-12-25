@@ -32,7 +32,7 @@ pub fn media(p: &Path) -> Option<&'static str> {
 }
 fn real(p: &Path) -> Option<PathBuf> { p.canonicalize().ok() }
 /// Where agents put things besides the project: what is only there for a while, and what tools handed over.
-fn shared() -> Vec<PathBuf> { [std::env::temp_dir(), "/tmp".into(), at("media")].iter().filter_map(|p| real(p)).collect() }
+fn shared() -> Vec<PathBuf> { [std::env::temp_dir(), "/tmp".into(), at("media"), at(ATTACHED)].iter().filter_map(|p| real(p)).collect() }
 /// The file itself, when the page may show it. `folders` are the ones that sessions work in.
 fn open_to(p: &Path, folders: &[PathBuf]) -> Option<PathBuf> {
     let p = real(p)?;
@@ -153,17 +153,82 @@ fn decode(s: &str) -> Option<Vec<u8>> {
     }
     Some(out)
 }
+/// What the person put into a message. It stays longer than what tools hand over, for they may come back to it.
+pub const ATTACHED: &str = "attached";
+/// One file may be this large.
+pub const MOST_ATTACHED: u64 = 500 << 20;
+const HEAD: &str = "[Attached files]";
+/// Where a file of this name is put. What it is called is kept as far as a path that stands in a sentence allows.
+pub fn place_for(name: &str) -> Result<PathBuf> {
+    let name: String = name.rsplit(['/', '\\']).next().unwrap_or_default().chars().map(|c| if c.is_alphanumeric() || "._-()".contains(c) || ('\u{e31}'..='\u{e4e}').contains(&c) { c } else { '-' }).collect();
+    let (stem, end) = name.rsplit_once('.').filter(|(s, e)| !s.is_empty() && e.len() <= 10).map_or((name.as_str(), String::new()), |(s, e)| (s, format!(".{e}")));
+    let stem: String = stem.trim_start_matches(['.', '-']).chars().take(60).collect();
+    let dir = at(ATTACHED);
+    fs::create_dir_all(&dir)?;
+    Ok(dir.join(format!("{}-{}{end}", crate::bridge::new_id(), if stem.is_empty() { "file" } else { &stem })))
+}
+fn attached_here(p: &str) -> Option<PathBuf> { let p = real(Path::new(p))?; (p.is_file() && p.starts_with(real(&at(ATTACHED))?)).then_some(p) }
+/// The words with the files that go with them, in the one form that every CLI and its record keep: a list of paths at the end.
+pub fn with(text: &str, files: &[String]) -> Result<String> {
+    if files.len() > 20 { return Err(user("แนบได้ไม่เกิน 20 ไฟล์ต่อข้อความ")); }
+    let all = files.iter().map(|f| attached_here(f).map(|p| format!("- {}", p.to_string_lossy())).ok_or_else(|| user("ไม่พบไฟล์ที่แนบแล้ว แนบใหม่อีกครั้ง"))).collect::<Result<Vec<_>>>()?;
+    Ok(if all.is_empty() { text.trim().into() } else { format!("{}\n\n{HEAD}\n{}", text.trim(), all.join("\n")).trim().into() })
+}
+/// Takes them apart again.
+pub fn apart(text: &str) -> (String, Vec<String>) {
+    if !text.contains(HEAD) { return (text.into(), vec![]); }
+    let (mut words, mut files, mut listing) = (vec![], vec![], false);
+    let mut lines = text.lines().peekable();
+    while let Some(l) = lines.next() {
+        if l == HEAD && lines.peek().is_some_and(|n| n.starts_with("- /")) { listing = true; continue; }
+        if listing && let Some(p) = l.strip_prefix("- ").filter(|p| p.starts_with('/')) { files.push(p.to_string()); continue; }
+        listing = false;
+        words.push(l);
+    }
+    (words.join("\n").trim().into(), files)
+}
+/// The pictures of a message that a model can look at itself, with their type and what is in them. Only what the person attached here, and only what is
+/// what it says it is: one that a model cannot read would stand in the conversation, and fail every turn after it.
+pub fn pictures_in(text: &str) -> Vec<(PathBuf, &'static str, Vec<u8>)> {
+    apart(text).1.iter().filter_map(|p| {
+        let p = attached_here(p)?;
+        if p.metadata().ok()?.len() > 3_700_000 { return None; }
+        let b = fs::read(&p).ok()?;
+        let kind = match &b[..] { [0x89, b'P', b'N', b'G', ..] => "image/png", [0xff, 0xd8, 0xff, ..] => "image/jpeg", [b'G', b'I', b'F', b'8', ..] => "image/gif", [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp", _ => return None };
+        Some((p, kind, b))
+    }).take(10).collect()
+}
+pub fn encode(b: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = u32::from(c[0]) << 16 | u32::from(*c.get(1).unwrap_or(&0)) << 8 | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 { out.push(if i <= c.len() { ABC[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' }); }
+    }
+    out
+}
 /// Lets go of the old copies, and of the oldest when they take too much room.
-pub fn tidy() {
-    let mut all: Vec<_> = fs::read_dir(at("media")).into_iter().flatten().flatten().filter_map(|d| { let m = d.metadata().ok()?; Some((m.modified().ok()?, m.len(), d.path())) }).collect();
+pub fn tidy() { tidy_in("media", KEPT, KEPT_BYTES); tidy_in(ATTACHED, KEPT * 4, KEPT_BYTES * 8); }
+fn tidy_in(dir: &str, kept: Duration, bytes: u64) {
+    let mut all: Vec<_> = fs::read_dir(at(dir)).into_iter().flatten().flatten().filter_map(|d| { let m = d.metadata().ok()?; Some((m.modified().ok()?, m.len(), d.path())) }).collect();
     all.sort_by_key(|x| std::cmp::Reverse(x.0));
     let mut size = 0;
-    for (t, n, p) in all { size += n; if size > KEPT_BYTES || t.elapsed().is_ok_and(|e| e > KEPT) { let _ = fs::remove_file(p); } }
+    for (t, n, p) in all { size += n; if size > bytes || t.elapsed().is_ok_and(|e| e > kept) { let _ = fs::remove_file(p); } }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn takes_attached_files_apart_again() {
+        let t = "look at this\n\n[Attached files]\n- /a/b-1.png\n- /a/c.mov\n\nand this\n\n[Attached files]\n- /a/d.pdf";
+        assert_eq!(apart(t), ("look at this\n\n\nand this".into(), vec!["/a/b-1.png".into(), "/a/c.mov".into(), "/a/d.pdf".into()]));
+        assert_eq!(apart("[Attached files]\n- /x.png"), (String::new(), vec!["/x.png".into()]));
+        for plain in ["hi", "[Attached files]\nnone", "- /a\n- /b"] { assert_eq!(apart(plain), (plain.into(), vec![])); }
+        assert!(pictures_in("[Attached files]\n- /etc/hostname").is_empty() && with("x", &["/etc/hostname".into()]).is_err());
+        for b in [&b""[..], b"h", b"hi", b"hi!", &[255, 0, 254, 7]] { assert_eq!(decode(&encode(b)).unwrap(), b); }
+        assert_eq!(encode(b"hi"), "aGk=");
+    }
     #[test]
     fn decodes() { assert_eq!(decode("aGk=").unwrap(), b"hi"); assert_eq!(decode("aGkh\n").unwrap(), b"hi!"); assert_eq!(decode("a*"), None); }
     #[test]
