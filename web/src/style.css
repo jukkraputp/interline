@@ -200,6 +200,7 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .node.full { background: var(--c); } .track-rows .live { animation: live 1.8s ease-in-out infinite; }
 @keyframes live { 50% { border-color: color-mix(in srgb, var(--c) 50%, var(--bg)); stroke: color-mix(in srgb, var(--c) 50%, var(--bg)); } }
 .sent-by { font-size: .8125rem; color: var(--soft); margin: 0 0 4px; } .said.theirs { background: var(--sunk); border-style: dashed; } .pick-all { user-select: all; }
+.said.unread { background: none; border: 1px dashed var(--edge); } .fate { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 0 8px; margin: 4px 0 0; } .fate small { font-size: .8125rem; color: var(--soft); } .fate small.bad { color: var(--bad); } .fate button { font-size: .8125rem; }
 .said { background: var(--tint); border: 1px solid transparent; border-radius: 14px; padding: 10px 16px; border-end-end-radius: 4px; width: fit-content; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .note { color: var(--soft); font-size: .875rem; }
 .does { display: grid; gap: 2px; margin-inline-start: -8px; }
@@ -301,6 +302,13 @@ input[type=number] { appearance: textfield; font-variant-numeric: tabular-nums; 
 .way .flow { stroke: var(--spark); stroke-dasharray: 34 100; stroke-dashoffset: 34; animation: flow 1.5s linear infinite; } @keyframes flow { 45%, 100% { stroke-dashoffset: -100; } }
 .way.live i { overflow: hidden; } .way.live i::after { content: ''; position: absolute; inset-inline: 0; top: -40px; height: 40px; background: linear-gradient(transparent, var(--spark)); animation: down 1.5s linear infinite; } @keyframes down { 35% { transform: none; } to { transform: translateY(140px); } }
 .gone { font-variant-numeric: tabular-nums; } .talk.on .does > :last-child { animation: enter 200ms var(--ease); }
+
+/* A row that is being moved follows the pointer, and the others make room where it will land */
+.lines { user-select: none; -webkit-user-select: none; } .lines a { -webkit-user-drag: none; -webkit-touch-callout: none; }
+.moving, .moving * { cursor: grabbing !important; } .moving .lines :is([data-id], section):not(.held) { transition: translate 140ms var(--ease); }
+.lines .held { position: relative; z-index: 2; background: var(--card); border-radius: 8px; box-shadow: 0 0 0 1px var(--edge), 0 4px 12px rgb(0 0 0 / .18); } .lines .held .held { box-shadow: none; } .lines li.held .aside, .moving .lines li[data-id] .pin { opacity: 0; }
+.lines .held[data-say]::after { content: attr(data-say); position: absolute; inset-inline-end: 10px; bottom: -12px; padding: 1px 8px; border-radius: 6px; background: var(--ink); color: var(--bg); font-size: .8125rem; line-height: 1.25rem; }
+@media (prefers-reduced-motion: reduce) { .moving .lines :is([data-id], section):not(.held) { transition: none; } }
 
 /* Work beside the conversation, folded up above the message box */
 .jobs { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; margin-bottom: 8px; } .dock > .jobs { margin-bottom: 8px; }

@@ -27,6 +27,8 @@ const KEPT: usize = 300;
 pub struct Marks {
     /// In the order they are shown.
     #[serde(default)] pub pins: Vec<String>,
+    /// How the person has arranged the rest: sessions by their id, and folders by their path.
+    #[serde(default)] pub order: Vec<String>,
     /// Sessions open elsewhere whose last words the person has dealt with, and which words those were.
     #[serde(default)] done: Vec<(String, u64)>,
 }
@@ -39,9 +41,28 @@ impl Marks {
         self.save();
     }
     /// A session that goes on under another id keeps its place.
-    pub fn rename(&mut self, from: &str, to: &str) { self.pins.retain(|p| p != to); if let Some(p) = self.pins.iter_mut().find(|p| *p == from) { *p = to.into(); self.save(); } }
+    pub fn rename(&mut self, from: &str, to: &str) {
+        for all in [&mut self.pins, &mut self.order] { all.retain(|p| p != to); if let Some(p) = all.iter_mut().find(|p| *p == from) { *p = to.into(); } }
+        self.save();
+    }
+    /// Nothing is left of a session that is gone.
+    pub fn forget(&mut self, id: &str) { if self.pins.iter().chain(&self.order).any(|p| p == id) { for all in [&mut self.pins, &mut self.order] { all.retain(|p| p != id); } self.save(); } }
+    pub fn arrange(&mut self, pins: bool, ids: &[String]) { arrange(if pins { &mut self.pins } else { &mut self.order }, ids); self.save(); }
     pub fn settle(&mut self, id: &str, words: u64) { self.done.retain(|(i, _)| i != id); self.done.push((id.into(), words)); if self.done.len() > KEPT { self.done.remove(0); } self.save(); }
     pub fn settled(&self, id: &str, words: u64) -> bool { self.done.iter().any(|(i, w)| i == id && *w == words) }
+}
+/// Puts these in this order in the places they have in a list. Those without one follow the last of them, and the rest stays as it was. The page does the same.
+fn arrange(all: &mut Vec<String>, ids: &[String]) {
+    let mut seen = std::collections::HashSet::new();
+    let mut next = ids.iter().filter(|i| seen.insert(*i)).cloned();
+    let was = std::mem::take(all);
+    let last = was.iter().rposition(|x| ids.contains(x));
+    if last.is_none() { all.extend(next.by_ref()); }
+    for (i, x) in was.into_iter().enumerate() {
+        if ids.contains(&x) { all.extend(next.next()); } else { all.push(x); }
+        if Some(i) == last { all.extend(next.by_ref()); }
+    }
+    all.truncate(KEPT);
 }
 /// Tells one text from another.
 pub fn trace(s: &str) -> u64 { let mut h = std::hash::DefaultHasher::new(); s.hash(&mut h); h.finish() }
@@ -82,9 +103,15 @@ mod tests {
     }
     #[test]
     fn a_pin_moves_with_its_session() {
-        let mut m = Marks { pins: vec!["a".into(), "b".into()], done: vec![] };
+        let mut m = Marks { pins: vec!["a".into(), "b".into()], ..Marks::default() };
         m.pins.retain(|p| p != "x");
         assert!(!m.settled("a", 1)); m.done.push(("a".into(), 1)); assert!(m.settled("a", 1) && !m.settled("a", 2));
         assert_ne!(trace("a"), trace("b"));
+    }
+    #[test]
+    fn what_is_arranged_leaves_the_rest_where_it_was() {
+        let to = |was: &str, ids: &str| { let list = |s: &str| s.chars().map(String::from).collect::<Vec<_>>(); let mut all = list(was); arrange(&mut all, &list(ids)); all.concat() };
+        assert_eq!(to("abcd", "cab"), "cabd"); assert_eq!(to("axbyc", "cba"), "cxbya"); assert_eq!(to("abc", "bnc"), "abnc");
+        assert_eq!(to("xy", "ab"), "abxy"); assert_eq!(to("", "aab"), "ab"); assert_eq!(to("abc", ""), "abc");
     }
 }

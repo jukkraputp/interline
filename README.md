@@ -137,6 +137,8 @@ The sidebar puts sessions that wait for you in a group of their own, รอค�
 
 Pin a session from its row or its page to keep it at the top, whatever it is doing. Pins stay after a restart.
 
+Drag the rows into the order you want: sessions within their group, and folders by their name. Drop a session among the pinned ones to pin it there, or drag it out to unpin it. On a touch screen press and hold first. With the keyboard, Alt and ↑ or ↓ move the row in focus. Which group a session is in still goes by what it is doing.
+
 ### Writing a message
 
 What you type and have not sent is kept for each session, and for the new session page, also after you go elsewhere or close the app. It stays in this browser's or the app's own storage on your computer, and is forgotten once sent or when the session is closed.
@@ -261,7 +263,7 @@ Every message has an id, and `messages` tells its sender where it stands: not de
 
 What waits in Interline's own line is kept on disk. If Interline is closed meanwhile, a message left with `wait: false` goes out when it opens again within 30 minutes. An older one, or one whose sender was waiting for the answer, is not sent, and `messages` says so. One that a session on Interline's page was already working on is marked as delivered without an answer.
 
-You can write to a session that is open elsewhere yourself, in the message box on its page in Interline. For Codex that is the same as typing it there. Claude Code treats it as a message from another program, so it cannot approve anything: do that in its own window.
+You can write to a session that is open elsewhere yourself, in the message box on its page in Interline. For Codex that is the same as typing it there. Claude Code treats it as a message from another program, so it cannot approve anything: do that in its own window. What you wrote stays at the end of the conversation with a dashed border until the session has read it, and says why it has not: it waits for your permission, it is at work, or it may hang. From one that hangs or was closed you can go on in Interline with a copy of the conversation and the same message.
 
 `accounts` tells a session how much of each account's quota is used. Interline does not change accounts by itself. Say which one a helper should use, or how to choose, such as "review this on the Codex account with the most left".
 

@@ -64,6 +64,8 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Set { mode: Mode }
 #[derive(Deserialize)] struct Fresh { #[serde(default)] fresh: bool }
 #[derive(Deserialize)] struct Pin { on: bool }
+#[derive(Deserialize)] struct Order { list: Where, ids: Vec<String> }
+#[derive(Deserialize, PartialEq)] #[serde(rename_all = "lowercase")] enum Where { Pins, Order }
 #[derive(Deserialize)] struct Look { #[serde(default)] all: bool }
 #[derive(Deserialize)] struct Pick { model: String }
 #[derive(Deserialize)] struct Effort { effort: Option<String> }
@@ -146,7 +148,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/seen", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.seen(&id, body::<Look>(&b)?.all)?; done() }))
         .route("/api/sessions/{id}/seen", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.settle(&id); done() }))
         // What the person types here for a session that is open elsewhere.
-        .route("/api/sessions/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { ok(json!({ "sure": e.bridge.say(&id, &body::<Words>(&b)?.text).await? })) }))
+        .route("/api/sessions/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.say(&id, &body::<Words>(&b)?.text).await?; done() }))
         // Brings the window that it is open in to the front.
         .route("/api/sessions/{id}/show", post(|State(e): App, Seg(id): Seg<String>| async move { let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?; ok(json!({ "exact": crate::front::show(&n).await? })) }))
         // Files that a conversation names.
@@ -155,6 +157,8 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/files/media", get(media))
         .route("/api/files/open", post(|State(e): App, b: Bytes| async move { let w: OpenIt = body(&b)?; ok(json!({ "opened": named::open(&w.path, &w.with, w.line, &at_work(&e))? })) }))
         // A session run from here by its id in Interline, one open elsewhere by its CLI's.
+        .route("/api/said/{id}", delete(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.unsay(&id); done() }))
+        .route("/api/order", put(|State(e): App, b: Bytes| async move { let o = body::<Order>(&b)?; e.bridge.repin(|m| m.arrange(o.list == Where::Pins, &o.ids)); done() }))
         .route("/api/pins/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.pin(&id, body::<Pin>(&b)?.on); done() }))
         .route("/api/sessions/{id}", get(|State(e): App, Seg(id): Seg<String>| async move {
             let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?;
@@ -273,7 +277,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
 
 async fn state(State(e): App) -> Reply {
     let mut v = serde_json::to_value(library::load(None))?;
-    let more = json!({ "home": *HOME, "userHome": user_home(), "editors": named::editors(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "habits": crate::habits::all(), "pins": e.bridge.pins(), "limits": e.limits.all(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
+    let more = json!({ "home": *HOME, "userHome": user_home(), "editors": named::editors(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "habits": crate::habits::all(), "pins": e.bridge.pins(), "order": e.bridge.order(), "said": e.bridge.unread(), "limits": e.limits.all(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
     if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
     Ok(Json(v))
 }

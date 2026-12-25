@@ -1806,6 +1806,42 @@ it('keeps pinned sessions, in order, for as long as they are here', async () => 
   await api('DELETE', `talks/${ids[0]}`, {}); await api('PUT', `pins/${native}`, { on: false }); assert.deepEqual(await pins(), []);
 });
 
+it('keeps the order the person gives sessions and folders', async () => {
+  const get = async () => { const { pins, order } = await api('GET', 'state'); return { pins, order }; }, put = (list, ids) => api('PUT', 'order', { list, ids }), ids = [];
+  for (const text of ['one', 'two', 'three']) { const { id } = await api('POST', 'talks', { agent: 'claude', folder: repo, text }); await settled(id); ids.push(id); }
+  const [a, b, c] = ids; await put('order', [c, a, b]); await put('order', [repo, '-']); await put('order', [b, c]);
+  assert.deepEqual((await get()).order, [repo, '-', b, a, c]);
+  // Dropped among the pinned ones it is pinned at that place.
+  await api('PUT', `pins/${a}`, { on: true }); await api('PUT', `pins/${b}`, { on: true }); await put('pins', [a, c, b]); assert.deepEqual((await get()).pins, [a, c, b]);
+  await quit(app); [app, port] = await start(); assert.deepEqual(await get(), { pins: [a, c, b], order: [repo, '-', b, a, c] });
+  for (const id of ids) await api('DELETE', `talks/${id}`, {}); assert.deepEqual(await get(), { pins: [], order: [repo, '-'] });
+  await assert.rejects(put('else', []));
+});
+
+it('keeps what the person wrote to a session elsewhere in sight until that has read it', async () => {
+  const cc = spawn(CLAUDE, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-prompt-tool', 'stdio'], { cwd: repo, env, stdio: ['pipe', 'pipe', 'ignore'] }); let asks = null, pid = 0;
+  createInterface({ input: cc.stdout }).on('line', (l) => { const j = JSON.parse(l); if (j.type === 'control_request') asks = j; });
+  const page = await fetch(`http://127.0.0.1:${port}/api/live`);
+  const said = async (id) => (await api('GET', 'state')).said.filter((s) => s.to === id), read = async (id, text) => (await api('GET', `sessions/${id}`)).items.filter((i) => i.kind === 'user' && i.text === text && !i.detail).length;
+  try {
+    models.brain = (c) => (!c.after && /MAKE/.test(c.prompt ?? '') ? { call: ['Bash', { command: 'touch made-it' }] } : { text: 'fine' });
+    cc.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: 'MAKE a file' } })}\n`); await eventually(() => asks, 'it asks permission');
+    const { id } = await eventually(async () => (await api('GET', 'state')).sessions.find((s) => s.asked === 'MAKE a file' && s.state === 'waiting'), 'and is seen to wait');
+    // Claude Code takes the message in, and looks at it only once it has its answer.
+    await api('POST', `sessions/${id}/send`, { text: 'also "this"\nplease' }); await wait(2500);
+    assert.deepEqual((await said(id)).map((s) => [s.text, s.got, s.lost]), [['also "this"\nplease', 'handed', null]]); assert.equal(await read(id, 'also "this"\nplease'), 0);
+    cc.stdin.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: asks.request_id, response: { behavior: 'allow', updatedInput: asks.request.input } } })}\n`);
+    await eventually(async () => !(await said(id)).length, 'it is read'); assert.equal(await read(id, 'also "this"\nplease'), 1, 'and stands in the conversation, though it was read during the work');
+    // One that hangs takes nothing in, and is not said to have.
+    const dir = join(env.CLAUDE_CONFIG_DIR ?? join(env.HOME, '.claude'), 'sessions'); pid = readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8'))).find((s) => s.sessionId === id).pid;
+    process.kill(pid, 'SIGSTOP'); await api('POST', `sessions/${id}/send`, { text: 'are you there' }); assert.deepEqual((await said(id)).map((s) => s.got), ['unsure']);
+    process.kill(pid, 'SIGCONT'); await eventually(async () => !(await said(id)).length, 'it reads it after all'); assert.equal(await read(id, 'are you there'), 1);
+    // Closed before it could read, the message is not lost from sight.
+    process.kill(pid, 'SIGSTOP'); await api('POST', `sessions/${id}/send`, { text: 'too late' }); process.kill(pid, 'SIGKILL');
+    const [gone] = await eventually(async () => { const s = await said(id); return s[0]?.lost && s; }, 'it is known to be lost'); await api('DELETE', `said/${gone.id}`, {}); assert.deepEqual(await said(id), []);
+  } finally { await page.body.cancel(); if (pid) try { process.kill(pid, 'SIGCONT'); } catch { /* gone */ } cc.kill('SIGKILL'); }
+});
+
 it('shows what goes on beside the conversation, stops one thing at a time, and stays open for it', async () => {
   const job = async (id, name) => (await talk(id)).jobs.find((j) => j.name.includes(name));
   const loop = 'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do echo tick $i; sleep 1; done';

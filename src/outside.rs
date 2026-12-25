@@ -16,11 +16,19 @@ use std::time::Duration;
 const MOST: usize = 100_000;
 
 fn plain(id: &str) -> bool { !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !id.starts_with('-') }
+/// One that was killed leaves its note and its inbox behind.
+#[cfg(unix)]
+fn running(pid: u64) -> bool {
+    // Signal 0 only asks. A program of someone else's is there too, but may not be asked.
+    i32::try_from(pid).is_ok_and(|p| p > 0 && (unsafe { libc::kill(p, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)))
+}
+#[cfg(not(unix))]
+fn running(_: u64) -> bool { true }
 /// The inbox of an open Claude Code session. Each notes where it is, by the number of its program.
 fn inbox(home: &Path, id: &str) -> Option<PathBuf> {
     std::fs::read_dir(home.join("sessions")).ok()?.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "json")).find_map(|f| {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(f.path()).ok()?).ok()?;
-        (v["sessionId"] == id).then(|| v["messagingSocketPath"].as_str().map(PathBuf::from)).flatten().filter(|p| p.exists())
+        (v["sessionId"] == id && v["pid"].as_u64().is_none_or(running)).then(|| v["messagingSocketPath"].as_str().map(PathBuf::from)).flatten().filter(|p| p.exists())
     })
 }
 /// Whether a message can get to it now.

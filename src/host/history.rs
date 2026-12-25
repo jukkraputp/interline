@@ -5,7 +5,7 @@ use crate::agents::unwrap_shell;
 use crate::proc::clip;
 use crate::sessions::{called, find_record, tail, typed};
 use crate::types::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Enough for a long conversation without reading hundreds of MB.
 const MOST: u64 = 6 << 20;
@@ -55,7 +55,16 @@ fn millis(s: &str) -> Option<u64> {
     let secs = days * 86_400 + n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?;
     u64::try_from(secs * 1000 + n(20, 23).unwrap_or(0)).ok()
 }
+/// What was read between two steps of the work stands in the record as an attachment, not as a message.
+fn between(r: &Value) -> Option<Value> {
+    let a = &r["attachment"];
+    if r["type"] != "attachment" || a["type"] != "queued_command" { return None; }
+    let t = a["prompt"].as_str().map(String::from).unwrap_or_else(|| a["prompt"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n"));
+    Some(json!({ "type": "user", "uuid": r["uuid"], "timestamp": r["timestamp"], "isMeta": a["isMeta"], "isSidechain": r["isSidechain"], "message": { "content": t } }))
+}
 fn claude_row(r: &Value) -> Vec<Change> {
+    let read = between(r);
+    let r = read.as_ref().unwrap_or(r);
     if r["isSidechain"] == true || (r["isMeta"] == true && !r["message"]["content"].as_str().is_some_and(|t| super::letters::unwrap(t).is_some())) || !matches!(r["type"].as_str(), Some("user" | "assistant")) { return vec![]; }
     let at = when(r);
     claude_message(r, true).into_iter().map(|c| if let Change::Item(i) = c { Change::Item(Item { at, ..i }) } else { c }).collect()

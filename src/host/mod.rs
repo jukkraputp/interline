@@ -355,7 +355,7 @@ impl Hosts {
             for b in below { self.change(&b, |t| t.parent.clone_from(&l.talk.parent)); }
         }
         self.save();
-        self.bridge.repin(|m| if m.pins.iter().any(|p| p == id) { m.pin(id, false); });
+        self.bridge.repin(|m| m.forget(id));
         self.bridge.push(&Push::TalkGone { id });
     }
     /// The session and the CLI's name for it, when it can go on somewhere else now.

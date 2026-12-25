@@ -65,14 +65,47 @@ impl Bridge {
         let a = accounts::load().ok()?.into_iter().find(|a| a.agent == Agent::Codex && crate::sessions::find_record(a, id, "").is_some())?;
         Some(Target { id: id.into(), native: Some(id.into()), title: crate::sessions::title(&a, id, "").unwrap_or_else(|| "no name yet".into()), agent: a.agent, account: a.id, folder: String::new(), out: true, open: false, by: None })
     }
-    /// What the person typed on Interline's page for a session that is open elsewhere. False when it is not sure that it arrived.
-    pub async fn say(self: &Arc<Self>, id: &str, text: &str) -> Result<bool> {
-        let n = self.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?;
-        if text.trim().is_empty() { return Err(user("ยังไม่มีข้อความ")); }
-        let text = if n.agent == Agent::Claude { letters::own(&new_id(), text) } else { text.trim().into() };
-        let sure = outside::put(&accounts::full(&n.account)?, id, &text).await?;
-        self.settle(id);
-        Ok(sure)
+    /// What the person typed on Interline's page for a session that is open elsewhere. It stays on the page until that
+    /// session has read it: one that asks permission or hangs takes a message in and does not look at it.
+    pub async fn say(self: &Arc<Self>, to: &str, text: &str) -> Result<()> {
+        let n = self.sessions().into_iter().find(|n| n.id == to).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?;
+        let text = text.trim();
+        if text.is_empty() { return Err(user("ยังไม่มีข้อความ")); }
+        let (id, account) = (new_id(), accounts::full(&n.account)?);
+        let (whole, mark) = if n.agent == Agent::Claude { (letters::own(&id, text), mark(&id)) } else { (text.into(), serde_json::to_string(text)?.trim_matches('"').to_string()) };
+        let at = outside::end_of(&account, to, &n.folder);
+        self.said(|all| { all.push(Said { id: id.clone(), to: to.into(), text: text.into(), at: now(), got: Got::No, lost: None }); if all.len() > 50 { all.remove(0); } });
+        let sure = match outside::put(&account, to, &whole).await {
+            Ok(s) => s,
+            // The page puts the words back where they were typed.
+            Err(e) => { self.said(|all| all.retain(|s| s.id != id)); return Err(e); }
+        };
+        self.settle(to);
+        self.said(|all| if let Some(s) = all.iter_mut().find(|s| s.id == id) { s.got = if sure { Got::Handed } else { Got::Unsure }; });
+        let (me, to) = (self.clone(), to.to_string());
+        tokio::spawn(async move {
+            let read = CancellationToken::new();
+            tokio::select! {
+                r = outside::listen(&account, &to, &n.folder, &mark, at, |n| match n {
+                    News::Read => read.cancel(),
+                    News::Lined => me.said(|all| if let Some(s) = all.iter_mut().find(|s| s.id == id) { s.got = Got::Handed; }),
+                    News::Quiet(_) => {}
+                }) => if let Err(e) = r && !read.is_cancelled() { me.said(|all| if let Some(s) = all.iter_mut().find(|s| s.id == id) { s.lost = Some(format!("{e:#}")); }); return; },
+                () = read.cancelled() => {}
+            }
+            me.said(|all| all.retain(|s| s.id != id));
+        });
+        Ok(())
+    }
+    pub fn unread(&self) -> Vec<Said> { self.said.lock().unwrap().clone() }
+    /// The person has seen what became of it. It cannot be taken back from where it is.
+    pub fn unsay(&self, id: &str) { self.said(|all| all.retain(|s| s.id != id)); }
+    fn said(&self, f: impl FnOnce(&mut Vec<Said>)) {
+        let mut all = self.said.lock().unwrap();
+        let of = |all: &[Said]| all.iter().map(|s| (s.id.clone(), s.got, s.lost.clone())).collect::<Vec<_>>();
+        let was = of(&all);
+        f(&mut all);
+        if of(&all) != was { self.push(&Push::Said { said: &all }); }
     }
 
     fn message(&self, id: &str) -> Option<Ask> { self.asks.lock().unwrap().iter().find(|a| a.id == id && a.post.is_some()).cloned() }

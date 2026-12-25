@@ -5,7 +5,7 @@
 import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, ExternalLink, Eye, FilePen, FileText, Image, List, ListTree, ListChecks, Pencil, Pin, PinOff, Plus, Search, Slash, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { matches, token, useCalls } from './calls.ts';
-import type { Agent, Ask, Call, Item, Mode, Native, Needs, Pending, Talk } from './types.ts';
+import type { Agent, Ask, Call, Item, Mode, Native, Needs, Pending, Talk, Said } from './types.ts';
 import { AccountPick } from './AccountPick.tsx';
 import { Jobs, running, useHelpers } from './Jobs.tsx';
 import { ModelPick } from './Models.tsx';
@@ -147,20 +147,23 @@ export function NativePage({ id }: { id: string }) {
   // A request can only be answered where it stands, and so can any question of Claude Code's. What Codex asked at the end of a turn is answered by the next message.
   const there = s.state === 'waiting' || (s.agent === 'claude' && standing(s) === 'waiting');
   const [text, setText] = useDraft(id);
-  const send = () => { const t = text.trim(); if (!t) return; setText(''); api('POST', `sessions/${id}/send`, { text: outgoing(t) }).then((r) => { setTick((x) => x + 1); toast(!(r as { sure: boolean }).sure ? 'ส่งแล้ว แต่ไม่แน่ใจว่าถึงไหม ดูในบทสนทนาก่อนส่งซ้ำ' : working ? 'เข้าคิวแล้ว session จะอ่านเมื่อว่าง' : 'ส่งแล้ว อีกไม่กี่วินาที session จะเริ่มทำ'); }, (e) => { setText(t); fail(e); }); };
-  const fork = () => api<{ id: string }>('POST', 'talks/fork', { native: id }).then((r) => { location.hash = `#/s/${r.id}`; }, fail);
+  const send = () => { const t = text.trim(); if (!t) return; setText(''); api('POST', `sessions/${id}/send`, { text: outgoing(t) }).catch((e) => { setText(t); fail(e); }); };
+  const unread = state.said.filter((m) => m.to === id), left = unread.length;
+  // Once it is read it stands in the record.
+  useEffect(() => setTick((x) => x + 1), [left]);
+  const fork = (words?: string) => api<{ id: string }>('POST', 'talks/fork', { native: id }).then((r) => { if (words) keepDraft(r.id, words); location.hash = `#/s/${r.id}`; }, fail);
   return (
     <main className={`session${side ? ' with-side' : ''}`}>
       <Head id={id} agent={s.agent} account={s.account} title={s.name ?? s.asked ?? 'session ใหม่'} folder={s.folder} state={n ? standing(s) : 'idle'} jobs={n ? running(s.jobs) : 0}><SideButton side={sides} /></Head>
-      <Conversation native={id} agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} trouble={null} mark={undefined} dock={<>
+      <Conversation native={id} agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} unread={unread.map((m) => <Unread key={m.id} m={m} s={s} open={!!n} again={() => fork(m.text)} />)} trouble={null} mark={undefined} dock={<>
         {n && <Jobs jobs={s.jobs} helpers={helpers} agent={s.agent} />}
         {n && s.state === 'idle' && s.needs && <Left why={s.needs} done={() => api('POST', `sessions/${id}/seen`, {}).catch(fail)} />}
         {!n ? <div className="outside"><Eye aria-hidden="true" /><p>session นี้ปิดไปแล้ว</p></div> : <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
           <Words bare agent={s.agent} account={s.account} folder={s.folder} value={text} onChange={setText} onSend={send} label="ข้อความถึง session" placeholder={working ? 'สั่งต่อ จะเข้าคิวรอจนว่าง' : 'สั่งต่อ'} />
           <div className="row">
             <div className="row tools">
-              {n.app ? <Action className={there ? 'ask' : 'quiet'} run={show}><AppWindow aria-hidden="true" />{there ? 'ไปตอบใน' : 'เปิดอยู่ใน'} {n.app}</Action> : <small className="where">เปิดอยู่ใน terminal หรือแอพอื่น</small>}
-              <Action className="quiet" run={fork}>แยกมาทำต่อที่นี่</Action>
+              {n.app === 'Interline' ? <small className="where">{s.state === 'waiting' ? `ถ้าขออนุญาตอยู่ ให้ตอบใน${appOf(s.agent)} ที่ต่อรีโมต` : 'เปิดผ่านรีโมต'}</small> : n.app ? <Action className={there ? 'ask' : 'quiet'} run={show}><AppWindow aria-hidden="true" />{there ? 'ไปตอบใน' : 'เปิดอยู่ใน'} {n.app}</Action> : <small className="where">เปิดอยู่ใน terminal หรือแอพอื่น</small>}
+              <Action className="quiet" run={() => fork()}>แยกมาทำต่อที่นี่</Action>
             </div>
             <button className="primary send" disabled={!text.trim()} aria-label="ส่ง"><ArrowUp aria-hidden="true" /></button>
           </div>
@@ -176,12 +179,23 @@ const SHORT: Record<Agent, string> = { claude: 'Claude', codex: 'Codex', agy: 'A
 type Block = { kind: 'one'; item: Item } | { kind: 'steps'; items: Item[] } | { kind: 'ask'; item: Item; ask: Ask | undefined };
 /** Whether the person spoke last, so that what follows begins the agent's side. */
 const said = (b: Block | undefined) => !b || (b.kind === 'one' && b.item.kind === 'user');
-function Conversation({ agent, account, folder, items, words, error, busy, waits, trouble, mark, dock, live, native }: { live?: boolean; /** The id its CLI knows it by. */ native?: string | null; agent: Agent; account: string; folder: string; items: Item[] | null; words: string; error: string; busy: boolean; waits: boolean; trouble: string | null; mark: string | undefined; dock: ReactNode }) {
+/** A message that the session has not read yet, and why, as far as that can be told. */
+function Unread({ m, s, open, again }: { m: Said; s: Native; open: boolean; again: () => Promise<unknown> }) {
+  const { fail } = useApp(), [, beat] = useState(0);
+  useEffect(() => { const t = setInterval(() => beat((x) => x + 1), 5000); return () => clearInterval(t); }, []);
+  const age = Date.now() - m.at, lost = !!m.lost || !open, long = age > 30_000;
+  // A session that is free reads at once. One that does not has most likely stopped answering.
+  const hangs = !lost && long && (m.got === 'unsure' || s.state === 'idle');
+  const say = lost ? 'ไม่ถึง session ปิดไปก่อนอ่าน' : m.got === 'no' ? 'กำลังส่ง' : s.state === 'waiting' ? `ยังไม่อ่าน ต้องตอบเรื่องที่ขออนุญาตก่อน${s.app === 'Interline' ? ` ใน${appOf(s.agent)} ที่ต่อรีโมต` : s.app ? ` ใน ${s.app}` : ''}` : hangs ? 'ยังไม่อ่าน session นี้อาจค้าง' : m.got === 'unsure' ? 'ไม่แน่ใจว่าถึงไหม กำลังรอดูว่าอ่านหรือยัง' : s.state === 'working' ? `ยังไม่อ่าน จะอ่านเมื่อทำ${s.agent === 'claude' ? 'ขั้น' : 'งาน'}นี้เสร็จ` : 'ส่งแล้ว รออ่าน';
+  return <li className="mine"><i className="node" /><p className="said unread"><span className="sr">คุณ: </span><Linked text={points(m.text)} /></p>
+    <p className="fate" role="status"><small className={lost ? 'bad' : ''}>{say}{long && !lost && `, ส่งมาแล้ว ${took(m.at, Date.now())}`}</small>{(lost || long) && <><Action className="quiet" run={again}>แยกไปทำต่อที่นี่พร้อมข้อความนี้</Action><Action className="quiet" run={() => api('DELETE', `said/${m.id}`, {}).catch(fail)}>ซ่อน</Action></>}</p></li>;
+}
+function Conversation({ unread, agent, account, folder, items, words, error, busy, waits, trouble, mark, dock, live, native }: { unread?: ReactNode[]; live?: boolean; /** The id its CLI knows it by. */ native?: string | null; agent: Agent; account: string; folder: string; items: Item[] | null; words: string; error: string; busy: boolean; waits: boolean; trouble: string | null; mark: string | undefined; dock: ReactNode }) {
   const { state } = useApp();
   const view = useRef<HTMLDivElement>(null), stuck = useRef(true);
   const [away, setAway] = useState(false);
   const down = () => { const v = view.current; if (v) v.scrollTop = v.scrollHeight; };
-  useLayoutEffect(() => { if (stuck.current) down(); }, [items, words, mark, trouble]);
+  useLayoutEffect(() => { if (stuck.current) down(); }, [items, words, mark, trouble, unread?.length]);
   // The space changes too, when a request appears over the message box or the window is resized.
   useEffect(() => { const v = view.current; if (!v) return; const o = new ResizeObserver(() => { if (stuck.current) down(); }); o.observe(v); return () => o.disconnect(); }, []);
 
@@ -216,6 +230,7 @@ function Conversation({ agent, account, folder, items, words, error, busy, waits
         {now && <Now say={now} first={!words && said(blocks.at(-1))} since={live ? items?.findLast((i) => i.kind === 'user')?.at : undefined} mark={`${items?.length}${words.length}`} />}
         {waits && <li className="live"><i className="node you" /><p className="you">รอคุณ</p></li>}
         {trouble && <li><p className="alert" role="alert"><Linked text={trouble} /></p></li>}
+        {unread}
       </ol>
     </div>
     <div className="dock">{away && <button className="down" onClick={down}><ArrowDown aria-hidden="true" />ลงไปล่าสุด</button>}{dock}</div>

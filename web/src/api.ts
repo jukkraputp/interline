@@ -1,10 +1,11 @@
+import { arrange, type Move } from './Arrange.tsx';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { base, cliName, homeless } from './bits.tsx';
-import type { Habit, Account, Agent, Ask, Errand, Improve, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update, Reading } from './types.ts';
+import type { Habit, Account, Agent, Ask, Errand, Improve, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update, Reading, Said } from './types.ts';
 
 export interface AppState {
   /** By folder: the accounts work there used last. */ habits: Record<string, Habit>;
-  home: string; userHome: string; /** Editors on this computer: the start of their links, and their names. */ editors: [string, string][]; mac: boolean; version: string; update: Update; improve: Improve; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; /** Sessions kept at the top, by the id in their address. */ pins: string[]; /** By account, once read. */ limits: Record<string, Reading>; talks: Talk[]; remotes: RemoteStatus[]; errands: Errand[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
+  home: string; userHome: string; /** Editors on this computer: the start of their links, and their names. */ editors: [string, string][]; mac: boolean; version: string; update: Update; improve: Improve; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; /** Sessions kept at the top, by the id in their address. */ pins: string[]; /** Sessions and folders in the order the person gave them. */ order: string[]; said: Said[]; /** By account, once read. */ limits: Record<string, Reading>; talks: Talk[]; remotes: RemoteStatus[]; errands: Errand[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
   broken: { kind: string; id: string; source: string; error: string }[];
 }
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
@@ -15,7 +16,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   return j as T;
 }
 
-export interface App { state: AppState; online: boolean; reload(): Promise<void>; toast(s: string): void; fail(e: unknown): void }
+export interface App { state: AppState; online: boolean; reload(): Promise<void>; /** Shows a move at once, and keeps it. */ move(m: Move): void; toast(s: string): void; fail(e: unknown): void }
 export const AppContext = createContext<App>(null!);
 export const useApp = () => useContext(AppContext);
 /** Where a session runs, and on which account once there is more than one to tell apart. */
@@ -84,7 +85,8 @@ export function useAppState(): { app: App | null; error: string; notice: { text:
       if (m.t === 'remotes') setState((s) => s && { ...s, remotes: m.remotes });
       if (m.t === 'run') setState((s) => s && { ...s, runs: s.runs.some((r) => r.id === m.run.id) ? s.runs.map((r) => (r.id === m.run.id ? m.run : r)) : [m.run, ...s.runs] });
       if (m.t === 'limits') setState((s) => s && { ...s, limits: m.limits });
-      if (m.t === 'pins') setState((s) => s && { ...s, pins: m.pins });
+      if (m.t === 'said') setState((s) => s && { ...s, said: m.said });
+      if (m.t === 'pins') setState((s) => s && { ...s, pins: m.pins, order: m.order });
       if (m.t === 'sessions') setState((s) => s && { ...s, sessions: m.sessions });
       if (m.t === 'ask') setState((s) => s && { ...s, asks: s.asks.some((a) => a.id === m.ask.id) ? s.asks.map((a) => (a.id === m.ask.id ? m.ask : a)) : [m.ask, ...s.asks] });
     };
@@ -93,6 +95,11 @@ export function useAppState(): { app: App | null; error: string; notice: { text:
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(null), notice.bad ? 9000 : 3500); return () => clearTimeout(t); }, [notice]);
   const toast = useCallback((text: string) => setNotice({ text, bad: false }), []);
   const fail = useCallback((e: unknown) => setNotice({ text: (e as Error).message, bad: true }), []);
-  const app = useMemo(() => state && { state, online, reload, toast, fail }, [state, online, reload, toast, fail]);
+  const move = useCallback((m: Move) => {
+    const failed = (e: unknown) => { fail(e); void reload(); };
+    if ('unpin' in m) { setState((s) => s && { ...s, pins: s.pins.filter((p) => p !== m.unpin) }); api('PUT', `pins/${m.unpin}`, { on: false }).catch(failed); return; }
+    setState((s) => s && { ...s, [m.list]: arrange(s[m.list], m.ids) }); api('PUT', 'order', m).catch(failed);
+  }, [fail, reload]);
+  const app = useMemo(() => state && { state, online, reload, move, toast, fail }, [state, online, reload, move, toast, fail]);
   return { app, error, notice };
 }

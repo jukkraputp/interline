@@ -138,6 +138,10 @@ pub struct Usage { pub input: u64, pub cached: u64, pub output: u64 }
 #[serde(rename_all = "lowercase")]
 pub enum AskStatus { Queued, Running, Done, Failed, Stopped }
 
+/// What the person wrote on the page to a session that is open elsewhere, until that session has read it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Said { pub id: String, pub to: String, pub text: String, pub at: u64, pub got: Got, /** Why it never will be. */ pub lost: Option<String> }
 /// How far a message has got. Only what is known is said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -458,7 +462,8 @@ pub enum Push<'a> {
     Ask { ask: &'a Ask },
     Run { run: &'a Run },
     Sessions { sessions: &'a [Native] },
-    Pins { pins: &'a [String] },
+    Said { said: &'a [Said] },
+    Pins { pins: &'a [String], order: &'a [String] },
     Limits { limits: std::collections::BTreeMap<String, crate::limits::Reading> },
     Talk { talk: &'a Talk },
     TalkGone { id: &'a str },

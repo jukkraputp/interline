@@ -105,6 +105,7 @@ pub struct Bridge {
     /// Those that were under way when Interline last ended.
     cut: Mutex<Vec<String>>,
     closing: std::sync::atomic::AtomicBool,
+    said: Mutex<Vec<Said>>,
 }
 /// What a helper's turn can do to the outside: say what it is doing, and hit a wall.
 pub struct Host { bridge: Arc<Bridge>, id: String, allow: Vec<String>, tell: mpsc::Sender<String>, own: Arc<Mutex<Own>> }
@@ -135,7 +136,7 @@ impl Bridge {
         for r in runs.iter_mut().filter(|r| r.closed_at.is_none()) { r.closed_at = Some(now()); } // one that is still open says so again
         let peaks: Vec<_> = asks.iter().rev().filter_map(|a| Some((a.agent.id(), a.peak_mb?))).collect();
         let settings = std::fs::read_to_string(at("bridge.yaml")).ok().and_then(|t| serde_yaml_ng::from_str(&t).ok()).unwrap_or_default();
-        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), natives: Mutex::default(), marks: Mutex::new(Marks::load()), spent: Mutex::default(), hosted: Mutex::default(), live: Mutex::default(), hosts: OnceLock::new(), waits: Mutex::default(), sent: Mutex::default(), looked: Default::default(), limits: OnceLock::new(), unsent: Mutex::new(std::fs::read_to_string(at("letters.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()), cut: Mutex::new(cut), closing: Default::default(), settings: Mutex::new(settings) })
+        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), natives: Mutex::default(), marks: Mutex::new(Marks::load()), spent: Mutex::default(), hosted: Mutex::default(), live: Mutex::default(), hosts: OnceLock::new(), waits: Mutex::default(), sent: Mutex::default(), looked: Default::default(), limits: OnceLock::new(), unsent: Mutex::new(std::fs::read_to_string(at("letters.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()), cut: Mutex::new(cut), closing: Default::default(), said: Default::default(), settings: Mutex::new(settings) })
     }
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> { self.bus.subscribe() }
     pub fn push(&self, m: &Push) {
@@ -210,12 +211,13 @@ impl Bridge {
     pub fn spent(&self, account: &str) -> bool { self.spent.lock().unwrap().contains(account) }
     pub fn unspent(&self, account: &str) { self.spent.lock().unwrap().remove(account); }
     pub fn pins(&self) -> Vec<String> { self.marks.lock().unwrap().pins.clone() }
+    pub fn order(&self) -> Vec<String> { self.marks.lock().unwrap().order.clone() }
     pub fn pin(&self, id: &str, on: bool) { self.repin(|m| m.pin(id, on)); }
     pub fn repin(&self, f: impl FnOnce(&mut Marks)) {
         let mut m = self.marks.lock().unwrap();
-        let was = m.pins.clone();
+        let was = (m.pins.clone(), m.order.clone());
         f(&mut m);
-        if m.pins != was { self.push(&Push::Pins { pins: &m.pins }); }
+        if (&m.pins, &m.order) != (&was.0, &was.1) { self.push(&Push::Pins { pins: &m.pins, order: &m.order }); }
     }
     pub fn settings(&self) -> Settings { self.settings.lock().unwrap().clone() }
     pub fn set_settings(&self, s: Settings) -> Result<()> {
