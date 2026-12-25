@@ -1,4 +1,5 @@
 //! Messages from another session to one that is run from here. Every one of them says that it does not come from the person.
+use crate::lang::tr;
 use super::{Do, Hosts};
 use crate::bridge::now;
 use crate::error::{Stopped, user};
@@ -82,14 +83,14 @@ impl Hosts {
         let stopped = || user("The person stopped that session, so the message was not delivered.");
         let turn = line.lock_owned();
         tokio::pin!(turn);
-        let _mine = loop { tokio::select! { g = &mut turn => break g, () = stop.cancelled() => return Err(Stopped.into()), () = tokio::time::sleep(Duration::from_secs(1)) => doing("รอ session นั้นว่าง") } };
+        let _mine = loop { tokio::select! { g = &mut turn => break g, () = stop.cancelled() => return Err(Stopped.into()), () = tokio::time::sleep(Duration::from_secs(1)) => doing(tr("Waiting for that session to be free", "รอ session นั้นว่าง")) } };
         self.bring(id).await?;
         let b = loop {
             self.takes(id)?;
             if self.stops(id) != stops { return Err(stopped()); }
             self.read(id)?; // brings the earlier conversation in before the first new line
             if let Some(b) = self.begin(id, text)? { break b; }
-            doing("รอ session นั้นว่าง");
+            doing(tr("Waiting for that session to be free", "รอ session นั้นว่าง"));
             tokio::select! { () = stop.cancelled() => return Err(Stopped.into()), () = tokio::time::sleep(BEAT) => {} }
         };
         begun();
@@ -98,7 +99,7 @@ impl Hosts {
                 let all = self.all.lock().unwrap();
                 let l = all.get(id).ok_or_else(|| user("The person closed that session before it answered."))?;
                 if l.turns != b.turns { break; }
-                doing(&if l.talk.pending.is_empty() { l.talk.doing.clone().unwrap_or_else(|| "กำลังทำงาน".into()) } else { "รอผู้ใช้อนุญาตหรือตอบใน session นั้น".into() });
+                doing(&if l.talk.pending.is_empty() { l.talk.doing.clone().unwrap_or_else(|| tr("Working", "กำลังทำงาน").into()) } else { tr("Waiting for the person to allow or answer something in that session", "รอผู้ใช้อนุญาตหรือตอบใน session นั้น").into() });
             }
             tokio::time::sleep(BEAT).await;
         }

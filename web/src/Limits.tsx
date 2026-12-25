@@ -1,19 +1,20 @@
 import { Fragment, type ReactNode } from 'react';
 import { useApp } from './api.ts';
 import type { Limit, Reading } from './types.ts';
+import { qty, tr } from './tr.ts';
 
 const NEAR = 90;
 export function span(minutes: number): string {
-  return minutes === 300 ? '5 ชม.' : minutes === 10080 ? 'สัปดาห์นี้' : !minutes ? 'รอบนี้' : minutes % 1440 === 0 ? `${minutes / 1440} วัน` : `${Math.round(minutes / 60)} ชม.`;
+  return minutes === 300 ? tr('5 h', '5 ชม.') : minutes === 10080 ? tr('This week', 'สัปดาห์นี้') : !minutes ? tr('This period', 'รอบนี้') : minutes % 1440 === 0 ? tr(`${minutes / 1440} days`, `${minutes / 1440} วัน`) : tr(`${Math.round(minutes / 60)} h`, `${Math.round(minutes / 60)} ชม.`);
 }
 export function until(t: number): string {
   const m = Math.max(1, Math.round((t - Date.now()) / 60000)), h = Math.floor(m / 60), d = Math.floor(h / 24);
-  return m < 60 ? `อีก ${m} นาที` : h < 24 ? `อีก ${h} ชม.${m % 60 ? ` ${m % 60} นาที` : ''}` : `อีก ${d} วัน${h % 24 ? ` ${h % 24} ชม.` : ''}`;
+  return m < 60 ? tr(`in ${m} min`, `อีก ${m} นาที`) : h < 24 ? tr(`in ${h} h${m % 60 ? ` ${m % 60} min` : ''}`, `อีก ${h} ชม.${m % 60 ? ` ${m % 60} นาที` : ''}`) : tr(`in ${qty(d, 'day')}${h % 24 ? ` ${h % 24} h` : ''}`, `อีก ${d} วัน${h % 24 ? ` ${h % 24} ชม.` : ''}`);
 }
 /** A window that has started anew since it was read is empty again. */
 const used = (w: Limit) => (w.resetsAt && w.resetsAt < Date.now() ? 0 : w.used);
 const name = (w: Limit) => `${span(w.minutes)}${w.scope ? ` ${w.scope}` : ''}`;
-const say = (w: Limit) => `${name(w)} ใช้ไป ${Math.round(used(w))}%${w.resetsAt && used(w) ? ` รีเซ็ต${until(w.resetsAt)}` : ''}`;
+const say = (w: Limit) => tr(`${name(w)}: ${Math.round(used(w))}% used${w.resetsAt && used(w) ? `, resets ${until(w.resetsAt)}` : ''}`, `${name(w)} ใช้ไป ${Math.round(used(w))}%${w.resetsAt && used(w) ? ` รีเซ็ต${until(w.resetsAt)}` : ''}`);
 
 const Bar = ({ w }: { w: Limit }) => <span className={`gauge${used(w) >= NEAR ? ' near' : ''}`} aria-hidden="true"><i style={{ width: `${Math.min(100, used(w))}%` }} /></span>;
 
@@ -30,7 +31,7 @@ const family = (x: Limit) => /gemini/i.test(x.scope ?? '');
 export function LimitList({ r }: { r: Reading | undefined }) {
   if (!r) return null;
   if (!r.windows.length) return r.note ? <p className="hint">{r.note}</p> : null;
-  return <ul className="limits">{sorted(r.windows).map((w) => <li key={name(w)}><span>{name(w)}</span><Bar w={w} /><span>ใช้ไป {Math.round(used(w))}%{w.resetsAt && used(w) > 0 && <small> รีเซ็ต{until(w.resetsAt)}</small>}</span></li>)}</ul>;
+  return <ul className="limits">{sorted(r.windows).map((w) => <li key={name(w)}><span>{name(w)}</span><Bar w={w} /><span>{tr('Used ', 'ใช้ไป ')}{Math.round(used(w))}%{w.resetsAt && used(w) > 0 && <small>{tr(' resets ', ' รีเซ็ต')}{until(w.resetsAt)}</small>}</span></li>)}</ul>;
 }
 /** The two rows that every account is shown in: what fills up within a day or so, and what takes longer. */
 const SPLIT = 2880;
@@ -40,7 +41,7 @@ const pair = (r: Reading | undefined, model?: string | null) => { const w = main
 /** The same two as figures that stand in columns, so that accounts can be compared. */
 export function LimitFigures({ id }: { id: string }) {
   const r = useApp().state.limits[id];
-  return <>{pair(r).map((x, i) => <span key={i} className={`figure${x && used(x) >= NEAR ? ' bad' : ''}`} title={x && say(x)}>{x ? <><span className="sr">{span(x.minutes)} ใช้ไป </span>{Math.round(used(x))}%</> : <span className="none">{r ? <><span aria-hidden="true">–</span><span className="sr">ไม่มีโควตา{span(KINDS[i]![0])}</span></> : null}</span>}</span>)}</>;
+  return <>{pair(r).map((x, i) => <span key={i} className={`figure${x && used(x) >= NEAR ? ' bad' : ''}`} title={x && say(x)}>{x ? <><span className="sr">{span(x.minutes)}{tr(': used ', ' ใช้ไป ')}</span>{Math.round(used(x))}%</> : <span className="none">{r ? <><span aria-hidden="true">–</span><span className="sr">{tr('No limit: ', 'ไม่มีโควตา')}{span(KINDS[i]![0])}</span></> : null}</span>}</span>)}</>;
 }
 export const LimitHeads = () => <>{KINDS.map(([m]) => <small key={m} className="figure" aria-hidden="true">{span(m)}</small>)}</>;
 /** Every account whose quota a session has used: its own first, then those of its helpers. */
@@ -64,11 +65,11 @@ export function LimitMeter({ accounts, model }: { accounts: string[]; model?: st
       // The one that fills up first is the one to know the end of. Among several accounts only what is nearly used up needs that.
       const next = w.filter((x) => x.resetsAt && used(x) > (many ? NEAR - 1 : 0)).sort((p, q) => p.minutes - q.minutes)[0], alone = state.accounts.filter((x) => x.agent === a.agent).length < 2;
       return <span key={a.id} className={`quota c-${a.agent}`}>
-        <span className="who">{many && <i className={`bead c-${a.agent}`} />}<b><span className="sr">โควตาที่ใช้ไปของ </span>{alone ? { claude: 'Claude', codex: 'Codex', agy: 'AGY' }[a.agent] : a.label}</b>{next && <small>รีเซ็ต{until(next.resetsAt!)}</small>}</span>
+        <span className="who">{many && <i className={`bead c-${a.agent}`} />}<b><span className="sr">{tr('Quota used, ', 'โควตาที่ใช้ไปของ ')}</span>{alone ? { claude: 'Claude', codex: 'Codex', agy: 'AGY' }[a.agent] : a.label}</b>{next && <small>{tr('resets ', 'รีเซ็ต')}{until(next.resetsAt!)}</small>}</span>
         {two.map((x, i) => {
           const name = span(x ? x.minutes : KINDS[i]![0]);
           // Not every plan has both. An empty bar would say that nothing was used.
-          return <Fragment key={i}><small className={many ? 'sr' : ''}>{name}</small>{x ? <><Bar w={x} /><b className={used(x) >= NEAR ? 'bad' : ''}>{Math.round(used(x))}%</b></> : <small className="none">ไม่มี</small>}</Fragment>;
+          return <Fragment key={i}><small className={many ? 'sr' : ''}>{name}</small>{x ? <><Bar w={x} /><b className={used(x) >= NEAR ? 'bad' : ''}>{Math.round(used(x))}%</b></> : <small className="none">{tr('none', 'ไม่มี')}</small>}</Fragment>;
         })}
       </span>;
     })}
@@ -78,5 +79,5 @@ export function LimitMeter({ accounts, model }: { accounts: string[]; model?: st
 export function LimitWarning({ id, model, children }: { id: string; model?: string | null | undefined; children?: ReactNode }) {
   const r = useApp().state.limits[id], w = (r?.windows.some((x) => !x.scope) ? r.windows : main(r, model)).filter((x) => used(x) >= NEAR).sort((a, b) => b.used - a.used)[0];
   if (!w) return null;
-  return <p className="near-limit" role="status"><b className="bad">{used(w) >= 100 ? 'โควตาหมด' : 'โควตาใกล้หมด'}</b> {say(w)}{children}</p>;
+  return <p className="near-limit" role="status"><b className="bad">{used(w) >= 100 ? tr('Quota used up', 'โควตาหมด') : tr('Quota nearly used up', 'โควตาใกล้หมด')}</b> {say(w)}{children}</p>;
 }

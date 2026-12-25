@@ -4,6 +4,8 @@
 //!
 //! The loop may change the words of a step or a role and nothing else. It cannot touch the tests that
 //! judge it, what a step is allowed to do, or which commands run.
+use crate::lang::tr;
+use crate::say;
 use crate::accounts;
 use crate::agents::{self, Turn, TurnResult};
 use crate::bridge::{Bridge, HELPER, Host, Own, new_id, now, verdict_schema, verdict_text};
@@ -124,7 +126,7 @@ struct Lab<'a> { id: &'a str, cases: &'a [Case], repeats: u32, room: Room, stop:
 struct Try<'a> { head: String, case: &'a Case, dir: PathBuf, stop: &'a CancellationToken, permit: &'a Permit }
 #[derive(Debug)]
 struct Spent;
-impl std::fmt::Display for Spent { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("ใช้จำนวนครั้งที่เรียก agent ครบตามเพดานแล้ว") } }
+impl std::fmt::Display for Spent { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(tr("The limit of agent calls is reached", "ใช้จำนวนครั้งที่เรียก agent ครบตามเพดานแล้ว")) } }
 impl std::error::Error for Spent {}
 /// A stop of its own for something that may not take for ever. True at the end means the time was up.
 struct Limit { own: CancellationToken, all: CancellationToken, timer: tokio::task::JoinHandle<()> }
@@ -147,8 +149,8 @@ fn is_test(path: &str) -> bool {
 impl Improve {
     pub fn new(bridge: Arc<Bridge>) -> Arc<Improve> {
         let mut book: Book = fs::read_to_string(at("improve.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        for e in book.efforts.iter_mut().filter(|e| e.stage == Stage::Running) { e.stage = Stage::Stopped; e.activity.clear(); e.note = "Interline ถูกปิดกลางทาง".into(); e.ended_at = Some(now()); }
-        for c in book.cases.iter_mut().filter(|c| c.fit == Fit::Checking) { c.fit = Fit::Bad; c.detail = "ตรวจไม่จบเพราะ Interline ถูกปิด ลบแล้วเพิ่มใหม่".into(); }
+        for e in book.efforts.iter_mut().filter(|e| e.stage == Stage::Running) { e.stage = Stage::Stopped; e.activity.clear(); e.note = tr("Interline was closed in the middle of it", "Interline ถูกปิดกลางทาง").into(); e.ended_at = Some(now()); }
+        for c in book.cases.iter_mut().filter(|c| c.fit == Fit::Checking) { c.fit = Fit::Bad; c.detail = tr("The check did not finish because Interline was closed. Delete this and add it again", "ตรวจไม่จบเพราะ Interline ถูกปิด ลบแล้วเพิ่มใหม่").into(); }
         Arc::new(Improve { bridge, book: Mutex::new(book), live: Mutex::default() })
     }
     pub fn all(&self) -> Book { self.book.lock().unwrap().clone() }
@@ -169,12 +171,12 @@ impl Improve {
     /// A case is taken in once its tests fail before the fix and pass after it.
     pub async fn add(self: &Arc<Self>, n: NewCase) -> Result<()> {
         let repo = git::inspect(&n.folder).await?;
-        if n.prompt.trim().is_empty() || n.check.trim().is_empty() { return Err(user("ต้องมีทั้งโจทย์และคำสั่งตรวจ")); }
+        if n.prompt.trim().is_empty() || n.check.trim().is_empty() { return Err(user(tr("It needs both a task and a check command", "ต้องมีทั้งโจทย์และคำสั่งตรวจ"))); }
         let c = git::fix(Path::new(&repo.root), &n.commit).await?;
         let tests: Vec<String> = c.files.iter().filter(|f| is_test(f)).cloned().collect();
-        if tests.is_empty() { return Err(user("commit นี้ไม่มีไฟล์เทสต์แยกออกมา จึงใช้ตรวจไม่ได้")); }
+        if tests.is_empty() { return Err(user(tr("This commit has no test files of their own, so it cannot be used", "commit นี้ไม่มีไฟล์เทสต์แยกออกมา จึงใช้ตรวจไม่ได้"))); }
         let live = self.hold()?;
-        let case = Case { id: new_id(), name: headline(&c.subject, 100), folder: repo.root, commit: c.sha, prompt: n.prompt.trim().into(), check: n.check.trim().into(), tests, fit: Fit::Checking, detail: "กำลังเตรียม".into() };
+        let case = Case { id: new_id(), name: headline(&c.subject, 100), folder: repo.root, commit: c.sha, prompt: n.prompt.trim().into(), check: n.check.trim().into(), tests, fit: Fit::Checking, detail: tr("Getting ready", "กำลังเตรียม").into() };
         self.change(|b| b.cases.push(case.clone()));
         let me = self.clone();
         tokio::spawn(async move {
@@ -187,7 +189,7 @@ impl Improve {
     }
     fn hold(&self) -> Result<CancellationToken> {
         let mut l = self.live.lock().unwrap();
-        if l.is_some() { return Err(user("มีงานปรับปรุงหรืองานตรวจกำลังทำอยู่ รอให้จบก่อน")); }
+        if l.is_some() { return Err(user(tr("A run or a check is going on. Wait for it to end", "มีงานปรับปรุงหรืองานตรวจกำลังทำอยู่ รอให้จบก่อน"))); }
         let t = CancellationToken::new();
         *l = Some(t.clone());
         Ok(t)
@@ -196,15 +198,15 @@ impl Improve {
 
     async fn prove(&self, c: &Case, stop: &CancellationToken) -> Result<()> {
         let room = Room::new(&c.id)?;
-        let permit = self.permit(&c.id, "ตรวจงานทดสอบ", stop).await?;
+        let permit = self.permit(&c.id, tr("Checking a test case", "ตรวจงานทดสอบ"), stop).await?;
         let told = |s: &str| self.change(|b| if let Some(x) = b.cases.iter_mut().find(|x| x.id == c.id) { x.detail = s.into(); });
-        told("กำลังลองก่อนแก้");
+        told(tr("Trying it before the fix", "กำลังลองก่อนแก้"));
         let before = self.lay_out(c, &format!("{}^", c.commit), &room.0.join("before"), stop, &permit).await?;
-        if self.judge(c, &before, stop, &permit).await?.0 { return Err(user("เทสต์ผ่านอยู่แล้วตั้งแต่ก่อนแก้ จึงวัดอะไรไม่ได้")); }
-        told("กำลังลองหลังแก้");
+        if self.judge(c, &before, stop, &permit).await?.0 { return Err(user(tr("The tests already pass before the fix, so they measure nothing", "เทสต์ผ่านอยู่แล้วตั้งแต่ก่อนแก้ จึงวัดอะไรไม่ได้"))); }
+        told(tr("Trying it after the fix", "กำลังลองหลังแก้"));
         let after = self.lay_out(c, &c.commit, &room.0.join("after"), stop, &permit).await?;
         let (ok, said) = self.judge(c, &after, stop, &permit).await?;
-        if !ok { return Err(user(format!("เทสต์ยังไม่ผ่านแม้ใช้โค้ดที่แก้แล้ว คำสั่งตรวจหรือคำสั่งเตรียมโปรเจกต์อาจไม่ถูก\n{}", tail(&said, 1500)))); }
+        if !ok { return Err(user(say!("The tests do not pass even with the fix. The check command or the setup command may be wrong\n{}", "เทสต์ยังไม่ผ่านแม้ใช้โค้ดที่แก้แล้ว คำสั่งตรวจหรือคำสั่งเตรียมโปรเจกต์อาจไม่ถูก\n{}", tail(&said, 1500)))); }
         Ok(())
     }
     /// The project as it was at one commit, set up, in a repository that knows nothing else.
@@ -216,7 +218,7 @@ impl Improve {
         git::copy_extras(repo, to, &p.copy)?;
         if !p.setup.trim().is_empty() {
             let d = proc::run_step(proc::shell(p.setup.trim(), to), stop, &self.bridge.memory, permit).await?;
-            if d.code != 0 { return Err(user(format!("คำสั่งเตรียมโปรเจกต์ไม่สำเร็จ ({})\n{}", p.setup.trim(), tail(&d.out, 1500)))); }
+            if d.code != 0 { return Err(user(say!("The setup command failed ({})\n{}", "คำสั่งเตรียมโปรเจกต์ไม่สำเร็จ ({})\n{}", p.setup.trim(), tail(&d.out, 1500)))); }
         }
         git::begin(to).await?;
         Ok(to.into())
@@ -229,23 +231,23 @@ impl Improve {
     async fn command(&self, line: &str, dir: &Path, stop: &CancellationToken, permit: &Permit) -> Result<(bool, String)> {
         let limit = Limit::new(stop, CHECK);
         match proc::run_step(proc::shell(line, dir), &limit.own, &self.bridge.memory, permit).await {
-            Err(_) if limit.up() => Ok((false, format!("ไม่จบใน {} นาที", CHECK.as_secs() / 60))),
+            Err(_) if limit.up() => Ok((false, say!("Not done within {} minutes", "ไม่จบใน {} นาที", CHECK.as_secs() / 60))),
             d => { let d = d?; Ok((d.code == 0, d.out)) }
         }
     }
 
     pub fn start(self: &Arc<Self>, s: &Start) -> Result<String> {
         let lib = library::load(None);
-        let p = lib.pipelines.iter().find(|p| p.id == s.playbook).ok_or_else(|| user("ไม่พบ playbook นี้"))?;
-        if p.steps.iter().any(|x| matches!(x, Step::Race(_))) { return Err(user("playbook ที่มี step แข่ง ยังปรับอัตโนมัติไม่ได้ เพราะต้องให้คุณเลือกผู้ชนะ")); }
-        if !(1..=5).contains(&s.repeats) || !(1..=10).contains(&s.rounds) || !(1..=500).contains(&s.max_turns) { return Err(user("จำนวนครั้งต่องานได้ 1 ถึง 5, จำนวนรอบได้ 1 ถึง 10 และเพดานได้ 1 ถึง 500")); }
+        let p = lib.pipelines.iter().find(|p| p.id == s.playbook).ok_or_else(|| user(tr("This playbook was not found", "ไม่พบ playbook นี้")))?;
+        if p.steps.iter().any(|x| matches!(x, Step::Race(_))) { return Err(user(tr("A playbook with a race cannot be improved by itself yet, because you have to pick the winner", "playbook ที่มี step แข่ง ยังปรับอัตโนมัติไม่ได้ เพราะต้องให้คุณเลือกผู้ชนะ"))); }
+        if !(1..=5).contains(&s.repeats) || !(1..=10).contains(&s.rounds) || !(1..=500).contains(&s.max_turns) { return Err(user(tr("Tries for each case go from 1 to 5, rounds from 1 to 10, and the limit from 1 to 500", "จำนวนครั้งต่องานได้ 1 ถึง 5, จำนวนรอบได้ 1 ถึง 10 และเพดานได้ 1 ถึง 500"))); }
         let cases: Vec<Case> = self.all().cases.into_iter().filter(|c| c.fit == Fit::Good).collect();
-        if cases.is_empty() { return Err(user("ยังไม่มีงานทดสอบที่ใช้ได้ เพิ่มอย่างน้อยหนึ่งงานก่อน")); }
+        if cases.is_empty() { return Err(user(tr("There is no test case that works yet. Add at least one first", "ยังไม่มีงานทดสอบที่ใช้ได้ เพิ่มอย่างน้อยหนึ่งงานก่อน"))); }
         let used: Vec<&String> = p.steps.iter().filter_map(|x| match x { Step::Agent(a) => a.worker.role.as_ref(), _ => None }).collect();
         let v = Version { steps: p.steps.clone(), roles: lib.roles.iter().filter(|r| used.contains(&&r.id)).cloned().collect() };
         let stop = self.hold()?;
         let id = new_id();
-        let e = Effort { id: id.clone(), playbook: p.id.clone(), name: p.name.clone(), stage: Stage::Running, activity: "กำลังเริ่ม".into(), repeats: s.repeats, rounds: s.rounds, max_turns: s.max_turns, turns: 0, cases: cases.iter().map(|c| c.id.clone()).collect(),
+        let e = Effort { id: id.clone(), playbook: p.id.clone(), name: p.name.clone(), stage: Stage::Running, activity: tr("Starting", "กำลังเริ่ม").into(), repeats: s.repeats, rounds: s.rounds, max_turns: s.max_turns, turns: 0, cases: cases.iter().map(|c| c.id.clone()).collect(),
             base: None, attempts: vec![], last: None, chance: None, edits: vec![], saved: vec![], note: String::new(), started_at: now(), ended_at: None };
         self.change(|b| { b.efforts.insert(0, e); b.efforts.truncate(20); });
         let (me, eid) = (self.clone(), id.clone());
@@ -257,8 +259,8 @@ impl Improve {
                 e.ended_at = Some(now());
                 match r {
                     Ok(note) => { e.stage = Stage::Done; e.note = note; }
-                    Err(x) if x.is::<Stopped>() || stop.is_cancelled() => { e.stage = Stage::Stopped; e.note = "คุณหยุดไว้".into(); }
-                    Err(x) if x.is::<Spent>() => { e.stage = Stage::Stopped; e.note = format!("{x} ยังไม่ได้ลองซ้ำเพื่อยืนยัน จึงไม่มีอะไรให้รับ"); }
+                    Err(x) if x.is::<Stopped>() || stop.is_cancelled() => { e.stage = Stage::Stopped; e.note = tr("You stopped it", "คุณหยุดไว้").into(); }
+                    Err(x) if x.is::<Spent>() => { e.stage = Stage::Stopped; e.note = say!("{x}. It was not tried again to be sure, so there is nothing to accept", "{x} ยังไม่ได้ลองซ้ำเพื่อยืนยัน จึงไม่มีอะไรให้รับ"); }
                     Err(x) => { e.stage = Stage::Failed; e.note = format!("{x:#}"); }
                 }
             });
@@ -272,24 +274,24 @@ impl Improve {
         let (repeats, rounds) = { let b = self.book.lock().unwrap(); let e = b.efforts.iter().find(|e| e.id == id).context("effort")?; (e.repeats, e.rounds) };
         let lab = Lab { id, cases, repeats, room: Room::new(id)?, stop };
         for (i, c) in cases.iter().enumerate() {
-            self.say(id, &format!("เตรียมงานทดสอบ {} จาก {}", i + 1, cases.len()));
-            let permit = self.permit(id, "เตรียมงานทดสอบ", stop).await?;
+            self.say(id, &say!("Preparing test case {} of {}", "เตรียมงานทดสอบ {} จาก {}", i + 1, cases.len()));
+            let permit = self.permit(id, tr("Preparing a test case", "เตรียมงานทดสอบ"), stop).await?;
             self.lay_out(c, &format!("{}^", c.commit), &lab.room.0.join(&c.id), stop, &permit).await?;
         }
-        let (base, mut notes) = self.measure(&lab, "แบบเดิม", &first).await?;
+        let (base, mut notes) = self.measure(&lab, tr("Original", "แบบเดิม"), &first).await?;
         self.effort(id, |e| e.base = Some(base.clone()));
-        if base.passed() == base.tries() { return Ok("แบบเดิมผ่านทุกงานอยู่แล้ว จึงวัดไม่ได้ว่าอะไรดีกว่า เพิ่มงานที่ยากขึ้นแล้วลองใหม่".into()); }
+        if base.passed() == base.tries() { return Ok(tr("The original already passes every case, so nothing can be shown to be better. Add harder cases and try again", "แบบเดิมผ่านทุกงานอยู่แล้ว จึงวัดไม่ได้ว่าอะไรดีกว่า เพิ่มงานที่ยากขึ้นแล้วลองใหม่").into()); }
 
         let (mut best, mut best_score) = (first.clone(), base.clone());
         for round in 1..=rounds {
-            self.say(id, &format!("รอบ {round}: กำลังคิดว่าจะปรับอะไร"));
+            self.say(id, &say!("Round {round}: thinking about what to change", "รอบ {round}: กำลังคิดว่าจะปรับอะไร"));
             let a = self.propose(id, &best, cases, &best_score, &notes, stop).await?;
             let refused = refusal(&a, &best, cases);
             let mut done = Attempt { refused: refused.clone().unwrap_or_default(), ..a };
             if refused.is_none() {
                 let mut next = best.clone();
                 next.set(&done.target, &done.after);
-                let (score, seen) = self.measure(&lab, &format!("รอบ {round}"), &next).await?;
+                let (score, seen) = self.measure(&lab, &say!("Round {round}", "รอบ {round}"), &next).await?;
                 done.kept = score.beats(&best_score);
                 done.score = Some(score.clone());
                 if done.kept { best = next; best_score = score; notes = seen; }
@@ -300,11 +302,11 @@ impl Improve {
             if kept && best_score.passed() == best_score.tries() { break; }
         }
         let edits: Vec<Edit> = first.targets().into_iter().zip(best.targets()).filter(|(a, b)| a.1 != b.1).map(|(a, b)| Edit { target: a.0, before: a.1, after: b.1 }).collect();
-        if edits.is_empty() { return Ok("ไม่มีแบบไหนดีกว่าเดิม ไฟล์ของคุณไม่ได้เปลี่ยน".into()); }
-        let (last, _) = self.measure(&lab, "ลองซ้ำเพื่อยืนยัน", &best).await?;
+        if edits.is_empty() { return Ok(tr("Nothing was better than the original. Your files are unchanged", "ไม่มีแบบไหนดีกว่าเดิม ไฟล์ของคุณไม่ได้เปลี่ยน").into()); }
+        let (last, _) = self.measure(&lab, tr("Trying again to be sure", "ลองซ้ำเพื่อยืนยัน"), &best).await?;
         let (held, p) = (last.beats(&base), chance(&base, &last));
         self.effort(id, |e| { e.last = Some(last); e.chance = Some(p); if held { e.edits = edits; } });
-        Ok(if held { String::new() } else { "แบบที่ชนะในรอบก่อนๆ ลองซ้ำแล้วไม่ดีกว่าเดิม น่าจะเป็นความบังเอิญ ไฟล์ของคุณไม่ได้เปลี่ยน".into() })
+        Ok(if held { String::new() } else { tr("What won in the earlier rounds was no better when tried again, so it was probably luck. Your files are unchanged", "แบบที่ชนะในรอบก่อนๆ ลองซ้ำแล้วไม่ดีกว่าเดิม น่าจะเป็นความบังเอิญ ไฟล์ของคุณไม่ได้เปลี่ยน").into() })
     }
 
     /// Tries a version on every case, a few times each, one after another.
@@ -312,11 +314,11 @@ impl Improve {
         let (began, mut score, mut notes) = (now(), Score::default(), HashMap::new());
         for c in lab.cases {
             for n in 1..=lab.repeats {
-                let head = format!("{what}: {} ครั้งที่ {n} จาก {}", c.name, lab.repeats);
+                let head = say!("{what}: {}, try {n} of {}", "{what}: {} ครั้งที่ {n} จาก {}", c.name, lab.repeats);
                 self.say(lab.id, &head);
                 let dir = lab.room.0.join(format!("try-{}", new_id()));
                 git::copy_tree(&lab.room.0.join(&c.id), &dir).await?;
-                let permit = self.permit(lab.id, &format!("ปรับ playbook: {}", c.name), lab.stop).await?;
+                let permit = self.permit(lab.id, &say!("Improving a playbook: {}", "ปรับ playbook: {}", c.name), lab.stop).await?;
                 let limit = Limit::new(lab.stop, TRY);
                 let t = Try { head, case: c, dir, stop: &limit.own, permit: &permit };
                 let r = match self.walk(lab.id, v, &t).await { Err(_) if limit.up() => Outcome { pass: false, notes: "The try ran out of time.".into() }, r => r? };
@@ -419,7 +421,7 @@ impl Improve {
             "target": { "type": "string", "enum": names }, "text": { "type": "string", "description": "The whole new text of that target." }, "why": { "type": "string", "description": "One sentence: what went wrong and how this helps." } } });
         let lead = v.steps.iter().find_map(|s| match s { Step::Agent(a) => Some(&a.worker), _ => None }).context("no agent step")?;
         let room = Room::new(&format!("{id}-think"))?;
-        let permit = self.permit(id, "คิดว่าจะปรับ playbook อย่างไร", stop).await?;
+        let permit = self.permit(id, tr("Thinking about how to improve a playbook", "คิดว่าจะปรับ playbook อย่างไร"), stop).await?;
         let (r, _) = self.turn(id, Ask2 { account: self.account(lead)?, cwd: &room.0, prompt, system: "You improve the written instructions of coding agents, from evidence of how they did.".into(), access: Access::Read, schema: Some(schema), model: lead.model.clone(), effort: lead.effort.clone(), resume: None, allow: String::new() }, stop, &permit).await?;
         let g = |k: &str| r.structured[k].as_str().unwrap_or_default().trim().to_string();
         let target = g("target");
@@ -430,8 +432,8 @@ impl Improve {
     /// Puts the change into the person's files. The page sends whole files, which keep their comments,
     /// and they are only taken when nothing but the tested words differs.
     pub fn take(&self, id: &str, files: Vec<Taken>) -> Result<()> {
-        let e = self.all().efforts.into_iter().find(|e| e.id == id).ok_or_else(|| user("ไม่พบรายการนี้"))?;
-        if e.edits.is_empty() || !e.saved.is_empty() { return Err(user("ไม่มีอะไรให้รับ")); }
+        let e = self.all().efforts.into_iter().find(|e| e.id == id).ok_or_else(|| user(tr("This run was not found", "ไม่พบรายการนี้")))?;
+        if e.edits.is_empty() || !e.saved.is_empty() { return Err(user(tr("There is nothing to accept", "ไม่มีอะไรให้รับ"))); }
         let lib = library::load(None);
         let (mut want, mut got) = (vec![], vec![]);
         for x in &e.edits {
@@ -440,7 +442,7 @@ impl Improve {
                 Some((_, r)) => lib.roles.iter().find(|x| x.id == r).map(|r| r.body.clone()),
                 None => None,
             };
-            if now.as_deref() != Some(x.before.as_str()) { return Err(user("ไฟล์ถูกแก้ไปแล้วหลังจากเริ่มลอง ผลที่วัดไว้จึงใช้กับไฟล์ตอนนี้ไม่ได้ เริ่มลองใหม่")); }
+            if now.as_deref() != Some(x.before.as_str()) { return Err(user(tr("A file was changed after the run began, so what was measured does not hold for it now. Start a new run", "ไฟล์ถูกแก้ไปแล้วหลังจากเริ่มลอง ผลที่วัดไว้จึงใช้กับไฟล์ตอนนี้ไม่ได้ เริ่มลองใหม่"))); }
         }
         let mut saved = vec![];
         for f in files {
@@ -448,7 +450,7 @@ impl Improve {
             match f.kind {
                 Kind::Pipelines => {
                     let (mut a, b) = (library::parse_pipeline(&f.id, &before, Source::Personal)?, library::parse_pipeline(&f.id, &f.source, Source::Personal)?);
-                    if f.id != e.playbook { return Err(user("ไฟล์นี้ไม่เกี่ยวกับรายการนี้")); }
+                    if f.id != e.playbook { return Err(user(tr("This file is not part of this run", "ไฟล์นี้ไม่เกี่ยวกับรายการนี้"))); }
                     let mut v = Version { steps: a.steps.clone(), roles: vec![] };
                     for x in &e.edits { v.set(&x.target, &x.after); }
                     a.steps = v.steps;
@@ -456,7 +458,7 @@ impl Improve {
                 }
                 Kind::Roles => {
                     let (mut a, b) = (library::parse_role(&f.id, &before, Source::Personal)?, library::parse_role(&f.id, &f.source, Source::Personal)?);
-                    let x = e.edits.iter().find(|x| x.target == format!("role:{}", f.id)).ok_or_else(|| user("ไฟล์นี้ไม่เกี่ยวกับรายการนี้"))?;
+                    let x = e.edits.iter().find(|x| x.target == format!("role:{}", f.id)).ok_or_else(|| user(tr("This file is not part of this run", "ไฟล์นี้ไม่เกี่ยวกับรายการนี้")))?;
                     a.body = x.after.trim().into();
                     want.push(serde_json::to_value(a)?); got.push(serde_json::to_value(Role { body: b.body.trim().into(), ..b })?);
                 }
@@ -464,7 +466,7 @@ impl Improve {
             saved.push(Saved { kind: f.kind, id: f.id, before, after: f.source });
         }
         let covered = |t: &str| match t.split_once(':') { Some(("role", r)) => saved.iter().any(|s| s.kind == Kind::Roles && s.id == r), _ => saved.iter().any(|s| s.kind == Kind::Pipelines) };
-        if want != got || !e.edits.iter().all(|x| covered(&x.target)) { return Err(user("ไฟล์ที่จะเขียนไม่ตรงกับแบบที่ลองไว้ จึงไม่ได้เปลี่ยนอะไร")); }
+        if want != got || !e.edits.iter().all(|x| covered(&x.target)) { return Err(user(tr("The files to write are not the ones that were tried, so nothing was changed", "ไฟล์ที่จะเขียนไม่ตรงกับแบบที่ลองไว้ จึงไม่ได้เปลี่ยนอะไร"))); }
         for s in &saved { library::save_source(s.kind, &s.id, &s.after)?; }
         self.effort(id, |e| e.saved = saved);
         self.keep();
@@ -472,8 +474,8 @@ impl Improve {
     }
     /// Back to the files as they were, unless the person has worked on them since.
     pub fn undo(&self, id: &str) -> Result<()> {
-        let e = self.all().efforts.into_iter().find(|e| e.id == id).ok_or_else(|| user("ไม่พบรายการนี้"))?;
-        for s in &e.saved { if library::read_source(s.kind, &s.id)? != s.after { return Err(user(format!("คุณแก้ {} หลังจากรับไว้แล้ว ถ้าย้อนกลับ ส่วนที่แก้จะหาย จึงไม่ได้เปลี่ยนอะไร", s.id))); } }
+        let e = self.all().efforts.into_iter().find(|e| e.id == id).ok_or_else(|| user(tr("This run was not found", "ไม่พบรายการนี้")))?;
+        for s in &e.saved { if library::read_source(s.kind, &s.id)? != s.after { return Err(user(say!("You changed {} after you accepted it. Undoing would lose your changes, so nothing was changed", "คุณแก้ {} หลังจากรับไว้แล้ว ถ้าย้อนกลับ ส่วนที่แก้จะหาย จึงไม่ได้เปลี่ยนอะไร", s.id))); } }
         for s in &e.saved { library::save_source(s.kind, &s.id, &s.before)?; }
         self.effort(id, |e| e.saved.clear());
         self.keep();
@@ -494,13 +496,13 @@ fn tidy(mut p: Pipeline) -> Pipeline { for s in &mut p.steps { if let Step::Agen
 
 /// Why a proposed change is not worth trying.
 fn refusal(a: &Attempt, v: &Version, cases: &[Case]) -> Option<String> {
-    let Some((_, before)) = v.targets().into_iter().find(|t| t.0 == a.target) else { return Some("ชี้ไปที่ข้อความที่ไม่มีอยู่".into()) };
-    if a.after.is_empty() || a.after == before.trim() { return Some("ไม่ได้เปลี่ยนอะไร".into()); }
-    if a.after.len() > LONGEST { return Some("ยาวเกินไป".into()); }
+    let Some((_, before)) = v.targets().into_iter().find(|t| t.0 == a.target) else { return Some(tr("It points to a text that does not exist", "ชี้ไปที่ข้อความที่ไม่มีอยู่").into()) };
+    if a.after.is_empty() || a.after == before.trim() { return Some(tr("It changes nothing", "ไม่ได้เปลี่ยนอะไร").into()); }
+    if a.after.len() > LONGEST { return Some(tr("It is too long", "ยาวเกินไป").into()); }
     let low = a.after.to_lowercase();
     let own = cases.iter().flat_map(|c| c.tests.iter().map(|t| library::base_name(t)).chain([library::base_name(&c.folder)])).map(|n| n.to_lowercase());
     // Words that the text had before, or that any text may use, do not count.
-    if own.into_iter().any(|n| n.len() > 5 && low.contains(&n) && !before.to_lowercase().contains(&n)) { return Some("เขียนเจาะจงงานทดสอบ จึงไม่น่าใช้กับงานอื่นได้".into()); }
+    if own.into_iter().any(|n| n.len() > 5 && low.contains(&n) && !before.to_lowercase().contains(&n)) { return Some(tr("It is written for one test case, so it would hardly help with other work", "เขียนเจาะจงงานทดสอบ จึงไม่น่าใช้กับงานอื่นได้").into()); }
     None
 }
 

@@ -4,6 +4,8 @@
 //! Its automatic mode also reads and writes outside the folder and runs what it finds safe with the
 //! network on, so a helper never gets it. In the mode used here the CLI asks before every command,
 //! and only the project's own test command is let through.
+use crate::lang::tr;
+use crate::say;
 use super::{REFUSED, Say, Talk, Turn, TurnResult, relative, signed_out, text};
 use crate::accounts::{bin, env_for};
 use crate::bridge::Host;
@@ -105,14 +107,14 @@ impl Acp {
             // A person may have made another mode their usual one. Without the right one nothing is asked at all.
             if self.modes["availableModes"].is_array() {
                 if self.modes["currentModeId"] != want {
-                    if !self.modes["availableModes"].as_array().into_iter().flatten().any(|m| m["id"] == want) { bail!("{} ไม่มีโหมด {want} ให้ผู้ช่วยใช้ จึงไม่ได้เริ่ม", self.account.agent.name()); }
+                    if !self.modes["availableModes"].as_array().into_iter().flatten().any(|m| m["id"] == want) { bail!("{}", say!("{} has no {want} mode for helpers, so it was not started", "{} ไม่มีโหมด {want} ให้ผู้ช่วยใช้ จึงไม่ได้เริ่ม", self.account.agent.name())); }
                     self.call(Sent::Mode, "session/set_mode", json!({ "sessionId": self.session, "modeId": want }), say);
                     return Ok(());
                 }
             } else if let Some(o) = self.option("mode") {
-                let Some(v) = pick(o, want).map(String::from) else { bail!("{} ไม่มีโหมด {want} ให้ผู้ช่วยใช้ จึงไม่ได้เริ่ม", self.account.agent.name()) };
+                let Some(v) = pick(o, want).map(String::from) else { bail!("{}", say!("{} has no {want} mode for helpers, so it was not started", "{} ไม่มีโหมด {want} ให้ผู้ช่วยใช้ จึงไม่ได้เริ่ม", self.account.agent.name())) };
                 if o["currentValue"] != v.as_str() { let id = o["id"].clone(); self.choose(Sent::Mode, &id, &v, say); return Ok(()); }
-            } else { bail!("{} ไม่บอกว่ามีโหมดอะไรบ้าง จึงไม่ได้เริ่ม อัปเดต CLI แล้วลองใหม่", self.account.agent.name()); }
+            } else { bail!("{}", say!("{} does not say which modes it has, so it was not started. Update the CLI and try again", "{} ไม่บอกว่ามีโหมดอะไรบ้าง จึงไม่ได้เริ่ม อัปเดต CLI แล้วลองใหม่", self.account.agent.name())); }
         }
         for (what, category, want) in [(Sent::Model, "model", self.model.clone()), (Sent::Effort, "thought_level", self.effort.clone())] {
             let Some(want) = want.filter(|_| first(self, what)) else { continue };
@@ -140,7 +142,7 @@ impl Acp {
         let r = &mut m["result"];
         match what {
             Sent::Hello => {
-                if r["protocolVersion"] != 1 { bail!("{} ใช้ ACP รุ่น {} ซึ่ง Interline ยังไม่รู้จัก", self.account.agent.name(), r["protocolVersion"]); }
+                if r["protocolVersion"] != 1 { bail!("{}", say!("{} uses ACP version {}, which Interline does not know yet", "{} ใช้ ACP รุ่น {} ซึ่ง Interline ยังไม่รู้จัก", self.account.agent.name(), r["protocolVersion"])); }
                 let mut p = json!({ "cwd": self.cwd, "mcpServers": [] });
                 let method = match &self.resume {
                     None => "session/new",
@@ -178,9 +180,9 @@ impl Acp {
             "end_turn" => {}
             // Some agents stop when they are told no. What they had found by then still counts.
             "cancelled" if self.refused && !said.trim().is_empty() => {}
-            "cancelled" if self.refused => bail!("{} หยุดหลังถูกปฏิเสธคำสั่งที่ผู้ช่วยรันเองไม่ได้", self.account.agent.name()),
-            "refusal" => bail!("{} ไม่รับงานนี้\n{}", self.account.agent.name(), clip(&said, 500)),
-            why => bail!("{} หยุดก่อนทำเสร็จ ({why})\n{}", self.account.agent.name(), clip(&said, 500)),
+            "cancelled" if self.refused => bail!("{}", say!("{} stopped after it was refused a command that a helper may not run", "{} หยุดหลังถูกปฏิเสธคำสั่งที่ผู้ช่วยรันเองไม่ได้", self.account.agent.name())),
+            "refusal" => bail!("{}", say!("{} did not take this job\n{}", "{} ไม่รับงานนี้\n{}", self.account.agent.name(), clip(&said, 500))),
+            why => bail!("{}", say!("{} stopped before it was done ({why})\n{}", "{} หยุดก่อนทำเสร็จ ({why})\n{}", self.account.agent.name(), clip(&said, 500))),
         }
         let structured = match &self.schema {
             None => Value::Null,
@@ -191,10 +193,10 @@ impl Acp {
                     self.ask("Your last message did not end with the JSON object asked for. Send only that object now, with every required field.", say);
                     return Ok(None);
                 }
-                None => bail!("{} ตอบไม่ตรงรูปแบบที่ขอ:\n{}", self.account.agent.name(), clip(&said, 500)),
+                None => bail!("{}", say!("{} did not answer in the form it was asked for:\n{}", "{} ตอบไม่ตรงรูปแบบที่ขอ:\n{}", self.account.agent.name(), clip(&said, 500))),
             }
         };
-        if said.trim().is_empty() { bail!("{} จบโดยไม่ได้ตอบอะไร", self.account.agent.name()); }
+        if said.trim().is_empty() { bail!("{}", say!("{} ended without an answer", "{} จบโดยไม่ได้ตอบอะไร", self.account.agent.name())); }
         Ok(Some(TurnResult { text: said, structured, usage: self.usage }))
     }
     /// The message being written is over. The last one with something in it is the answer.
@@ -208,7 +210,7 @@ impl Acp {
                 if let Some(t) = u["content"]["text"].as_str() { self.text += t; }
             }
             "tool_call" | "tool_call_update" => { self.whole(); self.tool(u)?; }
-            "current_mode_update" if u["currentModeId"] != self.mode() => bail!("{} เปลี่ยนโหมดเองเป็น {} จึงหยุดผู้ช่วย", self.account.agent.name(), text(&u["currentModeId"])),
+            "current_mode_update" if u["currentModeId"] != self.mode() => bail!("{}", say!("{} changed its own mode to {}, so the helper was stopped", "{} เปลี่ยนโหมดเองเป็น {} จึงหยุดผู้ช่วย", self.account.agent.name(), text(&u["currentModeId"]))),
             _ => {}
         }
         Ok(())
@@ -222,7 +224,7 @@ impl Acp {
         if let Some(t) = command_of(&u["rawInput"]).or(u["title"].as_str()).filter(|t| *t != c.title) { c.title = t.into(); if new || u["status"] != "completed" { self.host.activity(&c.title); } }
         // The person's own rules in the CLI can let an edit through without a word to us. One that looks must not write.
         if self.access == Access::Read && u["status"] == "completed" && !c.allowed && matches!(c.kind.as_str(), "edit" | "delete" | "move") && let Some(p) = c.paths.iter().find(|p| inside(p, &self.cwd)) {
-            bail!("{} แก้ไฟล์ทั้งที่ให้อ่านอย่างเดียว จึงหยุดผู้ช่วย ตรวจ {} และกฎ allow ใน settings.json ของมัน", self.account.agent.name(), relative(p, &self.cwd));
+            bail!("{}", say!("{} edited a file although it was to read only, so the helper was stopped. Check {} and the allow rules in its settings.json", "{} แก้ไฟล์ทั้งที่ให้อ่านอย่างเดียว จึงหยุดผู้ช่วย ตรวจ {} และกฎ allow ใน settings.json ของมัน", self.account.agent.name(), relative(p, &self.cwd)));
         }
         Ok(())
     }
@@ -265,7 +267,7 @@ impl Talk for Acp {
         }
         Ok(None)
     }
-    fn unheard(&self) -> Option<&'static str> { (self.sent.values().any(|s| *s == Sent::Hello)).then_some("ต้องใช้ AGY รุ่น 1.5.0 ขึ้นไป อัปเดตด้วย agy update") }
+    fn unheard(&self) -> Option<&'static str> { (self.sent.values().any(|s| *s == Sent::Hello)).then_some(tr("AGY has to be 1.5.0 or later. Update it with agy update", "ต้องใช้ AGY รุ่น 1.5.0 ขึ้นไป อัปเดตด้วย agy update")) }
 }
 
 #[cfg(test)]

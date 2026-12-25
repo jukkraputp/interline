@@ -12,6 +12,8 @@ pub mod line;
 pub mod models;
 pub mod trail;
 
+use crate::lang::tr;
+use crate::say;
 use crate::marks::{Needs, asks};
 use crate::accounts;
 use crate::agents::{Say, writer};
@@ -36,9 +38,9 @@ const QUIET: Duration = Duration::from_secs(600);
 const ITEMS_KEPT: usize = 600;
 const DAY: u64 = 24 * 3_600_000;
 /// Said for the person, and shown as said, when a session goes on after its quota ran out.
-const GO_ON: &str = "ทำต่อจากที่ค้างไว้ (Interline ส่งให้เองหลังโควตารีเซ็ต)";
+fn go_on() -> &'static str { tr("Go on from where you were (sent by Interline after the quota was reset)", "ทำต่อจากที่ค้างไว้ (Interline ส่งให้เองหลังโควตารีเซ็ต)") }
 /// What the person sends with one press to a session that hung.
-const AGAIN: &str = "ทำต่อจากที่ค้างไว้ ถ้ามีข้อความที่ยังไม่ได้ตอบ ให้ตอบก่อน";
+fn again() -> &'static str { tr("Go on from where you were. If a message has not been answered yet, answer it first", "ทำต่อจากที่ค้างไว้ ถ้ามีข้อความที่ยังไม่ได้ตอบ ให้ตอบก่อน") }
 const TALKS_KEPT: usize = 40;
 /// A program that was told to stop and has not by then is ended. The conversation is in its record.
 fn patience() -> Duration { wait("INTERLINE_STOP_MS", 8_000) }
@@ -149,10 +151,10 @@ impl Hosts {
         v
     }
     pub fn busy(&self) -> usize { self.all.lock().unwrap().values().filter(|l| l.talk.state != TalkState::Idle || l.talk.jobs.iter().any(Job::running)).count() }
-    fn get(&self, id: &str) -> Result<Talk> { self.all.lock().unwrap().get(id).map(|l| l.talk.clone()).ok_or_else(|| user("ไม่พบ session นี้")) }
+    fn get(&self, id: &str) -> Result<Talk> { self.all.lock().unwrap().get(id).map(|l| l.talk.clone()).ok_or_else(|| user(tr("This session was not found", "ไม่พบ session นี้"))) }
     fn save(&self) {
         let list: Vec<Talk> = self.list().into_iter().take(TALKS_KEPT).collect();
-        if let Err(e) = serde_json::to_string(&list).map_err(Into::into).and_then(|t| write_atomic(&at("talks.json"), &t)) { eprintln!("บันทึกรายการ session ไม่ได้: {e}"); }
+        if let Err(e) = serde_json::to_string(&list).map_err(Into::into).and_then(|t| write_atomic(&at("talks.json"), &t)) { eprintln!("{}", say!("Could not save the list of sessions: {e}", "บันทึกรายการ session ไม่ได้: {e}")); }
         self.tell_natives();
     }
     /// The watcher must not list these a second time, and a call for a helper goes by what is set here.
@@ -165,7 +167,7 @@ impl Hosts {
         let items = self.recall(&t);
         if t.away { return Ok((items, String::new())); } // it grows without this page hearing of it
         let mut all = self.all.lock().unwrap();
-        let l = all.get_mut(id).ok_or_else(|| user("ไม่พบ session นี้"))?;
+        let l = all.get_mut(id).ok_or_else(|| user(tr("This session was not found", "ไม่พบ session นี้")))?;
         Ok((l.items.get_or_insert_with(|| items.into()).iter().cloned().collect(), l.words.clone()))
     }
     /// Brings an earlier conversation in where only the CLI itself can tell it, which takes a moment.
@@ -176,7 +178,7 @@ impl Hosts {
         let _one = ONE.lock().await;
         let empty = || self.all.lock().unwrap().get(id).is_some_and(|l| l.items.is_none() && l.tx.is_none());
         let Some(n) = t.native.as_ref().filter(|_| empty()) else { return Ok(()) };
-        let items = acp::recall(&accounts::get(&t.account)?, n, &t.folder).await.unwrap_or_else(|e| vec![Item::note(&new_id(), &format!("อ่านบทสนทนาก่อนหน้าจาก AGY ไม่ได้: {e:#}"))]);
+        let items = acp::recall(&accounts::get(&t.account)?, n, &t.folder).await.unwrap_or_else(|e| vec![Item::note(&new_id(), &say!("Could not read the earlier conversation from AGY: {e:#}", "อ่านบทสนทนาก่อนหน้าจาก AGY ไม่ได้: {e:#}"))]);
         if empty() && let Some(l) = self.all.lock().unwrap().get_mut(id) { l.items = Some(items.into()); }
         Ok(())
     }
@@ -188,17 +190,17 @@ impl Hosts {
 
     pub async fn start(self: &Arc<Self>, n: NewTalk) -> Result<String> {
         let text = crate::files::with(&n.text, &n.files)?;
-        if text.is_empty() { return Err(user("พิมพ์สิ่งที่อยากให้ทำก่อน")); }
+        if text.is_empty() { return Err(user(tr("Type what you want done first", "พิมพ์สิ่งที่อยากให้ทำก่อน"))); }
         // Without a folder it gets an empty one of its own, so that it starts among nobody's files.
         let place = if n.folder.is_empty() { at(NO_FOLDER).join(new_id()) } else { PathBuf::from(&n.folder) };
-        if !n.folder.is_empty() && !place.is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", n.folder))); }
-        if let Some(p) = &n.parent { self.get(p).map_err(|_| user("session หลักปิดไปแล้ว"))?; }
+        if !n.folder.is_empty() && !place.is_dir() { return Err(user(say!("The folder {} was not found", "ไม่พบโฟลเดอร์ {}", n.folder))); }
+        if let Some(p) = &n.parent { self.get(p).map_err(|_| user(tr("The session above this one is closed", "session หลักปิดไปแล้ว")))?; }
         let account = accounts::get_for(n.account.as_deref().unwrap_or(n.agent.id()), n.agent)?;
         accounts::ready(&account).await?;
         if n.folder.is_empty() { std::fs::create_dir_all(&place)?; }
         let folder = place.canonicalize()?;
         let helpers = n.helpers.clone();
-        let id = self.add(&account, &folder.to_string_lossy(), if n.text.trim().is_empty() { "ไฟล์แนบ" } else { &n.text }, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty()), n.effort.filter(|e| !e.trim().is_empty())), None);
+        let id = self.add(&account, &folder.to_string_lossy(), if n.text.trim().is_empty() { tr("Attachments", "ไฟล์แนบ") } else { &n.text }, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty()), n.effort.filter(|e| !e.trim().is_empty())), None);
         if !n.folder.is_empty() { for f in [n.folder.as_str(), &folder.to_string_lossy()] { habits::note(f, account.agent, &account.id, &helpers); } }
         if n.parent.is_some() { self.put_under(&id, n.parent)?; }
         self.send(&id, text)?;
@@ -206,9 +208,9 @@ impl Hosts {
     }
     /// Goes on from a session that is open somewhere else, as a copy. The other one is not touched.
     pub fn fork(self: &Arc<Self>, native: &str) -> Result<String> {
-        let n = self.bridge.sessions().into_iter().find(|n| n.id == native).ok_or_else(|| user("session นี้ปิดไปแล้ว หรือมองไม่เห็นแล้ว"))?;
+        let n = self.bridge.sessions().into_iter().find(|n| n.id == native).ok_or_else(|| user(tr("This session is closed, or can no longer be seen", "session นี้ปิดไปแล้ว หรือมองไม่เห็นแล้ว")))?;
         let a = accounts::full(&n.account)?;
-        let id = self.add(&a, &n.folder, n.name.as_deref().or(n.asked.as_deref()).unwrap_or("แยกมาทำต่อ"), None, (Mode::Auto, None, None), Some(native.into()));
+        let id = self.add(&a, &n.folder, n.name.as_deref().or(n.asked.as_deref()).unwrap_or(tr("Copy", "แยกมาทำต่อ")), None, (Mode::Auto, None, None), Some(native.into()));
         if n.name.is_some() { self.change(&id, |t| t.naming = Some(Naming::Mine)); self.save(); }
         Ok(id)
     }
@@ -226,9 +228,9 @@ impl Hosts {
     /// anything else has nothing to act on.
     fn hand(self: &Arc<Self>, id: &str, what: Do) -> Result<()> {
         let mut all = self.all.lock().unwrap();
-        let l = all.get_mut(id).ok_or_else(|| user("ไม่พบ session นี้"))?;
+        let l = all.get_mut(id).ok_or_else(|| user(tr("This session was not found", "ไม่พบ session นี้")))?;
         let what = match &l.tx { Some(tx) => match tx.send(what) { Ok(()) => return Ok(()), Err(e) => e.0 }, None => what };
-        let Do::Send(_) = what else { return Err(user("session นี้ไม่ได้กำลังทำอะไรอยู่")) };
+        let Do::Send(_) = what else { return Err(user(tr("This session is not doing anything", "session นี้ไม่ได้กำลังทำอะไรอยู่"))) };
         self.spawn(id, l, what);
         Ok(())
     }
@@ -240,7 +242,7 @@ impl Hosts {
     }
     pub fn send(self: &Arc<Self>, id: &str, text: String) -> Result<()> {
         let text = text.trim().to_string();
-        if text.is_empty() { return Err(user("ยังไม่ได้พิมพ์อะไร")); }
+        if text.is_empty() { return Err(user(tr("There is nothing typed yet", "ยังไม่ได้พิมพ์อะไร"))); }
         self.back(id)?;
         self.read(id)?; // brings the earlier conversation in before the first new line
         self.item(id, Item::user(&text));
@@ -267,7 +269,7 @@ impl Hosts {
             // After days the person may have moved on, so it is theirs to say again.
             if now() - at > DAY { let _ = self.go_on(&id, false); continue; }
             let _ = self.bring(&id).await;
-            if let Err(e) = self.send(&id, GO_ON.into()) { self.over(&id, Some(format!("{e:#}"))); self.change(&id, |t| { t.full = None; t.needs = Some(Needs::Error); }); }
+            if let Err(e) = self.send(&id, go_on().into()) { self.over(&id, Some(format!("{e:#}"))); self.change(&id, |t| { t.full = None; t.needs = Some(Needs::Error); }); }
         }
     }
     pub fn stop(self: &Arc<Self>, id: &str) -> Result<()> {
@@ -280,11 +282,11 @@ impl Hosts {
             self.stop(id)?;
             let since = tokio::time::Instant::now();
             while self.get(id)?.state != TalkState::Idle {
-                if since.elapsed() > patience() + Duration::from_secs(20) { return Err(user("หยุด session นี้ไม่ได้ ปิด Interline แล้วเปิดใหม่")); }
+                if since.elapsed() > patience() + Duration::from_secs(20) { return Err(user(tr("Could not stop this session. Close Interline and open it again", "หยุด session นี้ไม่ได้ ปิด Interline แล้วเปิดใหม่"))); }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
-        self.send(id, AGAIN.into())
+        self.send(id, again().into())
     }
     /// The person has looked at what it did, or, with `all`, says that nothing is left to do about it.
     pub fn seen(&self, id: &str, all: bool) -> Result<()> {
@@ -293,7 +295,7 @@ impl Hosts {
     }
     pub fn answer(self: &Arc<Self>, id: &str, mut a: Answer) -> Result<()> {
         a.note = crate::files::with(&a.note, &a.files)?;
-        if !self.get(id)?.pending.iter().any(|p| p.id == a.id) { return Err(user("คำขอนี้ตอบไปแล้ว หรือไม่ต้องตอบแล้ว")); }
+        if !self.get(id)?.pending.iter().any(|p| p.id == a.id) { return Err(user(tr("This was already answered, or no longer needs an answer", "คำขอนี้ตอบไปแล้ว หรือไม่ต้องตอบแล้ว"))); }
         if !a.note.trim().is_empty() { self.item(id, Item::user(a.note.trim())); }
         self.change(id, |t| { t.pending.retain(|p| p.id != a.id); if t.pending.is_empty() { t.state = TalkState::Working; }
             if let Some(m) = a.mode.filter(|_| a.yes) { t.mode = m; } });
@@ -302,7 +304,7 @@ impl Hosts {
     /// The name of a session, here and in the CLI's own app.
     pub fn rename(self: &Arc<Self>, id: &str, title: &str) -> Result<()> {
         let title = headline(title, 100);
-        if title.is_empty() { return Err(user("ชื่อว่างไม่ได้")); }
+        if title.is_empty() { return Err(user(tr("The name cannot be empty", "ชื่อว่างไม่ได้"))); }
         self.get(id)?;
         self.change(id, |t| (t.title, t.naming) = (title.clone(), Some(Naming::Mine)));
         self.save();
@@ -329,15 +331,15 @@ impl Hosts {
         Ok(())
     }
     pub fn stop_job(self: &Arc<Self>, id: &str, job: &str) -> Result<()> {
-        if !self.get(id)?.jobs.iter().any(|j| j.id == job && j.running() && j.can_stop) { return Err(user("งานนี้จบไปแล้ว หรือหยุดจากที่นี่ไม่ได้")); }
+        if !self.get(id)?.jobs.iter().any(|j| j.id == job && j.running() && j.can_stop) { return Err(user(tr("This job is over, or cannot be stopped from here", "งานนี้จบไปแล้ว หรือหยุดจากที่นี่ไม่ได้"))); }
         self.hand(id, Do::StopJob(job.into()))
     }
     /// The end of what a job printed.
     pub fn printed(&self, id: &str, job: &str) -> Result<String> {
         const MOST: u64 = 64 * 1024;
         let all = self.all.lock().unwrap();
-        let l = all.get(id).ok_or_else(|| user("ไม่พบ session นี้"))?;
-        let j = l.talk.jobs.iter().find(|j| j.id == job).ok_or_else(|| user("ไม่พบงานนี้แล้ว"))?;
+        let l = all.get(id).ok_or_else(|| user(tr("This session was not found", "ไม่พบ session นี้")))?;
+        let j = l.talk.jobs.iter().find(|j| j.id == job).ok_or_else(|| user(tr("This job is gone", "ไม่พบงานนี้แล้ว")))?;
         if let Some(p) = l.printed.get(job) { return Ok(p.clone()); }
         let Some(f) = &j.log else { return Ok(String::new()) };
         let size = f.metadata().map_or(0, |m| m.len());
@@ -354,7 +356,7 @@ impl Hosts {
     }
     /// Claude Code changes with its next step, Codex with its next turn.
     pub fn model(self: &Arc<Self>, id: &str, m: String) -> Result<()> {
-        if m.trim().is_empty() { return Err(user("ยังไม่ได้เลือกโมเดล")); }
+        if m.trim().is_empty() { return Err(user(tr("No model picked yet", "ยังไม่ได้เลือกโมเดล"))); }
         self.get(id)?;
         self.change(id, |t| t.model = Some(m.clone()));
         self.save();
@@ -388,9 +390,9 @@ impl Hosts {
     /// The session and the CLI's name for it, when it can go on somewhere else now.
     fn movable(&self, id: &str) -> Result<(Talk, String)> {
         let t = self.get(id)?;
-        let Some(n) = t.native.clone().filter(|_| t.fork_from.is_none()) else { return Err(user("session นี้ยังไม่ได้เริ่ม พิมพ์สั่งงานก่อน")) };
-        if t.state != TalkState::Idle { return Err(user("รอให้ทำเสร็จหรือกดหยุดก่อน แล้วค่อยย้าย")); }
-        if t.jobs.iter().any(Job::running) { return Err(user("ยังมีงานเบื้องหลังอยู่ รอให้จบหรือหยุดก่อน เพราะมันจะหยุดเมื่อย้าย")); }
+        let Some(n) = t.native.clone().filter(|_| t.fork_from.is_none()) else { return Err(user(tr("This session has not started. Type what you want done first", "session นี้ยังไม่ได้เริ่ม พิมพ์สั่งงานก่อน"))) };
+        if t.state != TalkState::Idle { return Err(user(tr("Wait until it is done or press Stop, then move it", "รอให้ทำเสร็จหรือกดหยุดก่อน แล้วค่อยย้าย"))); }
+        if t.jobs.iter().any(Job::running) { return Err(user(tr("There is still work in the background. Wait for it or stop it first, because moving would end it", "ยังมีงานเบื้องหลังอยู่ รอให้จบหรือหยุดก่อน เพราะมันจะหยุดเมื่อย้าย"))); }
         Ok((t, n))
     }
     /// Ends the program behind a quiet session and waits until it has gone. The session itself stays.
@@ -409,10 +411,10 @@ impl Hosts {
         match t.agent {
             Agent::Claude => {
                 let (ok, said) = crate::errand::once(a, PathBuf::from(&t.folder), ["--desktop", "--resume", &n].map(String::from).to_vec(), Duration::from_secs(60)).await?;
-                if !ok { return Err(user(format!("Claude Code ยังย้ายไปแอพไม่ได้\n{}", if said.is_empty() { "ไม่ได้บอกเหตุผล" } else { proc::tail(&said, 600) }))); }
+                if !ok { return Err(user(say!("Claude Code could not move it to the app\n{}", "Claude Code ยังย้ายไปแอพไม่ได้\n{}", if said.is_empty() { tr("It did not say why", "ไม่ได้บอกเหตุผล") } else { proc::tail(&said, 600) }))); }
             }
             Agent::Codex => { accounts::open_link(&format!("codex://threads/{n}"))?; }
-            Agent::Agy => return Err(user("AGY ยังไม่มีทางเปิด session จากที่นี่ในแอพ")),
+            Agent::Agy => return Err(user(tr("AGY has no way yet to open a session from here in its app", "AGY ยังไม่มีทางเปิด session จากที่นี่ในแอพ"))),
         }
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.items = None; }
         self.change(id, |t| { t.away = true; t.needs = None; t.suggestion = None; });
@@ -422,9 +424,9 @@ impl Hosts {
     /// A new session in the app, in the same folder, with a message ready that says where to read what was said here.
     pub fn new_in_app(&self, id: &str) -> Result<()> {
         let (t, n) = self.movable(id)?;
-        let record = crate::sessions::find_record(&accounts::get(&t.account)?, &n, &t.folder).ok_or_else(|| user("ไม่พบบันทึกของ session นี้"))?;
+        let record = crate::sessions::find_record(&accounts::get(&t.account)?, &n, &t.folder).ok_or_else(|| user(tr("The record of this session was not found", "ไม่พบบันทึกของ session นี้")))?;
         let (folder, words) = (accounts::escaped(&t.folder), accounts::escaped(&format!("Go on from a session that was started elsewhere. Read the end of its transcript first, then say in a few lines where it stands and wait for me: {}", record.display())));
-        accounts::open_link(&match t.agent { Agent::Claude => format!("claude://code/new?folder={folder}&q={words}"), Agent::Codex => format!("codex://threads/new?path={folder}&prompt={words}"), Agent::Agy => return Err(user("AGY ยังไม่มีทางเปิด session จากที่นี่ในแอพ")) })?;
+        accounts::open_link(&match t.agent { Agent::Claude => format!("claude://code/new?folder={folder}&q={words}"), Agent::Codex => format!("codex://threads/new?path={folder}&prompt={words}"), Agent::Agy => return Err(user(tr("AGY has no way yet to open a session from here in its app", "AGY ยังไม่มีทางเปิด session จากที่นี่ในแอพ"))) })?;
         Ok(())
     }
     /// Takes a session back from the app, with whatever was said there.
@@ -497,7 +499,7 @@ impl Hosts {
             }),
             Change::Printed(job, text) => if let Some(l) = self.all.lock().unwrap().get_mut(id) { proc::push_tail(l.printed.entry(job).or_default(), &crate::remote::plain(&text), 32_000); },
             Change::Mode(m) => { self.change(id, |t| t.mode = m); self.save(); }
-            Change::Refused(m, why) => { self.change(id, |t| t.mode = m); self.item(id, Item::note(&new_id(), &format!("ใช้โหมดนี้ไม่ได้ กลับไปเป็นแบบเดิมแล้ว: {why}"))); self.save(); }
+            Change::Refused(m, why) => { self.change(id, |t| t.mode = m); self.item(id, Item::note(&new_id(), &say!("This mode cannot be used, so it is back to the one before: {why}", "ใช้โหมดนี้ไม่ได้ กลับไปเป็นแบบเดิมแล้ว: {why}"))); self.save(); }
             Change::Using(m) => if self.get(id).is_ok_and(|t| t.using.as_ref() != Some(&m)) { self.change(id, |t| t.using = Some(m)); },
             Change::Effort(e) => if self.get(id).is_ok_and(|t| t.using_effort != e) { self.change(id, |t| t.using_effort = e); },
             // One that comes after the next message was sent is about a moment that has passed.
@@ -506,7 +508,7 @@ impl Hosts {
                 let n = headline(n.trim().trim_matches(['"', '“', '”', '`', '*']), 100);
                 if !n.is_empty() && self.get(id).is_ok_and(|t| t.naming != Some(Naming::Mine) && (t.title != n || t.naming != Some(Naming::Set))) { self.change(id, |t| (t.title, t.naming) = (n, Some(Naming::Set))); self.save(); }
             }
-            Change::Kept(m, why) => { self.change(id, |t| t.model = m); self.item(id, Item::note(&new_id(), &format!("เปลี่ยนโมเดลไม่ได้: {why}"))); self.save(); }
+            Change::Kept(m, why) => { self.change(id, |t| t.model = m); self.item(id, Item::note(&new_id(), &say!("Could not change the model: {why}", "เปลี่ยนโมเดลไม่ได้: {why}"))); self.save(); }
             Change::Full(at) => self.change(id, |t| t.full = Some(if at == 0 { now() + 30 * 60_000 } else { at })),
             Change::Done(why) => { self.over(id, why); self.save(); }
         }
@@ -567,7 +569,7 @@ impl Hosts {
     async fn serve(&self, id: &str, talk: &Talk, rx: &mut mpsc::UnboundedReceiver<Do>, again: Option<String>) -> Result<Option<String>> {
         let account = accounts::get_for(&talk.account, talk.agent)?;
         accounts::ready(&account).await?;
-        if !Path::new(&talk.folder).is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", talk.folder))); }
+        if !Path::new(&talk.folder).is_dir() { return Err(user(say!("The folder {} was not found", "ไม่พบโฟลเดอร์ {}", talk.folder))); }
         self.name_there(&account, id);
         let talk = &Talk { naming: self.get(id)?.naming, ..talk.clone() };
         // On the person's own computer a guess would only keep the next message waiting.
@@ -576,8 +578,8 @@ impl Hosts {
         // The guard ends it together with what it started. Dropping it would end it alone.
         cmd.env("INTERLINE_TALK", id).kill_on_drop(false);
         let who = accounts::signed_in(&account);
-        let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", talk.agent.id())) } else { e.into() })?;
-        self.bridge.memory.host(id, &format!("{} ใน {}", talk.agent.name(), crate::library::base_name(&talk.folder)), child.id());
+        let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {} ในเครื่อง", talk.agent.id())) } else { e.into() })?;
+        self.bridge.memory.host(id, &say!("{} in {}", "{} ใน {}", talk.agent.name(), crate::library::base_name(&talk.folder)), child.id());
         let watched = crate::guard::watch(child.id());
         self.change(id, |t| t.pid = child.id());
         self.tell_natives();
@@ -604,7 +606,7 @@ impl Hosts {
             let busy = now_is.as_ref().is_ok_and(|(s, ..)| *s != TalkState::Idle);
             if !busy { halt = None; }
             if halt.is_some_and(|h| h.elapsed() >= patience()) {
-                self.item(id, Item::note(&new_id(), &format!("{} ไม่ตอบคำสั่งหยุด จึงปิดโปรแกรมแล้ว บทสนทนายังอยู่ สั่งต่อได้เลย", talk.agent.name())));
+                self.item(id, Item::note(&new_id(), &say!("{} did not answer Stop, so its program was closed. The conversation is kept, and you can go on", "{} ไม่ตอบคำสั่งหยุด จึงปิดโปรแกรมแล้ว บทสนทนายังอยู่ สั่งต่อได้เลย", talk.agent.name())));
                 self.over(id, None);
                 self.save();
                 break Ok(None);
@@ -636,7 +638,7 @@ impl Hosts {
                     Ok(0) | Err(_) => {
                         let code = child.wait().await.ok().and_then(|s| s.code());
                         let err = tokio::time::timeout(Duration::from_secs(1), errors).await.ok().and_then(Result::ok).unwrap_or_default();
-                        break Err(user(format!("{} ปิดตัวไป (exit {})\n{}", talk.agent.name(), code.map_or("?".into(), |c| c.to_string()), err.trim()).trim().to_string()));
+                        break Err(user(say!("{} closed (exit {})\n{}", "{} ปิดตัวไป (exit {})\n{}", talk.agent.name(), code.map_or("?".into(), |c| c.to_string()), err.trim()).trim().to_string()));
                     }
                     Ok(_) => { if let Ok(m) = serde_json::from_slice::<Value>(&buf) {
                         if at_work(&m) { heard = tokio::time::Instant::now(); if self.get(id).is_ok_and(|t| t.quiet.is_some()) { self.change(id, |t| t.quiet = None); } }
@@ -654,7 +656,7 @@ impl Hosts {
                                 // Codex has found another account's login where its own was. It never takes that one by itself.
                                 if why.as_deref().is_some_and(|w| w.contains("signed in to another account")) {
                                     if let Some((t, false)) = asked && !retried { break 'on Ok(Some(t)); }
-                                    self.apply(id, Change::Done(Some("บัญชีในเครื่องถูกสลับระหว่างที่ทำงานอยู่ ส่งข้อความต่อได้เลย session นี้จะใช้บัญชีที่ล็อกอินอยู่ตอนนี้".into())));
+                                    self.apply(id, Change::Done(Some(tr("The account on this computer was switched during the work. Send your next message, and this session uses the account that is signed in now", "บัญชีในเครื่องถูกสลับระหว่างที่ทำงานอยู่ ส่งข้อความต่อได้เลย session นี้จะใช้บัญชีที่ล็อกอินอยู่ตอนนี้").into())));
                                     break 'on Ok(None);
                                 }
                                 retried = false;

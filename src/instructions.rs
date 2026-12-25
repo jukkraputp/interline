@@ -1,5 +1,7 @@
 //! Tells every session about the bridge, through the file each CLI reads at the start: CLAUDE.md or
 //! AGENTS.md in the account's own folder. Only the part between the two marks belongs to Interline.
+use crate::lang::tr;
+use crate::say;
 use crate::accounts;
 use crate::error::user;
 use crate::paths::{at, write_atomic};
@@ -15,7 +17,7 @@ const END: &str = "<!-- interline:end -->";
 
 pub fn source() -> String { fs::read_to_string(at("instructions.md")).unwrap_or_default() }
 pub fn save(text: &str) -> Result<()> {
-    if text.contains(START_KEY) || text.contains(END) { return Err(user("ข้อความนี้มีเครื่องหมาย interline:start หรือ interline:end ซึ่งใช้บอกขอบเขต เอาออกก่อน")); }
+    if text.contains(START_KEY) || text.contains(END) { return Err(user(tr("This text has the marks interline:start or interline:end, which show where it begins and ends. Take them out first", "ข้อความนี้มีเครื่องหมาย interline:start หรือ interline:end ซึ่งใช้บอกขอบเขต เอาออกก่อน"))); }
     write_atomic(&at("instructions.md"), text)
 }
 
@@ -68,14 +70,14 @@ pub fn places() -> Result<Vec<Place>> {
 /// Every file is checked before the first is written, so it is all of them or none.
 pub fn apply(ids: &[String], on: bool) -> Result<()> {
     let body = source();
-    if on && body.trim().is_empty() { return Err(user("ยังไม่มีข้อความ เขียนก่อนแล้วค่อยอัปเดต")); }
+    if on && body.trim().is_empty() { return Err(user(tr("There is no text yet. Write it before you update", "ยังไม่มีข้อความ เขียนก่อนแล้วค่อยอัปเดต"))); }
     let mut files: Vec<PathBuf> = accounts::load()?.iter().filter(|a| ids.contains(&a.id) && !a.agent.own_ways()).map(file).collect();
     files.sort();
     files.dedup(); // two accounts may share one file through a link
     let mut todo = vec![];
     for f in files {
-        let old = match fs::read_to_string(&f) { Ok(t) => t, Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(), Err(e) => return Err(user(format!("อ่าน {} ไม่ได้: {e}", f.display()))) };
-        let new = with(&old, on.then_some(body.as_str())).map_err(|()| user(format!("{} มีเครื่องหมายของ Interline ไม่ครบคู่ จึงไม่ได้แก้ไฟล์ไหนเลย เปิดไฟล์แล้วลบเครื่องหมายที่เหลือก่อน", f.display())))?;
+        let old = match fs::read_to_string(&f) { Ok(t) => t, Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(), Err(e) => return Err(user(say!("Could not read {}: {e}", "อ่าน {} ไม่ได้: {e}", f.display()))) };
+        let new = with(&old, on.then_some(body.as_str())).map_err(|()| user(say!("Interline's marks in {} do not pair up, so no file was changed. Open it and delete the mark that is left", "{} มีเครื่องหมายของ Interline ไม่ครบคู่ จึงไม่ได้แก้ไฟล์ไหนเลย เปิดไฟล์แล้วลบเครื่องหมายที่เหลือก่อน", f.display())))?;
         if new != old { todo.push((f, old, new)); }
     }
     for (f, old, new) in todo {

@@ -3,6 +3,7 @@ import { FileText, Film, Paperclip, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from './api.ts';
 import { base } from './bits.tsx';
+import { tr } from './tr.ts';
 
 interface One { id: number; name: string; kind: 'image' | 'video' | 'other'; path: string | null; view: string | null }
 export interface Attached { list: One[]; busy: boolean; any: boolean; over: boolean; paths: () => string[]; add: (f: Iterable<File>) => void; drop: (id: number) => void; /** Empties it, and gives back a way to have it as it was. */ take: () => () => void }
@@ -34,7 +35,7 @@ async function put(f: File): Promise<string> {
   // Not JSON, and not one of the types that another website could send here without asking.
   const r = await fetch(`/api/files/attach?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: blob });
   const j = await r.json() as { path?: string; error?: string };
-  if (!r.ok || !j.path) throw new Error(j.error ?? `แนบ ${name} ไม่ได้`);
+  if (!r.ok || !j.path) throw new Error(j.error ?? tr(`Could not attach ${name}`, `แนบ ${name} ไม่ได้`));
   return j.path;
 }
 /** `key` is the message they belong to. The page has one message box at a time, so a file dropped anywhere is for that one. */
@@ -44,9 +45,9 @@ export function useAttached(key: string): Attached {
   const set = (f: (was: One[]) => One[]) => { const now = f(kept.get(key) ?? []); if (now.length) kept.set(key, now); else kept.delete(key); redraw((n) => n + 1); };
   const add = (files: Iterable<File>) => {
     for (const f of files) {
-      if ((kept.get(key)?.length ?? 0) >= MOST) { fail(new Error(`แนบได้ไม่เกิน ${MOST} ไฟล์ต่อข้อความ`)); return; }
+      if ((kept.get(key)?.length ?? 0) >= MOST) { fail(new Error(tr(`Up to ${MOST} files in a message`, `แนบได้ไม่เกิน ${MOST} ไฟล์ต่อข้อความ`))); return; }
       const id = ++next, kind = f.type.startsWith('image/') ? 'image' : f.type.startsWith('video/') ? 'video' : 'other';
-      set((was) => [...was, { id, name: f.name || 'ไฟล์', kind, path: null, view: kind === 'image' ? URL.createObjectURL(f) : null }]);
+      set((was) => [...was, { id, name: f.name || tr('file', 'ไฟล์'), kind, path: null, view: kind === 'image' ? URL.createObjectURL(f) : null }]);
       put(f).then((path) => set((was) => was.map((o) => (o.id === id ? { ...o, path } : o))), (e) => { drop(id); fail(e); });
     }
   };
@@ -68,18 +69,18 @@ export function pasted(d: DataTransfer): File[] { return d.types.includes('text/
 
 /** What goes along, over the words. */
 export function Tray({ a }: { a: Attached }) {
-  if (a.over) return <p className="drop-here" role="status"><Paperclip aria-hidden="true" />วางเพื่อแนบกับข้อความนี้</p>;
+  if (a.over) return <p className="drop-here" role="status"><Paperclip aria-hidden="true" />{tr('Drop to attach to this message', 'วางเพื่อแนบกับข้อความนี้')}</p>;
   if (!a.any) return null;
-  return <ul className="tray" aria-label="ไฟล์ที่แนบ">{a.list.map((o) => (
+  return <ul className="tray" aria-label={tr('Attached files', 'ไฟล์ที่แนบ')}>{a.list.map((o) => (
     <li key={o.id} className={o.path ? '' : 'going'} title={o.name}>
       {o.view ? <img src={o.view} alt={o.name} /> : <span className="sheet">{o.kind === 'video' ? <Film aria-hidden="true" /> : <FileText aria-hidden="true" />}<span>{o.name}</span></span>}
-      {!o.path && <span className="sr" role="status">กำลังแนบ {o.name}</span>}
-      <button type="button" aria-label={`เอา ${o.name} ออก`} onClick={() => a.drop(o.id)}><X aria-hidden="true" /></button>
+      {!o.path && <span className="sr" role="status">{tr('Attaching ', 'กำลังแนบ ')}{o.name}</span>}
+      <button type="button" aria-label={tr(`Remove ${o.name}`, `เอา ${o.name} ออก`)} onClick={() => a.drop(o.id)}><X aria-hidden="true" /></button>
     </li>))}</ul>;
 }
 export function AttachButton({ a }: { a: Attached }) {
   const pick = useRef<HTMLInputElement>(null);
-  return <><input ref={pick} type="file" multiple hidden onChange={(e) => { if (e.target.files) a.add([...e.target.files]); e.target.value = ''; }} /><button type="button" className="quiet clip" aria-label="แนบรูป วิดีโอ หรือไฟล์" title="แนบรูป วิดีโอ หรือไฟล์ วางหรือลากมาใส่ก็ได้" onMouseDown={(e) => e.preventDefault()} onClick={() => pick.current?.click()}><Paperclip aria-hidden="true" /></button></>;
+  return <><input ref={pick} type="file" multiple hidden onChange={(e) => { if (e.target.files) a.add([...e.target.files]); e.target.value = ''; }} /><button type="button" className="quiet clip" aria-label={tr('Attach pictures, videos or files', 'แนบรูป วิดีโอ หรือไฟล์')} title={tr('Attach pictures, videos or files. You can also paste or drop them', 'แนบรูป วิดีโอ หรือไฟล์ วางหรือลากมาใส่ก็ได้')} onMouseDown={(e) => e.preventDefault()} onClick={() => pick.current?.click()}><Paperclip aria-hidden="true" /></button></>;
 }
 /** The name it had, without what was put before it to tell two of the same name apart. */
 export const realName = (path: string) => base(path).replace(/^[0-9a-f]{10}-/, '');

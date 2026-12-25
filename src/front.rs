@@ -1,5 +1,7 @@
 //! Finds the app that a session elsewhere is open in, and brings it to the front: the very tab where
 //! that can be asked for, and the app itself otherwise.
+use crate::lang::tr;
+use crate::say;
 use crate::error::user;
 use anyhow::Result;
 use crate::proc::{self, Keep};
@@ -114,7 +116,7 @@ fn ways(agent: Agent, id: &str, p: &Place) -> Vec<Way> {
 }
 /// Whether it is the session itself that is in front now, and not only its app.
 pub async fn show(n: &Native) -> Result<bool> {
-    let p = n.place.as_ref().ok_or_else(|| user("ไม่รู้ว่า session นี้เปิดอยู่ในแอพไหน"))?;
+    let p = n.place.as_ref().ok_or_else(|| user(tr("It is not known which app this session is open in", "ไม่รู้ว่า session นี้เปิดอยู่ในแอพไหน")))?;
     if std::env::var_os("INTERLINE_NO_WINDOWS").is_some() { return Ok(false); } // the tests set this
     for w in ways(n.agent, &n.id, p) {
         let (bin, args): (&str, Vec<String>) = match &w {
@@ -129,7 +131,7 @@ pub async fn show(n: &Native) -> Result<bool> {
         let Ok(Ok(d)) = tokio::time::timeout(Duration::from_secs(60), proc::run(c, Keep::Head(4000))).await else { continue };
         if d.code == 0 && (!matches!(w, Way::Tab(..)) || d.out.contains("found")) { return Ok(matches!(w, Way::Link(_) | Way::Tab(..))); }
     }
-    Err(user(format!("เปิด {} ไม่ได้", p.name())))
+    Err(user(say!("Could not open {}", "เปิด {} ไม่ได้", p.name())))
 }
 
 #[cfg(test)]

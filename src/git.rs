@@ -1,3 +1,5 @@
+use crate::lang::tr;
+use crate::say;
 use crate::error::user;
 use crate::proc::{self, Keep};
 use anyhow::{Result, bail};
@@ -11,7 +13,7 @@ async fn raw(cwd: &Path, args: &[&str], keep: Keep) -> Result<String> {
     let d = proc::run(c, keep).await?;
     if d.code != 0 {
         let what = args.iter().find(|a| !a.starts_with('-') && !a.contains('=')).unwrap_or(&"");
-        bail!("git {what} ไม่สำเร็จ: {}", proc::tail(format!("{}\n{}", d.out.trim(), d.err.trim()).trim(), 1500));
+        bail!("{}", say!("git {what} failed: {}", "git {what} ไม่สำเร็จ: {}", proc::tail(format!("{}\n{}", d.out.trim(), d.err.trim()).trim(), 1500)));
     }
     Ok(d.out)
 }
@@ -23,10 +25,10 @@ pub struct Repo { pub root: String, pub sha: String, pub branch: String, pub dir
 
 pub async fn inspect(path: &str) -> Result<Repo> {
     let p = Path::new(path);
-    if !p.is_absolute() || !p.is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {path}"))); }
-    let root = git(p, &["rev-parse", "--show-toplevel"]).await.map_err(|_| user("โฟลเดอร์นี้ยังไม่เป็น git repository รัน git init แล้ว commit ครั้งแรกก่อน"))?.trim().to_string();
+    if !p.is_absolute() || !p.is_dir() { return Err(user(say!("The folder {path} was not found", "ไม่พบโฟลเดอร์ {path}"))); }
+    let root = git(p, &["rev-parse", "--show-toplevel"]).await.map_err(|_| user(tr("This folder is not a git repository yet. Run git init and make a first commit", "โฟลเดอร์นี้ยังไม่เป็น git repository รัน git init แล้ว commit ครั้งแรกก่อน")))?.trim().to_string();
     let r = Path::new(&root);
-    let sha = git(r, &["rev-parse", "--verify", "HEAD"]).await.map_err(|_| user("repository นี้ยังไม่มี commit สร้าง commit แรกก่อน แล้วค่อยเริ่มงาน"))?.trim().to_string();
+    let sha = git(r, &["rev-parse", "--verify", "HEAD"]).await.map_err(|_| user(tr("This repository has no commit yet. Make the first one before you start", "repository นี้ยังไม่มี commit สร้าง commit แรกก่อน แล้วค่อยเริ่มงาน")))?.trim().to_string();
     let branch = git(r, &["rev-parse", "--abbrev-ref", "HEAD"]).await?.trim().to_string();
     let dirty = !git(r, &["status", "--porcelain"]).await?.trim().is_empty();
     Ok(Repo { root, sha, branch, dirty })
@@ -64,7 +66,7 @@ pub fn copy_extras(repo: &Path, worktree: &Path, files: &[String]) -> Result<()>
     }
     for f in files {
         let rel: PathBuf = Path::new(f).components().filter(|c| *c != Component::CurDir).collect();
-        if rel.as_os_str().is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) { return Err(user(format!("ไฟล์ที่ให้คัดลอกต้องอยู่ในโปรเจกต์: {f}"))); }
+        if rel.as_os_str().is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) { return Err(user(say!("Files to copy have to be inside the project: {f}", "ไฟล์ที่ให้คัดลอกต้องอยู่ในโปรเจกต์: {f}"))); }
         if repo.join(&rel).exists() { copy(&repo.join(&rel), &worktree.join(&rel))?; }
     }
     Ok(())
@@ -108,7 +110,7 @@ pub async fn snapshot(repo: &Path) -> Result<String> {
         let mut c = proc::command("git", repo, &vec![("GIT_INDEX_FILE".into(), Some(index.to_string_lossy().into_owned())), ("LC_ALL".into(), Some("C".into()))]);
         c.args(args);
         let d = proc::run(c, Keep::Head(4096)).await?;
-        if d.code != 0 { bail!("git {} ไม่สำเร็จ: {}", args[0], d.err.trim()); }
+        if d.code != 0 { bail!("{}", say!("git {} failed: {}", "git {} ไม่สำเร็จ: {}", args[0], d.err.trim())); }
         Ok(d.out.trim().to_string())
     };
     let r = async { step(&["add", "-A"]).await?; step(&["write-tree"]).await }.await;
@@ -131,10 +133,10 @@ pub async fn history(repo: &Path, most: usize) -> Result<Vec<Fix>> {
     Ok(fixes(&raw(repo, &["-c", "core.quotePath=false", "log", "--no-merges", "--name-only", "--no-renames", "-n", &most.to_string(), AS_FIX], Keep::Head(8 << 20)).await?))
 }
 pub async fn fix(repo: &Path, sha: &str) -> Result<Fix> {
-    if !(7..=64).contains(&sha.len()) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(user("commit ต้องเป็นรหัสของ git")); }
-    git(repo, &["rev-parse", "--verify", "-q", &format!("{sha}^")]).await.map_err(|_| user("ไม่พบ commit นี้ หรือเป็น commit แรกซึ่งไม่มีของเดิมให้เทียบ"))?;
+    if !(7..=64).contains(&sha.len()) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(user(tr("A commit is given by its git hash", "commit ต้องเป็นรหัสของ git"))); }
+    git(repo, &["rev-parse", "--verify", "-q", &format!("{sha}^")]).await.map_err(|_| user(tr("This commit was not found, or it is the first one and has nothing before it to compare with", "ไม่พบ commit นี้ หรือเป็น commit แรกซึ่งไม่มีของเดิมให้เทียบ")))?;
     let out = git(repo, &["-c", "core.quotePath=false", "show", "--first-parent", "--name-only", "--no-renames", AS_FIX, sha]).await?;
-    fixes(&out).pop().ok_or_else(|| user("อ่าน commit นี้ไม่ได้"))
+    fixes(&out).pop().ok_or_else(|| user(tr("Could not read this commit", "อ่าน commit นี้ไม่ได้")))
 }
 /// Writes files of one commit into a folder, through an index of its own. No paths means all of them.
 async fn write_out(repo: &Path, commit: &str, to: &Path, paths: &[String]) -> Result<()> {
@@ -143,7 +145,7 @@ async fn write_out(repo: &Path, commit: &str, to: &Path, paths: &[String]) -> Re
         let mut c = proc::command("git", repo, &vec![("GIT_INDEX_FILE".into(), Some(index.to_string_lossy().into_owned())), ("LC_ALL".into(), Some("C".into()))]);
         c.args(&args);
         let d = proc::run(c, Keep::Head(4096)).await?;
-        if d.code != 0 { bail!("git {} ไม่สำเร็จ: {}", args[0], d.err.trim()); }
+        if d.code != 0 { bail!("{}", say!("git {} failed: {}", "git {} ไม่สำเร็จ: {}", args[0], d.err.trim())); }
         Ok(())
     };
     let prefix = format!("--prefix={}/", to.display());
@@ -194,5 +196,5 @@ pub async fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         last = d.err;
         let _ = fs::remove_dir_all(to);
     }
-    bail!("คัดลอกไม่ได้: {}", last.trim())
+    bail!("{}", say!("Could not copy: {}", "คัดลอกไม่ได้: {}", last.trim()))
 }

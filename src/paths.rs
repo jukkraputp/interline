@@ -1,3 +1,4 @@
+use crate::say;
 use anyhow::{Context, Result};
 use include_dir::{Dir, include_dir};
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ pub fn user_home() -> PathBuf { env::home_dir().unwrap_or_else(|| PathBuf::from(
 pub fn at(rel: &str) -> PathBuf { HOME.join(rel) }
 
 fn private_dir(p: &Path) -> Result<()> {
-    fs::create_dir_all(p).with_context(|| format!("สร้างโฟลเดอร์ {} ไม่ได้", p.display()))?;
+    fs::create_dir_all(p).with_context(|| say!("Could not make the folder {}", "สร้างโฟลเดอร์ {} ไม่ได้", p.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -41,19 +42,19 @@ pub fn ensure_home() -> Result<()> {
         fs::create_dir_all(&dir)?;
         for f in DEFAULTS.get_dir(kind).into_iter().flat_map(|d| d.files()) { fs::write(HOME.join(f.path()), f.contents())?; }
     }
-    // A default that has changed since reaches those who left theirs as it came.
-    for old in DEFAULTS.get_dir("old").into_iter().flat_map(|d| d.files()) {
-        let Some(name) = old.path().file_name() else { continue };
-        let name = if name.to_string_lossy().starts_with("instructions") { std::ffi::OsStr::new("instructions.md") } else { name };
-        let dir = Path::new(if name == "instructions.md" { "" } else { "pipelines" });
-        let (mine, new) = (HOME.join(dir).join(name), DEFAULTS.get_file(dir.join(name)));
-        if let Some(new) = new && fs::read(&mine).is_ok_and(|t| t == old.contents()) { fs::write(&mine, new.contents())?; }
+    // A default that has changed since reaches those who left theirs as it came. Several old ones of a file are told apart by a number.
+    fn files(d: &'static Dir) -> Vec<&'static include_dir::File<'static>> { d.files().chain(d.dirs().flat_map(files)).collect() }
+    for old in DEFAULTS.get_dir("old").map(files).unwrap_or_default() {
+        let Ok(p) = old.path().strip_prefix("old") else { continue };
+        let (stem, kind) = (p.file_stem().unwrap_or_default().to_string_lossy(), p.extension().unwrap_or_default().to_string_lossy());
+        let name = p.with_file_name(format!("{}.{kind}", stem.rsplit_once('-').filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(&*stem, |(s, _)| s)));
+        if let Some(new) = DEFAULTS.get_file(&name) && fs::read(HOME.join(&name)).is_ok_and(|t| t == old.contents()) { fs::write(HOME.join(&name), new.contents())?; }
     }
     let put = |name: &str, text: &[u8]| -> Result<()> { let p = at(name); if !p.exists() { fs::write(p, text)?; } Ok(()) };
     put("rules.md", DEFAULTS.get_file("rules.md").map_or(b"" as &[u8], |f| f.contents()))?;
     put("instructions.md", DEFAULTS.get_file("instructions.md").map_or(b"" as &[u8], |f| f.contents()))?;
-    put("accounts.yaml", "# บัญชีที่ Interline ใช้ได้ dir: null คือล็อกอินที่เครื่องนี้ใช้อยู่แล้ว
-- { id: claude, agent: claude, label: Claude ในเครื่อง, billing: subscription, dir: null }
-- { id: codex, agent: codex, label: Codex ในเครื่อง, billing: subscription, dir: null }
+    put("accounts.yaml", "# The accounts Interline can use. dir: null is the sign-in this computer has already
+- { id: claude, agent: claude, label: Claude (default), billing: subscription, dir: null }
+- { id: codex, agent: codex, label: Codex (default), billing: subscription, dir: null }
 ".as_bytes())
 }

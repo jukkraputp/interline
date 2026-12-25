@@ -1,5 +1,6 @@
 //! Files that a conversation names: whether they are there, what is in them, and opening them on this computer.
 //! Only what lies where agents work can be read from the page, and nothing is ever run by opening it.
+use crate::lang::tr;
 use crate::error::user;
 use crate::paths::{at, user_home};
 use anyhow::Result;
@@ -70,11 +71,11 @@ pub fn look(folder: &str, name: &str, folders: &[PathBuf]) -> Option<Found> {
     let (kind, size) = kind(&p)?;
     Some(Found { path: p.to_string_lossy().into_owned(), kind, size })
 }
-fn allowed(path: &str, folders: &[PathBuf]) -> Result<PathBuf> { open_to(Path::new(path), folders).ok_or_else(|| user("ไม่พบไฟล์นี้แล้ว หรืออยู่นอกโฟลเดอร์ของ session")) }
+fn allowed(path: &str, folders: &[PathBuf]) -> Result<PathBuf> { open_to(Path::new(path), folders).ok_or_else(|| user(tr("This file is gone, or is outside the session's folder", "ไม่พบไฟล์นี้แล้ว หรืออยู่นอกโฟลเดอร์ของ session"))) }
 /// What is in a text file, and whether the rest was left out.
 pub fn read(path: &str, folders: &[PathBuf]) -> Result<(String, bool)> {
     let p = allowed(path, folders)?;
-    if !matches!(kind(&p), Some((Kind::Text, _))) { return Err(user("ไฟล์นี้ไม่ใช่ข้อความ")); }
+    if !matches!(kind(&p), Some((Kind::Text, _))) { return Err(user(tr("This file is not text", "ไฟล์นี้ไม่ใช่ข้อความ"))); }
     let mut b = vec![];
     File::open(&p)?.take(MOST_TEXT).read_to_end(&mut b)?;
     Ok((String::from_utf8_lossy(&b).into_owned(), p.metadata()?.len() > MOST_TEXT))
@@ -86,12 +87,12 @@ pub fn part(path: &str, range: Option<&str>, folders: &[PathBuf]) -> Result<Part
     const PIECE: u64 = 4 << 20;
     const WHOLE: u64 = 200 << 20;
     let p = allowed(path, folders)?;
-    let kind = media(&p).ok_or_else(|| user("ไฟล์นี้ไม่ใช่ภาพหรือวิดีโอ"))?;
+    let kind = media(&p).ok_or_else(|| user(tr("This file is not a picture or a video", "ไฟล์นี้ไม่ใช่ภาพหรือวิดีโอ")))?;
     let mut f = File::open(&p)?;
     let all = f.metadata()?.len();
     // "bytes=0-", "bytes=100-199", or the last so many as "bytes=-500".
     let asked = range.and_then(|r| r.strip_prefix("bytes=")).and_then(|r| r.split_once('-')).and_then(|(a, b)| if a.is_empty() { Some((all.saturating_sub(b.parse().ok()?), all)) } else { Some((a.parse().ok()?, b.parse::<u64>().map_or(all, |b| b.saturating_add(1)))) });
-    let (from, to) = match asked { Some((a, b)) if a < all => (a, b.min(all).clamp(a + 1, a + PIECE)), Some(_) => return Err(user("ช่วงของไฟล์ไม่ถูกต้อง")), None if all > WHOLE => return Err(user("ไฟล์ใหญ่เกินไป เปิดในแอพแทน")), None => (0, all) };
+    let (from, to) = match asked { Some((a, b)) if a < all => (a, b.min(all).clamp(a + 1, a + PIECE)), Some(_) => return Err(user(tr("That part of the file does not exist", "ช่วงของไฟล์ไม่ถูกต้อง"))), None if all > WHOLE => return Err(user(tr("The file is too large. Open it in its app instead", "ไฟล์ใหญ่เกินไป เปิดในแอพแทน"))), None => (0, all) };
     f.seek(SeekFrom::Start(from))?;
     let mut bytes = Vec::with_capacity(usize::try_from(to - from).unwrap_or(0));
     f.take(to - from).read_to_end(&mut bytes)?;
@@ -107,7 +108,7 @@ pub fn editors() -> Vec<(&'static str, &'static str)> {
 /// Opens a file for the person. What could run when it is opened goes to an editor as text, or is only shown in its folder.
 pub fn open(path: &str, with: &str, line: Option<u32>, folders: &[PathBuf]) -> Result<bool> {
     let p = allowed(path, folders)?;
-    let (kind, _) = kind(&p).ok_or_else(|| user("ไม่พบไฟล์นี้แล้ว"))?;
+    let (kind, _) = kind(&p).ok_or_else(|| user(tr("This file is gone", "ไม่พบไฟล์นี้แล้ว")))?;
     if let Some((scheme, _)) = EDITORS.iter().find(|(s, _)| *s == with) {
         let place: String = p.to_string_lossy().split('/').map(crate::accounts::escaped).collect::<Vec<_>>().join("/");
         return crate::accounts::open_link(&format!("{scheme}://file{place}{}", line.map(|l| format!(":{l}")).unwrap_or_default()));
@@ -170,8 +171,8 @@ pub fn place_for(name: &str) -> Result<PathBuf> {
 fn attached_here(p: &str) -> Option<PathBuf> { let p = real(Path::new(p))?; (p.is_file() && p.starts_with(real(&at(ATTACHED))?)).then_some(p) }
 /// The words with the files that go with them, in the one form that every CLI and its record keep: a list of paths at the end.
 pub fn with(text: &str, files: &[String]) -> Result<String> {
-    if files.len() > 20 { return Err(user("แนบได้ไม่เกิน 20 ไฟล์ต่อข้อความ")); }
-    let all = files.iter().map(|f| attached_here(f).map(|p| format!("- {}", p.to_string_lossy())).ok_or_else(|| user("ไม่พบไฟล์ที่แนบแล้ว แนบใหม่อีกครั้ง"))).collect::<Result<Vec<_>>>()?;
+    if files.len() > 20 { return Err(user(tr("Up to 20 files can go with a message", "แนบได้ไม่เกิน 20 ไฟล์ต่อข้อความ"))); }
+    let all = files.iter().map(|f| attached_here(f).map(|p| format!("- {}", p.to_string_lossy())).ok_or_else(|| user(tr("An attached file is gone. Attach it again", "ไม่พบไฟล์ที่แนบแล้ว แนบใหม่อีกครั้ง")))).collect::<Result<Vec<_>>>()?;
     Ok(if all.is_empty() { text.trim().into() } else { format!("{}\n\n{HEAD}\n{}", text.trim(), all.join("\n")).trim().into() })
 }
 /// Takes them apart again.

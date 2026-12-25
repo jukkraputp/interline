@@ -1,4 +1,6 @@
 //! Reads and writes the person's own files: pipelines, roles, rules and projects.
+use crate::lang::tr;
+use crate::say;
 use crate::error::{user, user_as};
 use crate::paths::{at, write_atomic};
 use crate::types::*;
@@ -13,7 +15,7 @@ fn id_ok(id: &str) -> bool {
     (1..=41).contains(&id.len()) && !id.starts_with('-') && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 pub fn check_id(id: &str) -> Result<&str> {
-    if id_ok(id) { Ok(id) } else { Err(user(format!("ชื่อไฟล์ \"{id}\" ใช้ได้เฉพาะ a-z 0-9 และ - ยาวไม่เกิน 41 ตัว"))) }
+    if id_ok(id) { Ok(id) } else { Err(user(say!("The file name \"{id}\" can have only a-z 0-9 and -, and up to 41 characters", "ชื่อไฟล์ \"{id}\" ใช้ได้เฉพาะ a-z 0-9 และ - ยาวไม่เกิน 41 ตัว"))) }
 }
 
 fn text(v: &Value) -> String {
@@ -23,54 +25,54 @@ fn opt(v: &Value) -> Option<String> { let s = text(v); let s = s.trim(); (!s.is_
 fn list(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().map(text).filter(|s| !s.is_empty()).collect() }
 
 fn worker(raw: &Value, place: &str) -> Result<Worker> {
-    let agent = Agent::parse(&text(&raw["agent"])).ok_or_else(|| user(format!("{place}: agent ต้องเป็น claude, codex หรือ agy")))?;
+    let agent = Agent::parse(&text(&raw["agent"])).ok_or_else(|| user(say!("{place}: agent has to be claude, codex or agy", "{place}: agent ต้องเป็น claude, codex หรือ agy")))?;
     Ok(Worker { agent, account: opt(&raw["account"]), model: opt(&raw["model"]), effort: opt(&raw["effort"]), role: opt(&raw["role"]) })
 }
 fn fail_rule(raw: &Value, place: &str) -> Result<Option<FailRule>> {
     let r = &raw["onFail"];
     if r.is_null() { return Ok(None); }
-    let goto = opt(&r["goto"]).ok_or_else(|| user(format!("{place}: onFail ต้องบอก goto")))?;
+    let goto = opt(&r["goto"]).ok_or_else(|| user(say!("{place}: onFail needs a goto", "{place}: onFail ต้องบอก goto")))?;
     let max = if r["max"].is_null() { Some(3) } else { r["max"].as_u64() };
-    match max { Some(m @ 1..=10) => Ok(Some(FailRule { goto, max: m as u32 })), _ => Err(user(format!("{place}: onFail.max ต้องเป็นเลข 1 ถึง 10"))) }
+    match max { Some(m @ 1..=10) => Ok(Some(FailRule { goto, max: m as u32 })), _ => Err(user(say!("{place}: onFail.max has to be a number from 1 to 10", "{place}: onFail.max ต้องเป็นเลข 1 ถึง 10"))) }
 }
 
 pub fn parse_pipeline(id: &str, source_text: &str, source: Source) -> Result<Pipeline> {
-    let doc: Value = serde_yaml_ng::from_str(source_text).map_err(|e| user(format!("YAML ผิดรูปแบบ: {e}")))?;
-    let raw = doc["steps"].as_array().filter(|a| !a.is_empty()).ok_or_else(|| user("pipeline ต้องมีอย่างน้อย 1 step"))?;
+    let doc: Value = serde_yaml_ng::from_str(source_text).map_err(|e| user(say!("The YAML is not written correctly: {e}", "YAML ผิดรูปแบบ: {e}")))?;
+    let raw = doc["steps"].as_array().filter(|a| !a.is_empty()).ok_or_else(|| user(tr("A pipeline needs at least 1 step", "pipeline ต้องมีอย่างน้อย 1 step")))?;
     let mut steps = Vec::with_capacity(raw.len());
     for (i, s) in raw.iter().enumerate() {
         let sid = text(&s["id"]);
         let place = if sid.is_empty() { format!("step {}", i + 1) } else { format!("step {} ({sid})", i + 1) };
-        if !id_ok(&sid) || sid == "diff" || sid == "setup" { return Err(user(format!("{place}: id ใช้ได้เฉพาะ a-z 0-9 และ - และห้ามชื่อ diff หรือ setup"))); }
+        if !id_ok(&sid) || sid == "diff" || sid == "setup" { return Err(user(say!("{place}: an id can have only a-z 0-9 and -, and cannot be diff or setup", "{place}: id ใช้ได้เฉพาะ a-z 0-9 และ - และห้ามชื่อ diff หรือ setup"))); }
         let title = opt(&s["title"]).unwrap_or_else(|| sid.clone());
         let (prompt, inputs, on_fail) = (text(&s["prompt"]), list(&s["inputs"]), fail_rule(s, &place)?);
         steps.push(match s["kind"].as_str() {
             Some("agent") => {
-                let access = match &s["access"] { Value::Null => None, Value::String(a) if a == "read" => Some(Access::Read), Value::String(a) if a == "write" => Some(Access::Write), _ => return Err(user(format!("{place}: access ต้องเป็น read หรือ write"))) };
-                let output = match &s["output"] { Value::Null => None, Value::String(o) if o == "text" => Some(OutputKind::Text), Value::String(o) if o == "verdict" => Some(OutputKind::Verdict), _ => return Err(user(format!("{place}: output ต้องเป็น text หรือ verdict"))) };
+                let access = match &s["access"] { Value::Null => None, Value::String(a) if a == "read" => Some(Access::Read), Value::String(a) if a == "write" => Some(Access::Write), _ => return Err(user(say!("{place}: access has to be read or write", "{place}: access ต้องเป็น read หรือ write"))) };
+                let output = match &s["output"] { Value::Null => None, Value::String(o) if o == "text" => Some(OutputKind::Text), Value::String(o) if o == "verdict" => Some(OutputKind::Verdict), _ => return Err(user(say!("{place}: output has to be text or verdict", "{place}: output ต้องเป็น text หรือ verdict"))) };
                 Step::Agent(AgentStep { id: sid, title, worker: worker(s, &place)?, prompt, inputs, access, output, on_fail })
             }
             Some("race") => {
-                let workers = s["workers"].as_array().into_iter().flatten().enumerate().map(|(n, w)| worker(w, &format!("{place} คนที่ {}", n + 1))).collect::<Result<Vec<_>>>()?;
-                if !(2..=4).contains(&workers.len()) { return Err(user(format!("{place}: แข่งได้ 2 ถึง 4 ตัว"))); }
+                let workers = s["workers"].as_array().into_iter().flatten().enumerate().map(|(n, w)| worker(w, &say!("{place} worker {}", "{place} คนที่ {}", n + 1))).collect::<Result<Vec<_>>>()?;
+                if !(2..=4).contains(&workers.len()) { return Err(user(say!("{place}: a race has 2 to 4 workers", "{place}: แข่งได้ 2 ถึง 4 ตัว"))); }
                 Step::Race(RaceStep { id: sid, title, prompt, inputs, workers })
             }
             Some("shell") => {
-                let run = opt(&s["run"]).ok_or_else(|| user(format!("{place}: ต้องมีคำสั่งใน run")))?;
+                let run = opt(&s["run"]).ok_or_else(|| user(say!("{place}: run needs a command", "{place}: ต้องมีคำสั่งใน run")))?;
                 Step::Shell(ShellStep { id: sid, title, run, on_fail })
             }
             Some("approve") => Step::Approve(ApproveStep { id: sid, title, on_reject: opt(&s["onReject"]) }),
-            _ => return Err(user(format!("{place}: kind ต้องเป็น agent, race, shell หรือ approve"))),
+            _ => return Err(user(say!("{place}: kind has to be agent, race, shell or approve", "{place}: kind ต้องเป็น agent, race, shell หรือ approve"))),
         });
     }
     match &steps[0] {
         Step::Agent(s) if s.output != Some(OutputKind::Verdict) => {}
-        Step::Agent(s) => return Err(user(format!("{}: step แรกเป็น orchestrator จึงให้ output เป็น verdict ไม่ได้", s.id))),
-        _ => return Err(user("step แรกต้องเป็น kind: agent เพราะจะเป็น orchestrator ของทั้ง run")),
+        Step::Agent(s) => return Err(user(say!("{}: the first step is the orchestrator, so its output cannot be verdict", "{}: step แรกเป็น orchestrator จึงให้ output เป็น verdict ไม่ได้", s.id))),
+        _ => return Err(user(tr("The first step has to be of kind: agent, because it is the orchestrator of the whole run", "step แรกต้องเป็น kind: agent เพราะจะเป็น orchestrator ของทั้ง run"))),
     }
     for (i, s) in steps.iter().enumerate() {
-        if steps[..i].iter().any(|t| t.id() == s.id()) { return Err(user(format!("มี step ที่ id ซ้ำกัน: {}", s.id()))); }
-        let earlier = |target: &str, what: &str| if steps[..i].iter().any(|t| t.id() == target) { Ok(()) } else { Err(user(format!("{}: {what} ต้องชี้ไป step ก่อนหน้า ไม่พบ \"{target}\"", s.id()))) };
+        if steps[..i].iter().any(|t| t.id() == s.id()) { return Err(user(say!("Two steps have the same id: {}", "มี step ที่ id ซ้ำกัน: {}", s.id()))); }
+        let earlier = |target: &str, what: &str| if steps[..i].iter().any(|t| t.id() == target) { Ok(()) } else { Err(user(say!("{}: {what} has to point to an earlier step. There is no \"{target}\"", "{}: {what} ต้องชี้ไป step ก่อนหน้า ไม่พบ \"{target}\"", s.id()))) };
         if let Step::Agent(AgentStep { inputs, .. }) | Step::Race(RaceStep { inputs, .. }) = s {
             for n in inputs.iter().filter(|n| *n != "diff") { earlier(n, "inputs")?; }
         }
@@ -83,7 +85,7 @@ pub fn parse_pipeline(id: &str, source_text: &str, source: Source) -> Result<Pip
 pub fn parse_role(id: &str, source_text: &str, source: Source) -> Result<Role> {
     let norm = source_text.replace("\r\n", "\n");
     let (head, body) = match norm.strip_prefix("---\n").and_then(|r| r.split_once("\n---")) {
-        Some((h, b)) => (serde_yaml_ng::from_str::<Value>(h).map_err(|e| user(format!("ส่วนหัวของบทบาทผิดรูปแบบ: {e}")))?, b),
+        Some((h, b)) => (serde_yaml_ng::from_str::<Value>(h).map_err(|e| user(say!("The top of the role is not written correctly: {e}", "ส่วนหัวของบทบาทผิดรูปแบบ: {e}")))?, b),
         None => (Value::Null, norm.as_str()),
     };
     Ok(Role {
@@ -129,7 +131,7 @@ fn load_kind<T>(kind: Kind, project: Option<&Path>, parse: fn(&str, &str, Source
     }
     out.into_values().collect()
 }
-pub fn read_source(kind: Kind, id: &str) -> Result<String> { fs::read_to_string(kind.file(id)?).map_err(|_| user_as(404, "ไม่พบไฟล์นี้")) }
+pub fn read_source(kind: Kind, id: &str) -> Result<String> { fs::read_to_string(kind.file(id)?).map_err(|_| user_as(404, tr("This file was not found", "ไม่พบไฟล์นี้"))) }
 pub fn save_source(kind: Kind, id: &str, body: &str) -> Result<()> {
     let file = kind.file(id)?;
     match kind { Kind::Pipelines => { parse_pipeline(id, body, Source::Personal)?; } Kind::Roles => { parse_role(id, body, Source::Personal)?; } }
@@ -174,14 +176,14 @@ mod tests {
     }
     #[test]
     fn pipelines_are_checked_before_use() {
-        bad("steps: []", "อย่างน้อย 1");
+        bad("steps: []", "at least 1");
         bad("steps: [{id: a, kind: shell, run: ls}]", "orchestrator");
-        bad("steps: [{id: a, kind: agent, agent: gemini}]", "claude, codex หรือ agy");
-        bad("steps: [{id: a, kind: agent, agent: claude, output: verdict}]", "verdict ไม่ได้");
-        bad("steps: [{id: a, kind: agent, agent: claude}, {id: b, kind: agent, agent: codex, inputs: [c]}]", "ไม่พบ \"c\"");
-        bad("steps: [{id: a, kind: agent, agent: claude}, {id: b, kind: shell, run: ls, onFail: {goto: b}}]", "ก่อนหน้า");
-        bad("steps: [{id: a, kind: agent, agent: claude}, {id: a, kind: approve}]", "ซ้ำ");
-        bad("steps: [{id: a, kind: agent, agent: claude}, {id: b, kind: race, workers: [{agent: codex}]}]", "2 ถึง 4");
+        bad("steps: [{id: a, kind: agent, agent: gemini}]", "claude, codex or agy");
+        bad("steps: [{id: a, kind: agent, agent: claude, output: verdict}]", "cannot be verdict");
+        bad("steps: [{id: a, kind: agent, agent: claude}, {id: b, kind: agent, agent: codex, inputs: [c]}]", "There is no \"c\"");
+        bad("steps: [{id: a, kind: agent, agent: claude}, {id: b, kind: shell, run: ls, onFail: {goto: b}}]", "an earlier step");
+        bad("steps: [{id: a, kind: agent, agent: claude}, {id: a, kind: approve}]", "the same id");
+        bad("steps: [{id: a, kind: agent, agent: claude}, {id: b, kind: race, workers: [{agent: codex}]}]", "2 to 4");
     }
     #[test]
     fn a_pipeline_survives_storage() {

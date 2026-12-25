@@ -1,6 +1,7 @@
 /** Moving rows of the sidebar by hand: with the mouse, after a long press on a touch screen, or with Alt and the arrow keys. */
 import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
+import { tr } from './tr.ts';
 
 /** What a move came to: a list in its new order, or a session that is no longer pinned. */
 export type Move = { list: 'pins' | 'order'; ids: string[] } | { unpin: string };
@@ -81,7 +82,7 @@ export function useArrange(box: RefObject<HTMLElement | null>, say: RefObject<HT
       if (pin) for (let n = zone.nextElementSibling as HTMLElement | null; n; n = n.nextElementSibling as HTMLElement | null) by.set(n, high);
       room(by);
       held.to = out ? { unpin: id } : !pin && to === was ? null : { list: into.split('>')[0] === PINS ? 'pins' : 'order', ids };
-      if (out) el.dataset.say = 'เลิกปักหมุด'; else if (pin) el.dataset.say = 'ปักหมุด'; else delete el.dataset.say;
+      if (out) el.dataset.say = tr('Unpin', 'เลิกปักหมุด'); else if (pin) el.dataset.say = tr('Pin', 'ปักหมุด'); else delete el.dataset.say;
       frame = requestAnimationFrame(follow);
     };
     const lift = () => {
@@ -115,7 +116,7 @@ export function useArrange(box: RefObject<HTMLElement | null>, say: RefObject<HT
       const set = el.dataset.set!, ids = all(root, set).map((x) => x.dataset.id!), i = ids.indexOf(el.dataset.id!), to = i + (e.key === 'ArrowUp' ? -1 : 1);
       if (to < 0 || to >= ids.length) return;
       ids.splice(to, 0, ...ids.splice(i, 1));
-      const was = places(); done.current({ list: set.split('>')[0] === PINS ? 'pins' : 'order', ids }); settle(was, el.dataset.id); tell(`${name(el)} ไปอยู่ลำดับที่ ${to + 1} จาก ${ids.length}`);
+      const was = places(); done.current({ list: set.split('>')[0] === PINS ? 'pins' : 'order', ids }); settle(was, el.dataset.id); tell(tr(`${name(el)} is now number ${to + 1} of ${ids.length}`, `${name(el)} ไปอยู่ลำดับที่ ${to + 1} จาก ${ids.length}`));
     };
     const hold = (e: Event) => { if (held || (ready?.touch && e.type === 'contextmenu')) e.preventDefault(); }, never = (e: Event) => e.preventDefault();
     root.addEventListener('pointerdown', down); root.addEventListener('dragstart', never); root.addEventListener('touchmove', hold, { passive: false }); root.addEventListener('contextmenu', hold);

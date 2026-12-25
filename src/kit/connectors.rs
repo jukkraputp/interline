@@ -1,5 +1,7 @@
 //! Connectors: the MCP servers an account's sessions can use. Values that may be secret stay in the CLI's own
 //! files. Only their names are ever read out of here, and only names of shell variables are ever written.
+use crate::lang::tr;
+use crate::say;
 use super::{From, change_claude, change_codex, claude_settings, cli, codex_config, codex_table, in_list, plain, plugins};
 use crate::accounts;
 use crate::error::user;
@@ -186,15 +188,15 @@ fn claude_entry(url: bool, words: &[String], vars: &[&str]) -> Value {
 }
 pub async fn add(a: &Account, n: &New) -> Result<()> {
     let name = n.name.trim();
-    if !is_name(name) || name.starts_with('-') { return Err(user("ชื่อใช้ได้เฉพาะ a-z A-Z 0-9 _ และ - ยาวไม่เกิน 64 ตัว")); }
-    if name == "interline" { return Err(user("ชื่อ interline ใช้กับสะพานอยู่ ตั้งชื่ออื่น")); }
-    let target = plain(&n.target, "ที่อยู่หรือคำสั่ง")?;
+    if !is_name(name) || name.starts_with('-') { return Err(user(tr("A name can have only a-z A-Z 0-9 _ and -, and up to 64 characters", "ชื่อใช้ได้เฉพาะ a-z A-Z 0-9 _ และ - ยาวไม่เกิน 64 ตัว"))); }
+    if name == "interline" { return Err(user(tr("The name interline belongs to the bridge. Pick another", "ชื่อ interline ใช้กับสะพานอยู่ ตั้งชื่ออื่น"))); }
+    let target = plain(&n.target, tr("address or command", "ที่อยู่หรือคำสั่ง"))?;
     let vars: Vec<&str> = n.vars.iter().map(|v| v.trim()).filter(|v| !v.is_empty()).collect();
-    if let Some(v) = vars.iter().find(|v| !accounts::is_name(v)) { return Err(user(if v.contains('=') || secret_looking(v) { "ใส่แค่ชื่อตัวแปร ไม่ต้องใส่ค่า".to_string() } else { format!("\"{v}\" ไม่ใช่ชื่อตัวแปร") })); }
+    if let Some(v) = vars.iter().find(|v| !accounts::is_name(v)) { return Err(user(if v.contains('=') || secret_looking(v) { tr("Enter only the name of the variable, not its value", "ใส่แค่ชื่อตัวแปร ไม่ต้องใส่ค่า").to_string() } else { say!("\"{v}\" is not the name of a variable", "\"{v}\" ไม่ใช่ชื่อตัวแปร") })); }
     let url = target.starts_with("https://") || target.starts_with("http://");
-    if url && vars.len() > 1 { return Err(user("แบบ URL ใส่ตัวแปรที่เก็บ token ได้ตัวเดียว")); }
-    let words = if url { vec![target.to_string()] } else { shell_words::split(target).map_err(|_| user("เครื่องหมายคำพูดในคำสั่งไม่ครบคู่"))? };
-    if list(a).await?.iter().any(|c| c.name == name && c.from == From::Own) { return Err(user(format!("{} มี connector ชื่อ {name} อยู่แล้ว", a.label))); }
+    if url && vars.len() > 1 { return Err(user(tr("With a URL there can be only one variable for the token", "แบบ URL ใส่ตัวแปรที่เก็บ token ได้ตัวเดียว"))); }
+    let words = if url { vec![target.to_string()] } else { shell_words::split(target).map_err(|_| user(tr("The quotes in the command do not pair up", "เครื่องหมายคำพูดในคำสั่งไม่ครบคู่")))? };
+    if list(a).await?.iter().any(|c| c.name == name && c.from == From::Own) { return Err(user(say!("{} already has a connector named {name}", "{} มี connector ชื่อ {name} อยู่แล้ว", a.label))); }
     match a.agent {
         Agent::Claude => cli(a, &["mcp", "add-json", "--scope", "user", name, &claude_entry(url, &words, &vars).to_string()]).await.map(|_| ()),
         Agent::Codex => change_codex(a, |d| {
@@ -212,10 +214,10 @@ pub async fn add(a: &Account, n: &New) -> Result<()> {
     }
 }
 async fn own(a: &Account, name: &str) -> Result<Connector> {
-    list(a).await?.into_iter().find(|c| c.name == name && c.from == From::Own).ok_or_else(|| user(format!("ไม่พบ connector \"{name}\" ที่เปลี่ยนจากที่นี่ได้")))
+    list(a).await?.into_iter().find(|c| c.name == name && c.from == From::Own).ok_or_else(|| user(say!("There is no connector \"{name}\" that can be changed here", "ไม่พบ connector \"{name}\" ที่เปลี่ยนจากที่นี่ได้")))
 }
 pub async fn switch(a: &Account, name: &str, on: bool) -> Result<()> {
-    if !own(a, name).await?.can_switch { return Err(user("ชื่อนี้มีตัวอักษรที่ปิดจากที่นี่ไม่ได้")); }
+    if !own(a, name).await?.can_switch { return Err(user(tr("This name has characters that cannot be switched off here", "ชื่อนี้มีตัวอักษรที่ปิดจากที่นี่ไม่ได้"))); }
     match a.agent {
         Agent::Claude => change_claude(a, |v| in_list(v, &["deniedMcpServers"], json!({ "serverName": name }), !on, |x| x["serverName"] == name)),
         Agent::Codex => change_codex(a, |d| { let t = codex_table(d, "mcp_servers", name)?; if on { t.remove("enabled"); } else { t.insert("enabled", toml_edit::value(false)); } Ok(()) }),
@@ -224,7 +226,7 @@ pub async fn switch(a: &Account, name: &str, on: bool) -> Result<()> {
 }
 pub async fn remove(a: &Account, name: &str) -> Result<()> {
     own(a, name).await?;
-    let name = plain(name, "ชื่อ")?;
+    let name = plain(name, tr("name", "ชื่อ"))?;
     match a.agent {
         Agent::Claude => { cli(a, &["mcp", "remove", "--scope", "user", name]).await?; change_claude(a, |v| in_list(v, &["deniedMcpServers"], Value::Null, false, |x| x["serverName"] == name)) }
         Agent::Codex => cli(a, &["mcp", "remove", name]).await.map(|_| ()),

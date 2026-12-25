@@ -1,4 +1,5 @@
 //! Which sessions the person keeps at the top, and which of them wait for something the person has to do.
+use crate::say;
 use crate::paths::{at, write_atomic};
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
@@ -34,7 +35,7 @@ pub struct Marks {
 }
 impl Marks {
     pub fn load() -> Marks { std::fs::read_to_string(at("marks.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() }
-    fn save(&self) { if let Err(e) = serde_json::to_string(self).map_err(Into::into).and_then(|t| write_atomic(&at("marks.json"), &t)) { eprintln!("บันทึกหมุดไม่ได้: {e}"); } }
+    fn save(&self) { if let Err(e) = serde_json::to_string(self).map_err(Into::into).and_then(|t| write_atomic(&at("marks.json"), &t)) { eprintln!("{}", say!("Could not save the pins: {e}", "บันทึกหมุดไม่ได้: {e}")); } }
     pub fn pin(&mut self, id: &str, on: bool) {
         self.pins.retain(|p| p != id);
         if on { self.pins.push(id.into()); if self.pins.len() > KEPT { self.pins.remove(0); } }

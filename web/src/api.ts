@@ -2,6 +2,7 @@ import { arrange, type Move } from './Arrange.tsx';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { base, cliName, homeless } from './bits.tsx';
 import type { Habit, Account, Agent, Ask, Errand, Improve, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update, Reading, Said } from './types.ts';
+import { thai, tr } from './tr.ts';
 
 export interface AppState {
   /** By folder: the accounts work there used last. */ habits: Record<string, Habit>;
@@ -10,7 +11,7 @@ export interface AppState {
 }
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(`/api/${path}`, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
-    .catch(() => { throw new Error('ต่อกับ Interline ไม่ได้ ถ้าปิดไปแล้วให้เปิดใหม่'); });
+    .catch(() => { throw new Error(tr('Cannot reach Interline. If you closed it, open it again', 'ต่อกับ Interline ไม่ได้ ถ้าปิดไปแล้วให้เปิดใหม่')); });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error);
   return j as T;
@@ -25,8 +26,8 @@ export function usePlace() {
   /** `narrow` leaves out which CLI it is, where a bead beside it already says so. */
   return (agent: Agent, account: string, folder: string, narrow = false) => {
     const label = accounts.filter((a) => a.agent === agent).length > 1 && accounts.find((a) => a.id === account)?.label;
-    const where = homeless(folder) ? 'ไม่ใช้โฟลเดอร์' : base(folder);
-    return label ? `${where}, ${label}` : narrow ? where : homeless(folder) ? `${cliName(agent)}, ${where}` : `${cliName(agent)} ใน ${where}`;
+    const where = homeless(folder) ? tr('No folder', 'ไม่ใช้โฟลเดอร์') : base(folder);
+    return label ? `${where}, ${label}` : narrow ? where : homeless(folder) ? `${cliName(agent)}, ${where}` : tr(`${cliName(agent)} in ${where}`, `${cliName(agent)} ใน ${where}`);
   };
 }
 
@@ -63,7 +64,7 @@ export function useAppState(): { app: App | null; error: string; notice: { text:
     try {
       const s = await api<AppState>('GET', 'state');
       // After an update this page is still the old one.
-      if (version.current && version.current !== s.version) { location.reload(); return; }
+      if (version.current && version.current !== s.version || s.settings.thai !== thai) { location.reload(); return; }
       version.current = s.version;
       setState(s); setError('');
     } catch (e) { setError((e as Error).message); }
@@ -71,7 +72,7 @@ export function useAppState(): { app: App | null; error: string; notice: { text:
   useEffect(() => {
     const es = new EventSource('/api/live');
     es.onopen = () => { setOnline(true); void reload(); };
-    es.onerror = () => { setOnline(false); setError('ต่อกับ Interline ไม่ได้ ถ้าปิดไปแล้วให้เปิดใหม่'); };
+    es.onerror = () => { setOnline(false); setError(tr('Cannot reach Interline. If you closed it, open it again', 'ต่อกับ Interline ไม่ได้ ถ้าปิดไปแล้วให้เปิดใหม่')); };
     es.onmessage = (ev) => {
       const m = JSON.parse(ev.data) as Push;
       for (const f of listeners) f(m);

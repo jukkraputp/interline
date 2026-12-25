@@ -1,5 +1,7 @@
 //! A session held through the Agent Client Protocol, version 1, which is how Antigravity (AGY) is run by
 //! programs that are not its own. It keeps its own login, rules and settings: this only talks to it.
+use crate::lang::tr;
+use crate::say;
 use super::history::arguments;
 use super::{Answer, Change, Driver, line, models};
 use crate::accounts::{bin, bridge_command, env_for};
@@ -119,7 +121,7 @@ impl Call {
         let mut p = Pending { id: id.into(), kind: PendingKind::Tool, title: self.title.clone(), detail: arguments(&self.input), ..Pending::default() };
         let ways: Vec<&Value> = options.as_array().into_iter().flatten().filter(|o| o["kind"] == "allow_once").collect();
         if let Some((agent, task)) = self.helper() { p.kind = PendingKind::Helper; (p.title, p.detail, p.why) = (agent, task, text(&self.given()["session"])); }
-        else if self.kind == "switch_mode" { p.kind = PendingKind::Plan; p.title = "แผน".into(); p.detail = self.out.clone(); }
+        else if self.kind == "switch_mode" { p.kind = PendingKind::Plan; p.title = tr("Plan", "แผน").into(); p.detail = self.out.clone(); }
         // More than one way to say yes is a question.
         else if ways.len() > 1 {
             p.kind = PendingKind::Question; p.detail = String::new();
@@ -154,7 +156,7 @@ pub fn hello() -> Value { json!({ "protocolVersion": 1, "clientCapabilities": { 
 pub fn failure(e: &Value) -> String {
     let more = e["data"].as_str().map(String::from).unwrap_or_else(|| text(&e["data"]["details"]));
     let why = [text(&e["message"]), more].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(": ");
-    if e["code"] == -32000 || why.to_lowercase().contains("authentication required") { "AGY ยังไม่ได้ล็อกอิน ไปล็อกอินที่หน้าบัญชีก่อน".into() } else if why.is_empty() { e.to_string() } else { why }
+    if e["code"] == -32000 || why.to_lowercase().contains("authentication required") { tr("AGY is not signed in. Sign in on the accounts page first", "AGY ยังไม่ได้ล็อกอิน ไปล็อกอินที่หน้าบัญชีก่อน").into() } else if why.is_empty() { e.to_string() } else { why }
 }
 /// Whether the plan is used up, and when it is back, in ms. Zero when it does not say.
 fn used_up(why: &str) -> Option<u64> {
@@ -191,8 +193,8 @@ impl Acp {
         if let Some(m) = self.wants.0.take() {
             let has = |m: Mode| self.modes["availableModes"].as_array().into_iter().flatten().any(|x| x["id"] == word(m)) || self.option("mode").is_some_and(|o| choices(o).iter().any(|x| x["value"] == word(m)));
             // Never freer than what was picked: where the picked one is missing, it asks.
-            let to = if has(m) { m } else { c.push(Change::Refused(Mode::Ask, format!("AGY ไม่มีโหมด {} ให้บัญชีหรือรุ่นนี้", word(m)))); Mode::Ask };
-            if !has(to) { return self.lost("AGY ไม่บอกว่ามีโหมดถามก่อนให้ใช้ จึงไม่ได้เริ่ม อัปเดต AGY แล้วลองใหม่".into()); }
+            let to = if has(m) { m } else { c.push(Change::Refused(Mode::Ask, say!("AGY has no {} mode for this account or version", "AGY ไม่มีโหมด {} ให้บัญชีหรือรุ่นนี้", word(m)))); Mode::Ask };
+            if !has(to) { return self.lost(tr("AGY does not say that it has a mode that asks first, so it was not started. Update AGY and try again", "AGY ไม่บอกว่ามีโหมดถามก่อนให้ใช้ จึงไม่ได้เริ่ม อัปเดต AGY แล้วลองใหม่").into()); }
             let current = if self.modes["currentModeId"].is_string() { mode_of(&self.modes["currentModeId"]) } else { self.now("mode").and_then(|w| mode_of(&json!(w))) };
             if self.mode.or(current) == Some(to) { self.mode = Some(to); } else {
                 self.setting = true;
@@ -206,7 +208,7 @@ impl Acp {
             let o = self.option(category).cloned().unwrap_or_default();
             match pick(&o, &want) {
                 Some(v) if o["currentValue"] != v => { self.setting = true; self.call(what, "session/set_config_option", &json!({ "sessionId": session, "configId": o["id"], "value": v }), say); return c; }
-                None if category == "model" => c.push(Change::Kept(self.now("model"), format!("AGY ไม่มี {want} ให้บัญชีนี้"))),
+                None if category == "model" => c.push(Change::Kept(self.now("model"), say!("AGY has no {want} for this account", "AGY ไม่มี {want} ให้บัญชีนี้"))),
                 // Another model has other levels. The page is told below which one it is at.
                 _ => {}
             }
@@ -229,7 +231,7 @@ impl Acp {
         match what {
             Sent::Hello => {
                 if let Some(e) = failed { return self.lost(e); }
-                if r["protocolVersion"] != 1 { return self.lost(format!("AGY ใช้ ACP รุ่น {} ซึ่ง Interline ยังไม่รู้จัก", r["protocolVersion"])); }
+                if r["protocolVersion"] != 1 { return self.lost(say!("AGY uses ACP version {}, which Interline does not know yet", "AGY ใช้ ACP รุ่น {} ซึ่ง Interline ยังไม่รู้จัก", r["protocolVersion"])); }
                 self.sees = r["agentCapabilities"]["promptCapabilities"]["image"] == true;
                 let mut env = vec![json!({ "name": "INTERLINE_TALK", "value": self.talk })];
                 if let Ok(h) = std::env::var("INTERLINE_HOME") { env.push(json!({ "name": "INTERLINE_HOME", "value": h })); }
@@ -238,14 +240,14 @@ impl Acp {
                 let method = match &self.native { None => "session/new", Some(id) => {
                     p["sessionId"] = json!(id);
                     let can = &r["agentCapabilities"];
-                    if !can["sessionCapabilities"]["resume"].is_null() { "session/resume" } else if can["loadSession"] == true { "session/load" } else { return self.lost("AGY รุ่นนี้เปิด session เดิมต่อไม่ได้ อัปเดต AGY แล้วลองใหม่".into()); }
+                    if !can["sessionCapabilities"]["resume"].is_null() { "session/resume" } else if can["loadSession"] == true { "session/load" } else { return self.lost(tr("This version of AGY cannot open an earlier session. Update AGY and try again", "AGY รุ่นนี้เปิด session เดิมต่อไม่ได้ อัปเดต AGY แล้วลองใหม่").into()); }
                 } };
                 self.call(Sent::Open, method, &p, say);
                 vec![]
             }
             Sent::Open => {
-                if let Some(e) = failed { return self.lost(if m["error"]["code"] == -32002 { "AGY ไม่มี session นี้แล้ว เริ่ม session ใหม่แทน".into() } else { e }); }
-                let Some(id) = r["sessionId"].as_str().map(String::from).or(self.native.clone()) else { return self.lost("AGY ไม่บอกชื่อ session".into()) };
+                if let Some(e) = failed { return self.lost(if m["error"]["code"] == -32002 { tr("AGY no longer has this session. Start a new one instead", "AGY ไม่มี session นี้แล้ว เริ่ม session ใหม่แทน").into() } else { e }); }
+                let Some(id) = r["sessionId"].as_str().map(String::from).or(self.native.clone()) else { return self.lost(tr("AGY did not name the session", "AGY ไม่บอกชื่อ session").into()) };
                 (self.modes, self.options) = (r["modes"].take(), r["configOptions"].take());
                 (self.session, self.native) = (Some(id.clone()), Some(id.clone()));
                 let mut c = vec![Change::Native(id)];
@@ -259,7 +261,7 @@ impl Acp {
                     (None, _) => { self.mode = Some(to); vec![] }
                     (Some(e), Some(was)) => vec![Change::Refused(was, e)],
                     // It has never said yes to one, so nobody knows how freely it would work.
-                    (Some(e), None) => return self.lost(format!("AGY ตั้งโหมดไม่ได้ จึงไม่ได้เริ่ม: {e}")),
+                    (Some(e), None) => return self.lost(say!("AGY could not set the mode, so it was not started: {e}", "AGY ตั้งโหมดไม่ได้ จึงไม่ได้เริ่ม: {e}")),
                 };
                 c.extend(self.settle(say));
                 c
@@ -277,8 +279,8 @@ impl Acp {
                 self.why = match (failed, said.as_str()) {
                     _ if self.stopped => None,
                     (Some(e), _) => { self.full = used_up(&e); Some(e) }
-                    (None, "refusal") => Some("AGY ไม่รับงานนี้".into()),
-                    (None, "max_tokens" | "max_turn_requests") => Some("AGY หยุดก่อนทำเสร็จ เพราะยาวเกินที่ทำได้ในรอบเดียว สั่งให้ทำต่อได้".into()),
+                    (None, "refusal") => Some(tr("AGY did not take this job", "AGY ไม่รับงานนี้").into()),
+                    (None, "max_tokens" | "max_turn_requests") => Some(tr("AGY stopped before it was done, because it was too long for one turn. You can tell it to go on", "AGY หยุดก่อนทำเสร็จ เพราะยาวเกินที่ทำได้ในรอบเดียว สั่งให้ทำต่อได้").into()),
                     _ => None,
                 };
                 // One that was said while it worked has an answer of its own, and may still be on its way.

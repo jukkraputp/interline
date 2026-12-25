@@ -1,4 +1,5 @@
 //! What sessions can know about each other: which ones are open on the page, and what each is about.
+use crate::lang::tr;
 use super::Hosts;
 use crate::accounts;
 use crate::error::user;
@@ -54,7 +55,7 @@ impl Hosts {
         self.get(id)?;
         let mut up = parent.clone();
         while let Some(p) = up {
-            if p == id { return Err(user("session อยู่ใต้ตัวเองหรือใต้ session ย่อยของตัวเองไม่ได้")); }
+            if p == id { return Err(user(tr("A session cannot be under itself or under its own sub-session", "session อยู่ใต้ตัวเองหรือใต้ session ย่อยของตัวเองไม่ได้"))); }
             up = self.get(&p)?.parent;
         }
         self.change(id, |t| t.parent = parent);

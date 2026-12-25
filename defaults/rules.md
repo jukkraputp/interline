@@ -1,4 +1,4 @@
-<!-- กฎส่วนตัวของคุณ ใส่ให้ผู้ช่วยทุกตัวที่ถูกเรียกผ่านสะพาน -->
+<!-- Your own rules, given to every helper that is called over the bridge -->
 
 - Make the smallest change that solves the task. Do not refactor unrelated code.
 - Follow the conventions already in the repository.

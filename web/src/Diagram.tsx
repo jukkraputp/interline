@@ -2,6 +2,7 @@ import { Maximize2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { quoteMarks } from './marks.ts';
 import { parse, readable, type Rgba } from './tones.ts';
+import { tr } from './tr.ts';
 
 let count = 0;
 const dark = () => matchMedia('(prefers-color-scheme: dark)');
@@ -48,15 +49,15 @@ export default function Diagram({ code }: { code: string }) {
     draw(code).then((s) => { if (on) { setSvg(s); setError(''); } }, (e: Error) => { if (on) { setSvg(''); setError(e.message.split('\n').slice(0, 4).join('\n')); } });
     return () => { on = false; };
   }, [code, look]);
-  if (error) return <div className="diagram"><p className="hint">วาดแผนภาพไม่ได้ เพราะเขียนไม่ถูกรูปแบบ</p><pre>{code}</pre><details className="more"><summary>ข้อผิดพลาด</summary><pre>{error}</pre></details></div>;
+  if (error) return <div className="diagram"><p className="hint">{tr('This diagram could not be drawn, because it is not written correctly', 'วาดแผนภาพไม่ได้ เพราะเขียนไม่ถูกรูปแบบ')}</p><pre>{code}</pre><details className="more"><summary>{tr('Error', 'ข้อผิดพลาด')}</summary><pre>{error}</pre></details></div>;
   if (!svg) return <pre aria-busy="true">{code}</pre>;
   const art = { __html: svg };
   return (
     <figure className="diagram">
-      {asCode ? <pre>{code}</pre> : <div className="art" role="img" aria-label="แผนภาพ" dangerouslySetInnerHTML={art} />}
-      <figcaption className="row"><button type="button" className="quiet" onClick={() => full.current?.showModal()}><Maximize2 aria-hidden="true" />ขยาย</button><button type="button" className="quiet" aria-pressed={asCode} onClick={() => setAsCode(!asCode)}>{asCode ? 'ดูแผนภาพ' : 'ดูโค้ด'}</button></figcaption>
-      <dialog ref={full} className="diagram-full" aria-label="แผนภาพขนาดเต็ม" onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>
-        <form method="dialog"><button autoFocus>ปิด</button></form>
+      {asCode ? <pre>{code}</pre> : <div className="art" role="img" aria-label={tr('Diagram', 'แผนภาพ')} dangerouslySetInnerHTML={art} />}
+      <figcaption className="row"><button type="button" className="quiet" onClick={() => full.current?.showModal()}><Maximize2 aria-hidden="true" />{tr('Enlarge', 'ขยาย')}</button><button type="button" className="quiet" aria-pressed={asCode} onClick={() => setAsCode(!asCode)}>{asCode ? tr('Show diagram', 'ดูแผนภาพ') : tr('Show code', 'ดูโค้ด')}</button></figcaption>
+      <dialog ref={full} className="diagram-full" aria-label={tr('Diagram at full size', 'แผนภาพขนาดเต็ม')} onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>
+        <form method="dialog"><button autoFocus>{tr('Close', 'ปิด')}</button></form>
         <div className="art" dangerouslySetInnerHTML={art} />
       </dialog>
     </figure>

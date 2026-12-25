@@ -1,5 +1,7 @@
 //! Reads a conversation back from the CLI's own record, for sessions that are open elsewhere or were
 //! left alone for a while. The form of these files is not promised, so what is not understood is left out.
+use crate::lang::tr;
+use crate::say;
 use super::Change;
 use crate::agents::unwrap_shell;
 use crate::proc::clip;
@@ -101,9 +103,9 @@ fn claude_step(c: &Value) -> Item {
         "Read" => Item::step(id, "read", &file()),
         "Grep" | "Glob" => Item::step(id, "search", &s("pattern")),
         "mcp__interline__ask" => Item { detail: s("agent"), ..Item::step(id, "ask", &s("task")) },
-        "ExitPlanMode" => Item { detail: s("plan"), ..Item::step(id, "plan", "แผน") },
-        "AskUserQuestion" => Item::step(id, "question", i["questions"][0]["question"].as_str().unwrap_or("คำถาม")),
-        "Task" | "Agent" => Item { detail: s("prompt"), ..Item::step(id, "tool", &format!("agent ย่อย {}", s("description"))) },
+        "ExitPlanMode" => Item { detail: s("plan"), ..Item::step(id, "plan", tr("Plan", "แผน")) },
+        "AskUserQuestion" => Item::step(id, "question", i["questions"][0]["question"].as_str().unwrap_or(tr("Question", "คำถาม"))),
+        "Task" | "Agent" => Item { detail: s("prompt"), ..Item::step(id, "tool", &say!("sub-agent {}", "agent ย่อย {}", s("description"))) },
         n => Item { detail: arguments(i), ..Item::step(id, "tool", &n.strip_prefix("mcp__").map_or_else(|| n.to_string(), |x| x.replace("__", " "))) },
     }
 }

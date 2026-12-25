@@ -1,4 +1,5 @@
 //! Codex through `codex app-server`, the protocol its own editor extension uses.
+use crate::say;
 use super::{Say, Talk, Turn, TurnResult, relative, signed_out, text, unwrap_shell};
 use crate::accounts::{bin, env_for};
 use crate::bridge::Host;
@@ -110,10 +111,10 @@ impl Talk for Codex {
             (Some("turn/completed"), _) => {
                 let t = &p["turn"];
                 if t["status"] != "completed" {
-                    let why = [text(&t["error"]["message"]), self.last_error.clone(), format!("Codex จบด้วยสถานะ {}", text(&t["status"]))].into_iter().find(|s| !s.is_empty()).unwrap_or_default();
+                    let why = [text(&t["error"]["message"]), self.last_error.clone(), say!("Codex ended with the status {}", "Codex จบด้วยสถานะ {}", text(&t["status"]))].into_iter().find(|s| !s.is_empty()).unwrap_or_default();
                     return Err(self.failure(why));
                 }
-                let structured = if self.structured { serde_json::from_str(&self.text).map_err(|_| anyhow!("Codex ตอบไม่ตรงรูปแบบที่ขอ:\n{}", clip(&self.text, 500)))? } else { Value::Null };
+                let structured = if self.structured { serde_json::from_str(&self.text).map_err(|_| anyhow!("{}", say!("Codex did not answer in the form it was asked for:\n{}", "Codex ตอบไม่ตรงรูปแบบที่ขอ:\n{}", clip(&self.text, 500))))? } else { Value::Null };
                 return Ok(Some(TurnResult { text: std::mem::take(&mut self.text), structured, usage: self.usage }));
             }
             _ => {}

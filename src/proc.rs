@@ -1,4 +1,5 @@
 //! Child programs. Stopping one also stops everything it started.
+use crate::say;
 use crate::error::Stopped;
 use crate::memory::{Memory, Permit};
 use anyhow::{Context, Result};
@@ -161,7 +162,7 @@ pub fn clip(s: &str, max: usize) -> String {
     if s.len() <= max { return s.to_string(); }
     let mut cut = max;
     while !s.is_char_boundary(cut) { cut -= 1; }
-    format!("{}\n… ตัดออก {} ตัวอักษร", &s[..cut], s[cut..].chars().count())
+    say!("{}\n… {} characters left out", "{}\n… ตัดออก {} ตัวอักษร", &s[..cut], s[cut..].chars().count())
 }
 pub fn tail(s: &str, max: usize) -> &str {
     let mut cut = s.len().saturating_sub(max);

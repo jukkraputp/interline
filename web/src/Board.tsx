@@ -9,6 +9,7 @@ import type { Row } from './Shell.tsx';
 import { family } from './Shell.tsx';
 import { DAY, HOUR, MINUTE, began, brief, draw, marks, pick, type Drawn } from './trail.ts';
 import type { Agent, Stop, Trail } from './types.ts';
+import { noun, tr } from './tr.ts';
 
 /** The height of a row, the same as in the styles. */
 const TALL = 104, NARROW = 860, SIDES = 200 + 296;
@@ -44,9 +45,9 @@ export function Board({ rows, still, onShown }: { rows: Row[]; still: boolean; o
   const span = Math.min(7 * DAY, Math.max(4 * MINUTE, ...shown.map((r) => (time - began(r.trail ?? NONE, r.at ?? time)) * 1.08)));
   return (
     <div className="board">
-      {wide && <div className="times" aria-hidden="true"><span /><div>{marks(span, width).map((m) => <small key={m.name} style={{ left: m.x }}>{m.name}</small>)}<small className="now-mark" style={{ left: width }}>ตอนนี้</small></div><span /></div>}
+      {wide && <div className="times" aria-hidden="true"><span /><div>{marks(span, width).map((m) => <small key={m.name} style={{ left: m.x }}>{m.name}</small>)}<small className="now-mark" style={{ left: width }}>{tr('now', 'ตอนนี้')}</small></div><span /></div>}
       <div className="rows" ref={box}><ul>{shown.map((r) => <li key={r.id} className={wide ? 'wide' : ''}>
-        <div className="title"><a href={r.href}>{r.title}</a><small>{!wide && <i className={`bead c-${r.agent}${r.group === 'working' ? ' live' : ''}`} />}{r.parent && 'ย่อย, '}{r.short}{!r.here && ', เปิดอยู่ที่อื่น'}</small></div>
+        <div className="title"><a href={r.href}>{r.title}</a><small>{!wide && <i className={`bead c-${r.agent}${r.group === 'working' ? ' live' : ''}`} />}{r.parent && tr('sub-session, ', 'ย่อย, ')}{r.short}{!r.here && tr(', open elsewhere', ', เปิดอยู่ที่อื่น')}</small></div>
         {wide && <Track r={r} now={time} span={span} width={width} />}
         <Say r={r} now={time} />
       </li>)}</ul></div>
@@ -59,7 +60,7 @@ function useWhy(): (s: Stop) => string {
   const { asks, roles } = useApp().state;
   return (s) => {
     const a = asks.find((a) => a.agent === s.agent && Math.abs(a.startedAt - s.at) < 20_000), role = a?.role ? `${a.role} ${roles.find((r) => r.id === a.role)?.name ?? ''}` : '';
-    return `${{ claude: 'Claude', codex: 'Codex', agy: 'AGY' }[s.agent ?? 'codex']} ${a?.to ? 'ตอบ' : /review|ตรวจ/i.test(role) || a?.access === 'read' ? 'ตรวจ' : 'ช่วย'}`;
+    return `${{ claude: 'Claude', codex: 'Codex', agy: 'AGY' }[s.agent ?? 'codex']} ${a?.to ? tr('answers', 'ตอบ') : /review|ตรวจ/i.test(role) || a?.access === 'read' ? tr('reviews', 'ตรวจ') : tr('helps', 'ช่วย')}`;
   };
 }
 const Y = 44, LOW = 72;
@@ -92,24 +93,24 @@ function Track({ r, now, span, width }: { r: Row; now: number; span: number; wid
 }
 
 /** Seconds only count in the first minutes. */
-const long = (from: number, to: number) => { const m = Math.floor((to - from) / MINUTE); return m < 3 ? took(from, to) : m < 60 ? `${m} นาที` : `${Math.floor(m / 60)} ชม.${m % 60 ? ` ${m % 60} นาที` : ''}`; };
-const doing = (s: string) => { const b = brief(s); return b.known ? `กำลัง${b.text}` : <>กำลังทำ <code>{b.text}</code></>; };
+const long = (from: number, to: number) => { const m = Math.floor((to - from) / MINUTE); return m < 3 ? took(from, to) : m < 60 ? tr(`${m} min`, `${m} นาที`) : tr(`${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`, `${Math.floor(m / 60)} ชม.${m % 60 ? ` ${m % 60} นาที` : ''}`); };
+const doing = (s: string) => { const b = brief(s); return b.known ? tr(`Running ${b.text}`, `กำลัง${b.text}`) : <>{tr('Working on ', 'กำลังทำ ')}<code>{b.text}</code></>; };
 /** What it does, what it wants, and what its edits came to. */
 function Say({ r, now }: { r: Row; now: number }) {
   const { state, fail } = useApp(), talk = state.talks.find((t) => t.id === r.id), p = talk?.pending[0], t = r.trail ?? NONE;
   const helper = r.group === 'working' ? t.stops.findLast((s) => s.kind === 'helper' && s.end === null && s.agent) : undefined, since = began(t, r.at ?? now);
   // Only a command that can be read here whole is decided on here. Anything else is opened first.
-  const whole = p?.kind === 'command' && !p.title.trim().includes('\n') && p.title.length <= 72 && p.why.length <= 72;
+  const whole = p?.kind === 'command' && !p.title.trim().includes('\n') && p.title.length <= 60 && p.why.length <= 72;
   const answer = (yes: boolean) => api('POST', `talks/${r.id}/answer`, { id: p!.id, yes }).catch(fail);
-  const files = t.files > 0 && <span>{t.files} ไฟล์ <span className="plus">+{t.add}</span> <span className="minus">−{t.del}</span></span>;
-  const asks = p && ({ command: 'ขอรัน', edit: 'ขอแก้ไฟล์', helper: 'ขอเรียกผู้ช่วย', plan: 'เสนอแผนให้ดู', question: 'มีคำถามถึงคุณ', tool: 'ขอใช้เครื่องมือ' })[p.kind];
+  const files = t.files > 0 && <span>{t.files}{tr( ` ${noun(t.files, 'file')} `, ' ไฟล์ ')}<span className="plus">+{t.add}</span> <span className="minus">−{t.del}</span></span>;
+  const asks = p && ({ command: tr('to run', 'ขอรัน'), edit: tr('to edit files', 'ขอแก้ไฟล์'), helper: tr('to call a helper', 'ขอเรียกผู้ช่วย'), plan: tr('to show its plan', 'เสนอแผนให้ดู'), question: tr('for your answer', 'มีคำถามถึงคุณ'), tool: tr('to use a tool', 'ขอใช้เครื่องมือ') })[p.kind];
   return (
     <div className="say">
-      <p>{r.group === 'waiting' ? <><b className="you">รอคุณ</b> {asks ?? r.now}{whole && <> <code>{p.title.trim()}</code></>}</>
-        : helper ? <>{cliName(helper.agent as Agent)} กำลังช่วย</> : r.group === 'working' ? <span title={r.now ?? undefined}>{r.now ? doing(r.now) : 'กำลังทำ'}</span>
-        : r.group === 'done' ? <b>เสร็จแล้ว ยังไม่ได้ดู</b> : r.jobs > 0 ? <>เบื้องหลัง {r.jobs} งาน</> : 'ว่าง'}</p>
-      <small>{r.group === 'working' ? <span>{helper ? `${cliName(r.agent)} รอผล ${long(helper.at, now)}` : r.trail ? long(since, now) : ''}</span> : whole && p.why && p.why !== p.title ? <span>{p.why}</span> : r.at ? <span>{ago(r.at)}</span> : null}{files}</small>
-      {r.group === 'waiting' && (p && whole ? <div className="row"><Action className="ask" run={() => answer(true)}>อนุญาต</Action><Action run={() => answer(false)}>ไม่อนุญาต</Action></div> : <div className="row"><a className="button ask" href={r.href}>เปิดดู</a></div>)}
+      <p>{r.group === 'waiting' ? <><b className="you">{tr('Waiting', 'รอคุณ')}</b>{asks ? ` ${asks}` : r.now && tr(`. ${r.now}`, ` ${r.now}`)}{whole && <> <code>{p.title.trim()}</code></>}</>
+        : helper ? <>{cliName(helper.agent as Agent)}{tr(' is helping', ' กำลังช่วย')}</> : r.group === 'working' ? <span title={r.now ?? undefined}>{r.now ? doing(r.now) : tr('Working', 'กำลังทำ')}</span>
+        : r.group === 'done' ? <b>{tr('Done, not seen yet', 'เสร็จแล้ว ยังไม่ได้ดู')}</b> : r.jobs > 0 ? <>{tr('', 'เบื้องหลัง ')}{r.jobs}{tr(' in the background', ' งาน')}</> : tr('Idle', 'ว่าง')}</p>
+      <small>{r.group === 'working' ? <span>{helper ? tr(`waiting ${long(helper.at, now)}`, `${cliName(r.agent)} รอผล ${long(helper.at, now)}`) : r.trail ? long(since, now) : ''}</span> : whole && p.why && p.why !== p.title ? <span>{p.why}</span> : r.at ? <span>{ago(r.at)}</span> : null}{files}</small>
+      {r.group === 'waiting' && (p && whole ? <div className="row"><Action className="ask" run={() => answer(true)}>{tr('Allow', 'อนุญาต')}</Action><Action run={() => answer(false)}>{tr('Deny', 'ไม่อนุญาต')}</Action></div> : <div className="row"><a className="button ask" href={r.href}>{tr('Open', 'เปิดดู')}</a></div>)}
     </div>
   );
 }
@@ -120,4 +121,4 @@ export function byFolder(rows: Row[]): { folder: string; rows: ReturnType<typeof
   return [...all].map(([folder, list]) => ({ folder, rows: family(list) }));
 }
 /** How long ago, in as little room as there is in the sidebar. */
-export const since = (t: number) => { const a = Date.now() - t; return a < HOUR ? `${Math.max(1, Math.floor(a / MINUTE))} นาที` : a < DAY ? `${Math.floor(a / HOUR)} ชม.` : a < 2 * DAY ? 'เมื่อวาน' : `${Math.floor(a / DAY)} วัน`; };
+export const since = (t: number) => { const a = Date.now() - t; return a < HOUR ? tr(`${Math.max(1, Math.floor(a / MINUTE))} min`, `${Math.max(1, Math.floor(a / MINUTE))} นาที`) : a < DAY ? tr(`${Math.floor(a / HOUR)} h`, `${Math.floor(a / HOUR)} ชม.`) : a < 2 * DAY ? tr('yesterday', 'เมื่อวาน') : tr(`${Math.floor(a / DAY)} days`, `${Math.floor(a / DAY)} วัน`); };

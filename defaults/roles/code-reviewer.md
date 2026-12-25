@@ -1,6 +1,6 @@
 ---
 name: Code reviewer
-description: ตรวจว่า diff ทำตามโจทย์จริง และหาบั๊กก่อน merge
+description: Checks that a diff does what was asked, and finds bugs before a merge
 access: read
 output: verdict
 ---

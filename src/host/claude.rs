@@ -1,4 +1,6 @@
 //! A Claude Code session held through its streaming JSON interface.
+use crate::lang::tr;
+use crate::say;
 use super::history::claude_message;
 use super::{Answer, Change, Driver};
 use crate::accounts::{bin, env_for};
@@ -110,7 +112,7 @@ impl Claude {
         // An answer to a change that is still on its way says more than this does.
         if m == self.mode || self.asked_mode.is_some() { return if self.asked_mode.is_some() { vec![] } else { vec![Change::Mode(m)] }; }
         let from = std::mem::replace(&mut self.mode, m);
-        if from == Mode::Auto && m == Mode::Ask { vec![Change::Refused(m, "Claude Code ไม่เปิด auto ให้บัญชี โมเดล หรือการตั้งค่านี้".into())] } else { vec![Change::Mode(m)] }
+        if from == Mode::Auto && m == Mode::Ask { vec![Change::Refused(m, tr("Claude Code does not offer auto to this account, model or setting", "Claude Code ไม่เปิด auto ให้บัญชี โมเดล หรือการตั้งค่านี้").into())] } else { vec![Change::Mode(m)] }
     }
 }
 fn control(say: &Say, request: &Value) -> String {
@@ -163,7 +165,7 @@ impl Driver for Claude {
             "system" => match m["subtype"].as_str().unwrap_or_default() {
                 "init" => { let mut c = vec![Change::Native(text(&m["session_id"])), Change::Using(text(&m["model"]))]; c.extend(self.works_in(&m["permissionMode"])); c }
                 "task_started" | "task_progress" | "task_updated" | "task_notification" | "background_tasks_changed" => self.job(&m),
-                "compact_boundary" => vec![Change::Item(Item::note(&new_id(), "ย่อบทสนทนาก่อนหน้าแล้ว เพื่อให้มีที่ทำงานต่อ"))],
+                "compact_boundary" => vec![Change::Item(Item::note(&new_id(), tr("The earlier conversation was shortened to make room for more work", "ย่อบทสนทนาก่อนหน้าแล้ว เพื่อให้มีที่ทำงานต่อ")))],
                 "session_title_changed" => vec![Change::Title(text(&m["title"]))],
                 "api_retry" => vec![Change::Snag(format!("{} {} ({}/{})", text(&m["error"]), m["error_status"].as_u64().map_or(String::new(), |s| s.to_string()), m["attempt"], m["max_retries"]))],
                 "status" => self.works_in(&m["permissionMode"]),
@@ -207,7 +209,7 @@ impl Driver for Claude {
                 let mut c: Vec<Change> = self.full.take().filter(|_| bad).map(Change::Full).into_iter().collect();
                 c.push(Change::Done(bad.then(|| m["result"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| {
                     let e: Vec<_> = m["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                    if e.is_empty() { format!("Claude Code หยุดด้วยสถานะ {}", text(&m["subtype"])) } else { e.join("\n") }
+                    if e.is_empty() { say!("Claude Code stopped with the status {}", "Claude Code หยุดด้วยสถานะ {}", text(&m["subtype"])) } else { e.join("\n") }
                 }))));
                 c
             }
@@ -234,7 +236,7 @@ fn pending(id: &str, r: &Value) -> Pending {
             p.kind = PendingKind::Edit; p.title = if s("file_path").is_empty() { s("notebook_path") } else { s("file_path") };
             p.detail = super::history::change_of(name, i);
         }
-        "ExitPlanMode" => { p.kind = PendingKind::Plan; p.title = "แผน".into(); p.detail = s("plan"); p.always = None; }
+        "ExitPlanMode" => { p.kind = PendingKind::Plan; p.title = tr("Plan", "แผน").into(); p.detail = s("plan"); p.always = None; }
         "AskUserQuestion" => { p.kind = PendingKind::Question; p.always = None; p.questions = i["questions"].as_array().into_iter().flatten().map(question).collect(); }
         n if n.starts_with("mcp__interline__ask") => { p.kind = PendingKind::Helper; p.title = s("agent"); p.detail = s("task"); p.why = s("session"); }
         n => { p.title = n.strip_prefix("mcp__").map_or_else(|| n.to_string(), |x| x.replace("__", " ")); p.detail = super::history::arguments(i); }

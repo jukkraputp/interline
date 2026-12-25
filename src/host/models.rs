@@ -1,4 +1,6 @@
 //! The models an account can use, as its own CLI lists them. Nothing is kept here that could go out of date.
+use crate::lang::tr;
+use crate::say;
 use crate::error::user;
 use super::line;
 use crate::agents::acp::choices;
@@ -22,7 +24,7 @@ pub async fn list(a: &Account) -> Result<Vec<Model>> {
     if let Some(l) = &a.local { return crate::local::list(l).await; }
     if let Some((at, m)) = KNOWN.lock().unwrap().get(&a.id) && at.elapsed() < FRESH { return Ok(m.clone()); }
     let found = ask(a).await?;
-    if found.is_empty() { return Err(user(format!("{} ไม่ได้บอกว่ามีโมเดลอะไรบ้าง", a.agent.name()))); }
+    if found.is_empty() { return Err(user(say!("{} did not say which models it has", "{} ไม่ได้บอกว่ามีโมเดลอะไรบ้าง", a.agent.name()))); }
     KNOWN.lock().unwrap().insert(a.id.clone(), (Instant::now(), found.clone()));
     Ok(found)
 }
@@ -59,7 +61,7 @@ async fn agy(a: &Account) -> Result<Vec<Model>> {
     let known = || { let h = AGY.lock().unwrap(); h.at.filter(|at| at.elapsed() < FRESH).map(|_| h.models.clone()) };
     if let Some(m) = known().filter(|m| !m.is_empty()) { return Ok(m); }
     super::acp::look(a, &crate::paths::HOME).await?;
-    known().filter(|m| !m.is_empty()).ok_or_else(|| user("AGY ไม่ได้บอกว่ามีโมเดลอะไรบ้าง"))
+    known().filter(|m| !m.is_empty()).ok_or_else(|| user(tr("AGY did not say which models it has", "AGY ไม่ได้บอกว่ามีโมเดลอะไรบ้าง")))
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
 fn claude(all: &Value) -> Vec<Model> {

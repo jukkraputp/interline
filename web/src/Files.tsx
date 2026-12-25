@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { api, useApp } from './api.ts';
 import { Action, Markdown, base } from './bits.tsx';
 import { mediaIn, spot } from './paths.ts';
+import { noun, tr } from './tr.ts';
 
 export interface Found { path: string; kind: 'image' | 'video' | 'text' | 'folder' | 'other'; size: number; /** What to call it, when the file is a copy with a name of its own. */ title?: string }
 /** The folder that short names are meant from. Without one, names stay words. */
@@ -60,7 +61,7 @@ export function Place({ name, children, otherwise = children }: { name: string; 
 /** One picture or video. A picture opens large, a video plays where it is. */
 export function Media({ file, alt }: { file: Found; alt?: string }) {
   const { fail } = useApp(), [gone, setGone] = useState(false);
-  if (gone) return <span className="muted">เปิด {called(file)} ไม่ได้</span>;
+  if (gone) return <span className="muted">{tr('Could not open ', 'เปิด ')}{called(file)}{tr('', ' ไม่ได้')}</span>;
   if (file.kind === 'video') return <video className="shot" controls playsInline preload="metadata" src={mediaUrl(file.path)} aria-label={alt || base(file.path)} onError={() => setGone(true)} />;
   return <button type="button" className="shot" title={file.title ?? file.path} onClick={() => openFile(file, null, fail)}><img src={mediaUrl(file.path)} alt={alt || called(file)} onError={() => setGone(true)} /></button>;
 }
@@ -73,7 +74,7 @@ const MOST = 8;
 export function Shots({ files }: { files: Found[] }) {
   const [all, setAll] = useState(false), shown = all ? files : files.slice(0, MOST);
   if (!files.length) return null;
-  return <div className={`shots${files.length > 1 ? ' many' : ''}`}>{shown.map((f) => <Media key={f.path} file={f} />)}{shown.length < files.length && <button type="button" className="quiet" onClick={() => setAll(true)}>ดูอีก {files.length - shown.length} ไฟล์</button>}</div>;
+  return <div className={`shots${files.length > 1 ? ' many' : ''}`}>{shown.map((f) => <Media key={f.path} file={f} />)}{shown.length < files.length && <button type="button" className="quiet" onClick={() => setAll(true)}>{tr('Show ', 'ดูอีก ')}{files.length - shown.length}{tr( ` ${noun(files.length - shown.length, 'more file', 'more files')}`, ' ไฟล์')}</button>}</div>;
 }
 /** Under a finished text, the pictures and videos it names. */
 export function Mentioned({ text }: { text: string }) {
@@ -105,15 +106,15 @@ export function FileView() {
   const lines = text ? text.text.replace(/\n$/, '').split('\n').length : 0;
   return <dialog ref={box} className="file-view" aria-label={f ? called(f) : undefined} onClose={() => setOpen(null)} onKeyDown={(e) => { /* Elsewhere the same key stops the work of a session. */ if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.close(); } }} onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>{f && <div className="file-in">
     <header><div><h2>{called(f)}</h2><p className="path">{f.path.startsWith(home) ? `~/${f.path.slice(home.length)}` : f.path}</p></div>
-      <button type="button" className="quiet icon" aria-label="ปิด" onClick={() => box.current?.close()}><X aria-hidden="true" /></button>
-      <div className="row">{written && text && <button type="button" className="quiet" onClick={() => setRaw(!raw)}>{raw ? 'ดูแบบจัดหน้า' : 'ดูต้นฉบับ'}</button>}
-        {f.kind === 'text' && state.editors.map(([id, name]) => <Action key={id} className="quiet" run={() => start(id)}><AppWindow aria-hidden="true" />เปิดใน {name.replace('Visual Studio', 'VS')}</Action>)}
-        {(f.kind !== 'text' || !state.editors.length) && <Action className="quiet" run={() => start('app')}><AppWindow aria-hidden="true" />เปิดในแอพ</Action>}
-        <Action className="quiet" run={() => start('folder')}><FolderOpen aria-hidden="true" />{state.mac ? 'แสดงใน Finder' : 'แสดงในโฟลเดอร์'}</Action></div></header>
+      <button type="button" className="quiet icon" aria-label={tr('Close', 'ปิด')} onClick={() => box.current?.close()}><X aria-hidden="true" /></button>
+      <div className="row">{written && text && <button type="button" className="quiet" onClick={() => setRaw(!raw)}>{raw ? tr('Formatted', 'ดูแบบจัดหน้า') : tr('Source', 'ดูต้นฉบับ')}</button>}
+        {f.kind === 'text' && state.editors.map(([id, name]) => <Action key={id} className="quiet" run={() => start(id)}><AppWindow aria-hidden="true" />{tr('Open in ', 'เปิดใน ')}{name.replace('Visual Studio', 'VS')}</Action>)}
+        {(f.kind !== 'text' || !state.editors.length) && <Action className="quiet" run={() => start('app')}><AppWindow aria-hidden="true" />{tr('Open in its app', 'เปิดในแอพ')}</Action>}
+        <Action className="quiet" run={() => start('folder')}><FolderOpen aria-hidden="true" />{state.mac ? tr('Show in Finder', 'แสดงใน Finder') : tr('Show in folder', 'แสดงในโฟลเดอร์')}</Action></div></header>
     <div className="file-body" ref={body} tabIndex={0}>
-      {error ? <p className="alert" role="alert">{error}</p> : f.kind !== 'text' ? <Media key={f.path} file={f} /> : !text ? <p className="empty">กำลังเปิดไฟล์</p>
+      {error ? <p className="alert" role="alert">{error}</p> : f.kind !== 'text' ? <Media key={f.path} file={f} /> : !text ? <p className="empty">{tr('Opening the file', 'กำลังเปิดไฟล์')}</p>
         : written && !raw ? <Folder.Provider value={f.path.slice(0, f.path.lastIndexOf('/')) || '/'}><Markdown text={text.text} files /></Folder.Provider>
-        : <div className="numbered"><pre aria-hidden="true">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre><pre>{text.text}</pre>{open!.line !== null && open!.line <= lines && <span ref={mark} className="mark" style={{ top: `${(open!.line - 1) * 1.25}rem` }}><span className="sr">บรรทัด {open!.line}</span></span>}</div>}
-      {text?.cut && <p className="note">แสดงแค่ 1 MB แรก</p>}
+        : <div className="numbered"><pre aria-hidden="true">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre><pre>{text.text}</pre>{open!.line !== null && open!.line <= lines && <span ref={mark} className="mark" style={{ top: `${(open!.line - 1) * 1.25}rem` }}><span className="sr">{tr('Line ', 'บรรทัด ')}{open!.line}</span></span>}</div>}
+      {text?.cut && <p className="note">{tr('Only the first 1 MB is shown', 'แสดงแค่ 1 MB แรก')}</p>}
     </div></div>}</dialog>;
 }

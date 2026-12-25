@@ -15,6 +15,7 @@ mod guard;
 mod host;
 mod improve;
 mod instructions;
+mod lang;
 mod kit;
 mod http;
 mod library;
@@ -33,24 +34,20 @@ mod sessions;
 mod types;
 mod update;
 
+use lang::tr;
 use anyhow::{Context, Result, bail};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
 use types::{Agent, Billing, Push, Remote, Spawn};
 
-const HELP: &str = "interline                     เปิดสะพานและรีโมต พร้อมหน้าตั้งค่าในเบราว์เซอร์
-interline app                 สร้างแอพบน Mac จากโปรแกรมนี้ แล้วเปิด
-interline --port 4600         เลือก port ของหน้าตั้งค่า (ปกติ 4517)
-interline --no-open           ไม่ต้องเปิดเบราว์เซอร์
-interline autostart on|off    เปิดเองทุกครั้งที่ล็อกอินเข้า Mac
-interline accounts            ดูบัญชี สถานะล็อกอิน และสะพาน
-interline login <id>          ล็อกอินบัญชีผ่าน CLI ตัวจริง
-interline connect <id> <ชื่อ>    ล็อกอิน connector ของบัญชีนั้น
-interline remote <id> <path>  เปิดรีโมตของ Claude ครั้งแรกใน terminal เพื่อตอบคำถามยืนยัน";
+fn help() -> &'static str {
+    tr("interline                     Runs the bridge and remotes, with the settings page in your browser\ninterline app                 Makes the Mac app from this program and opens it\ninterline --port 4600         Another port for the settings page (usually 4517)\ninterline --no-open           Do not open the browser\ninterline autostart on|off    Start whenever you log in to your Mac\ninterline accounts            Shows accounts, sign-in state and bridge state\ninterline login <id>          Signs an account in through the real CLI\ninterline connect <id> <name>    Signs in to a connector of that account\ninterline remote <id> <path>  Opens a Claude remote in the terminal for the first time, to answer its questions", "interline                     เปิดสะพานและรีโมต พร้อมหน้าตั้งค่าในเบราว์เซอร์\ninterline app                 สร้างแอพบน Mac จากโปรแกรมนี้ แล้วเปิด\ninterline --port 4600         เลือก port ของหน้าตั้งค่า (ปกติ 4517)\ninterline --no-open           ไม่ต้องเปิดเบราว์เซอร์\ninterline autostart on|off    เปิดเองทุกครั้งที่ล็อกอินเข้า Mac\ninterline accounts            ดูบัญชี สถานะล็อกอิน และสะพาน\ninterline login <id>          ล็อกอินบัญชีผ่าน CLI ตัวจริง\ninterline connect <id> <ชื่อ>    ล็อกอิน connector ของบัญชีนั้น\ninterline remote <id> <path>  เปิดรีโมตของ Claude ครั้งแรกใน terminal เพื่อตอบคำถามยืนยัน")
+}
 
 fn main() -> ExitCode {
     // Opened from the Dock or Finder. The same file still answers to commands, which the CLIs use for the bridge.
     if std::env::args().skip(1).all(|a| a.starts_with("-psn")) && let Some(b) = app::bundle() {
+        lang::load();
         return match app::run(&b) { Ok(()) => ExitCode::SUCCESS, Err(e) => { eprintln!("{e:#}"); ExitCode::FAILURE } };
     }
     // One thread is enough: this program mostly waits for the CLIs, and every extra thread costs memory.
@@ -66,16 +63,18 @@ async fn start() -> Result<ExitCode> {
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
-            "-h" | "--help" => { println!("{HELP}"); return Ok(ExitCode::SUCCESS); }
+            "-h" | "--help" => { println!("{}", help()); return Ok(ExitCode::SUCCESS); }
             "--version" => { println!("interline {}", env!("CARGO_PKG_VERSION")); return Ok(ExitCode::SUCCESS); }
             "--no-open" => open = false,
             // SAFETY: the program has one thread, and nothing has read the environment yet.
-            "--home" => unsafe { std::env::set_var("INTERLINE_HOME", args.next().context("--home ต้องตามด้วยโฟลเดอร์")?) },
-            "--from" => words.push(args.next().context("--from ต้องตามด้วย id ของบัญชี")?),
-            "--port" => port = args.next().and_then(|p| p.parse().ok()).context("port ต้องเป็นเลข 0 ถึง 65535")?,
+            "--home" => unsafe { std::env::set_var("INTERLINE_HOME", args.next().context(tr("--home needs a folder", "--home ต้องตามด้วยโฟลเดอร์"))?) },
+            "--from" => words.push(args.next().context(tr("--from needs the id of an account", "--from ต้องตามด้วย id ของบัญชี"))?),
+            "--port" => port = args.next().and_then(|p| p.parse().ok()).context(tr("The port has to be a number from 0 to 65535", "port ต้องเป็นเลข 0 ถึง 65535"))?,
             _ => words.push(a),
         }
     }
+    // Not sooner: --home says where the settings are.
+    lang::load();
     paths::ensure_home()?;
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => serve(port, open).await,
@@ -83,7 +82,7 @@ async fn start() -> Result<ExitCode> {
         ["accounts"] => {
             for a in accounts::load()? {
                 let s = accounts::status(&a).await;
-                println!("{} {:<26} {}  {}, {}", if s.logged_in { "●" } else { "○" }, a.id, a.label, if s.bridge { "ติดสะพานแล้ว" } else { "ยังไม่ติดสะพาน" }, if s.logged_in || !s.installed { s.detail } else { "ยังไม่ได้ล็อกอิน".into() });
+                println!("{} {:<26} {}  {}, {}", if s.logged_in { "●" } else { "○" }, a.id, a.label, if s.bridge { tr("bridge installed", "ติดสะพานแล้ว") } else { tr("no bridge", "ยังไม่ติดสะพาน") }, if s.logged_in || !s.installed { s.detail } else { tr("not signed in", "ยังไม่ได้ล็อกอิน").into() });
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -92,7 +91,7 @@ async fn start() -> Result<ExitCode> {
         ["autostart", "on"] => { println!("{}", service::on(port)?); Ok(ExitCode::SUCCESS) }
         ["autostart", "off"] => { println!("{}", service::off()?); Ok(ExitCode::SUCCESS) }
         ["remote", id, path] => {
-            println!("1. ตอบคำถามของ Claude Code ด้านล่าง\n2. พอขึ้นว่าพร้อมแล้ว กด Ctrl+C ที่หน้าต่างนี้ Interline จะเปิดรีโมตต่อให้เอง\n");
+            println!("{}", say!("1. Answer Claude Code's questions below\n2. Once it says it is ready, press Ctrl+C in this window. Interline then opens the remote by itself\n", "1. ตอบคำถามของ Claude Code ด้านล่าง\n2. พอขึ้นว่าพร้อมแล้ว กด Ctrl+C ที่หน้าต่างนี้ Interline จะเปิดรีโมตต่อให้เอง\n"));
             // Ctrl+C is for Claude Code. This program has to outlive it to say that the questions are done.
             #[cfg(unix)] let _held = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
             let r = Remote { agent: Agent::Claude, account: id.into(), path: Some(path.into()), spawn: Spawn::SameDir };
@@ -100,7 +99,7 @@ async fn start() -> Result<ExitCode> {
             #[cfg(unix)] { use std::os::unix::process::CommandExt; c.process_group(libc_getpgrp()); }
             c.stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit()).status()?;
             std::fs::write(remote::first_done(&r.key()), "")?;
-            println!("\nเสร็จแล้ว ปิดหน้าต่างนี้แล้วกลับไปที่หน้าของ Interline ได้เลย");
+            println!("{}", say!("\nDone. Close this window and go back to Interline's page", "\nเสร็จแล้ว ปิดหน้าต่างนี้แล้วกลับไปที่หน้าของ Interline ได้เลย"));
             Ok(ExitCode::SUCCESS)
         }
         ["resume", id, native, folder] => {
@@ -109,19 +108,19 @@ async fn start() -> Result<ExitCode> {
         }
         ["connect", id, name] => {
             let a = accounts::get(id)?;
-            let mut c = Command::new(which::which(accounts::bin(a.agent)).with_context(|| format!("ไม่พบคำสั่ง {}", a.agent.id()))?);
+            let mut c = Command::new(which::which(accounts::bin(a.agent)).with_context(|| say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {}", a.agent.id()))?);
             for (k, v) in accounts::env_for(&a) { match v { Some(v) => c.env(k, v), None => c.env_remove(k) }; }
-            Ok(if c.args(["mcp", "login", "--", name]).status()?.success() { println!("\nล็อกอินแล้ว ปิดหน้าต่างนี้แล้วกลับไปที่หน้าของ Interline ได้เลย"); ExitCode::SUCCESS } else { ExitCode::FAILURE })
+            Ok(if c.args(["mcp", "login", "--", name]).status()?.success() { println!("{}", say!("\nSigned in. Close this window and go back to Interline's page", "\nล็อกอินแล้ว ปิดหน้าต่างนี้แล้วกลับไปที่หน้าของ Interline ได้เลย")); ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
         ["login", id] => {
             let a = accounts::get(id)?;
-            if a.agent == Agent::Codex && a.billing == Billing::Api { println!("วาง OpenAI API key แล้วกด Enter ตามด้วย Ctrl+D"); }
+            if a.agent == Agent::Codex && a.billing == Billing::Api { println!("{}", say!("Paste your OpenAI API key and press Enter, then Ctrl+D", "วาง OpenAI API key แล้วกด Enter ตามด้วย Ctrl+D")); }
             let bin = accounts::bin(a.agent);
-            let mut c = Command::new(which::which(&bin).with_context(|| format!("ไม่พบคำสั่ง {bin}"))?);
+            let mut c = Command::new(which::which(&bin).with_context(|| say!("The command {bin} was not found on this computer", "ไม่พบคำสั่ง {bin}"))?);
             for (k, v) in accounts::env_for(&a) { match v { Some(v) => c.env(k, v), None => c.env_remove(k) }; }
             Ok(if c.args(accounts::login_args(&a)).status()?.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
-        _ => { eprintln!("{HELP}"); Ok(ExitCode::FAILURE) }
+        _ => { eprintln!("{}", help()); Ok(ExitCode::FAILURE) }
     }
 }
 
@@ -130,7 +129,7 @@ fn go_on_as_new() {
     let mut c = Command::new(update::successor());
     c.args(std::env::args_os().skip(1));
     if !std::env::args().any(|a| a == "--no-open") { c.arg("--no-open"); }
-    #[cfg(unix)] { use std::os::unix::process::CommandExt; eprintln!("เปิดเวอร์ชันใหม่ไม่ได้: {}", c.exec()); }
+    #[cfg(unix)] { use std::os::unix::process::CommandExt; eprintln!("{}", say!("Could not open the new version: {}", "เปิดเวอร์ชันใหม่ไม่ได้: {}", c.exec())); }
     #[cfg(not(unix))] { let _ = c.spawn(); }
 }
 
@@ -142,23 +141,23 @@ async fn serve(port: u16, open: bool) -> Result<ExitCode> {
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
         Ok(l) => l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            if !app::answers(port) { bail!("port {port} มีโปรแกรมอื่นใช้อยู่ ลอง interline --port 4600"); }
+            if !app::answers(port) { bail!("{}", say!("Port {port} is used by another program. Try interline --port 4600", "port {port} มีโปรแกรมอื่นใช้อยู่ ลอง interline --port 4600")); }
             let url = format!("http://127.0.0.1:{port}");
-            println!("Interline เปิดอยู่แล้วที่ {url}");
+            println!("{}", say!("Interline is already open at {url}", "Interline เปิดอยู่แล้วที่ {url}"));
             browse(&url);
             return Ok(ExitCode::SUCCESS);
         }
         Err(e) => return Err(e.into()),
     };
     serve_on(listener, |url| {
-        println!("Interline พร้อมที่ {url}\nข้อมูลอยู่ที่ {}\nกด Ctrl+C เพื่อปิด", paths::HOME.display());
+        println!("{}", say!("Interline is ready at {url}\nIts data is in {}\nPress Ctrl+C to close it", "Interline พร้อมที่ {url}\nข้อมูลอยู่ที่ {}\nกด Ctrl+C เพื่อปิด", paths::HOME.display()));
         browse(url);
     }).await?;
     Ok(ExitCode::SUCCESS)
 }
 /// The engine, until it is told to stop. `up` is called with its address once it answers there.
 async fn serve_on(listener: tokio::net::TcpListener, up: impl FnOnce(&str)) -> Result<()> {
-    if which::which("git").is_err() { bail!("ไม่พบ git ในเครื่อง ติดตั้งก่อนแล้วเปิดใหม่"); }
+    if which::which("git").is_err() { bail!("{}", say!("git was not found on this computer. Install it and open Interline again", "ไม่พบ git ในเครื่อง ติดตั้งก่อนแล้วเปิดใหม่")); }
     let port = listener.local_addr()?.port();
     let bridge = bridge::Bridge::new();
     mcp::listen(bridge.clone()).await?;

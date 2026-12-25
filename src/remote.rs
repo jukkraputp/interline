@@ -1,5 +1,7 @@
 //! Keeps each vendor's own remote access running, so sessions on this computer show up in the
 //! Claude app and the ChatGPT app. Interline starts and watches them. It never sees what is said.
+use crate::lang::tr;
+use crate::say;
 use crate::accounts::{self, bin, env_for};
 use crate::bridge::Bridge;
 use crate::error::user;
@@ -33,7 +35,7 @@ impl Remotes {
 
     pub fn turn_on(self: &Arc<Self>, r: Remote) -> Result<()> {
         accounts::full(&accounts::get_for(&r.account, r.agent)?.id)?;
-        if r.agent == Agent::Claude && !r.path.as_deref().is_some_and(|p| Path::new(p).is_dir()) { return Err(user("Claude ต้องเลือกโฟลเดอร์ที่จะเปิดรีโมต")); }
+        if r.agent == Agent::Claude && !r.path.as_deref().is_some_and(|p| Path::new(p).is_dir()) { return Err(user(tr("Pick the folder to open the Claude remote in", "Claude ต้องเลือกโฟลเดอร์ที่จะเปิดรีโมต"))); }
         // Two servers in one folder would archive each other's sessions.
         for s in self.list() { if s.remote.agent == r.agent && s.remote.path == r.path && (r.agent == Agent::Claude || s.remote.account == r.account) { self.drop_one(&s.key); } }
         self.begin(r);
@@ -76,10 +78,10 @@ impl Remotes {
         tokio::spawn(async move {
             let mut wait = Duration::from_secs(5);
             while !stop.is_cancelled() {
-                me.set(&key, RemoteState::Starting, "กำลังเปิด", None);
+                me.set(&key, RemoteState::Starting, tr("Starting", "กำลังเปิด"), None);
                 let began = Instant::now();
                 // Asking first keeps a signed-out Codex from copying hundreds of MB just to fail.
-                let signed_in = match accounts::get_for(&remote.account, remote.agent) { Ok(a) if a.local.is_some() => Err(user(format!("{ACCOUNT}รีโมตใช้กับบัญชี {} ไม่ได้ เพราะใช้โมเดลในเครื่อง", a.label))), Ok(a) if a.agent == Agent::Claude && a.billing != Billing::Subscription => Err(user(format!("{ACCOUNT}รีโมตใช้ได้กับการล็อกอินแบบ Subscription เท่านั้น แต่บัญชี {} ใช้ {}", a.label, if a.billing == Billing::Api { "API key" } else { "OAuth token" }))), Ok(a) => Ok(accounts::status(&a).await), Err(e) => Err(e) };
+                let signed_in = match accounts::get_for(&remote.account, remote.agent) { Ok(a) if a.local.is_some() => Err(user(say!("{ACCOUNT}The remote does not work with the account {}, because it uses a local model", "{ACCOUNT}รีโมตใช้กับบัญชี {} ไม่ได้ เพราะใช้โมเดลในเครื่อง", a.label))), Ok(a) if a.agent == Agent::Claude && a.billing != Billing::Subscription => Err(user(say!("{ACCOUNT}The remote works only with a Subscription sign-in, but the account {} uses {}", "{ACCOUNT}รีโมตใช้ได้กับการล็อกอินแบบ Subscription เท่านั้น แต่บัญชี {} ใช้ {}", a.label, if a.billing == Billing::Api { "API key" } else { "OAuth token" }))), Ok(a) => Ok(accounts::status(&a).await), Err(e) => Err(e) };
                 let why = match signed_in { Err(e) => format!("{e:#}"), Ok(s) if !s.installed => s.detail, Ok(s) if !s.problem.is_empty() => format!("{ACCOUNT}{}", s.problem), Ok(s) if !s.logged_in => "not logged in".into(), Ok(_) => match remote.agent { Agent::Claude => me.claude(&key, &remote, &stop).await, Agent::Agy => return, Agent::Codex => me.codex(&key, &remote, &stop).await }.unwrap_or_else(|e| format!("{e:#}")) };
                 me.bridge.memory.host(&key, "", None);
                 if stop.is_cancelled() { return; }
@@ -91,7 +93,7 @@ impl Remotes {
                     continue;
                 }
                 if began.elapsed() > Duration::from_secs(120) { wait = Duration::from_secs(5); } // it had been fine, so start over quickly
-                me.set(&key, RemoteState::Retrying, &format!("หลุด จะลองใหม่ใน {} วินาที\n{}", wait.as_secs(), proc::tail(why.trim(), 600)), None);
+                me.set(&key, RemoteState::Retrying, &say!("Lost. Trying again in {} seconds\n{}", "หลุด จะลองใหม่ใน {} วินาที\n{}", wait.as_secs(), proc::tail(why.trim(), 600)), None);
                 tokio::select! { () = stop.cancelled() => return, () = again.notified() => {}, () = tokio::time::sleep(wait) => {} }
                 wait = (wait * 2).min(Duration::from_secs(300));
             }
@@ -108,9 +110,9 @@ impl Remotes {
 
     /// Runs `claude remote-control` in the folder until it ends, and returns the last thing it said.
     async fn claude(&self, key: &str, r: &Remote, stop: &CancellationToken) -> Result<String> {
-        let (a, path) = (accounts::get_for(&r.account, Agent::Claude)?, r.path.as_deref().context("ไม่มีโฟลเดอร์")?);
+        let (a, path) = (accounts::get_for(&r.account, Agent::Claude)?, r.path.as_deref().context(tr("There is no folder", "ไม่มีโฟลเดอร์"))?);
         let mut child = claude_command(&a, r).stdin(Stdio::null()).spawn().map_err(|e| missing(e, Agent::Claude))?;
-        self.bridge.memory.host(key, &format!("รีโมต Claude: {}", base_name(path)), child.id());
+        self.bridge.memory.host(key, &say!("Claude remote: {}", "รีโมต Claude: {}", base_name(path)), child.id());
         let watched = crate::guard::watch(child.id());
         let (out, err) = (child.stdout.take().context("stdout")?, child.stderr.take().context("stderr")?);
         let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(32);
@@ -126,11 +128,11 @@ impl Remotes {
         loop {
             tokio::select! {
                 () = stop.cancelled() => { proc::stop_gently(&mut child).await; watched.gone(); return Ok(said); }
-                () = &mut settled, if !up => { up = true; self.set(key, RemoteState::On, "เปิดอยู่", url.clone()); }
+                () = &mut settled, if !up => { up = true; self.set(key, RemoteState::On, tr("Open", "เปิดอยู่"), url.clone()); }
                 got = rx.recv() => match got {
                     Some(s) => {
                         proc::push_tail(&mut said, &plain(&s), 4000);
-                        if let Some(u) = find_url(&said) && url.as_ref() != Some(&u) { url = Some(u); up = true; self.set(key, RemoteState::On, "เปิดอยู่", url.clone()); }
+                        if let Some(u) = find_url(&said) && url.as_ref() != Some(&u) { url = Some(u); up = true; self.set(key, RemoteState::On, tr("Open", "เปิดอยู่"), url.clone()); }
                     }
                     None => { let _ = child.wait().await; watched.gone(); return Ok(said); }
                 }
@@ -150,7 +152,7 @@ impl Remotes {
             // The first start copies a whole Codex into the account's folder.
             let d = tokio::select! {
                 () = stop.cancelled() => return Ok(String::new()),
-                d = tokio::time::timeout(Duration::from_secs(180), proc::run(c, Keep::Tail(4000))) => d.context("codex remote-control start ไม่ตอบใน 3 นาที")?.map_err(|e| missing_any(e, Agent::Codex))?,
+                d = tokio::time::timeout(Duration::from_secs(180), proc::run(c, Keep::Tail(4000))) => d.context(tr("codex remote-control start did not answer in 3 minutes", "codex remote-control start ไม่ตอบใน 3 นาที"))?.map_err(|e| missing_any(e, Agent::Codex))?,
             };
             let said = without_progress(&plain(&format!("{}\n{}", d.out, d.err)));
             // It also gives up when the first try to connect fails, though the program goes on trying by itself.
@@ -159,20 +161,20 @@ impl Remotes {
         let (mut lost, mut why) = (0, String::new());
         loop {
             match codex_call(&a, "remoteControl/status/read", json!({})).await {
-                Ok(v) if v["status"] == "connected" => { lost = 0; self.set(key, RemoteState::On, &format!("เปิดอยู่ในชื่อ {}", v["serverName"].as_str().unwrap_or("เครื่องนี้")), None); }
+                Ok(v) if v["status"] == "connected" => { lost = 0; self.set(key, RemoteState::On, &say!("Open as {}", "เปิดอยู่ในชื่อ {}", v["serverName"].as_str().unwrap_or(tr("this computer", "เครื่องนี้"))), None); }
                 Ok(v) => {
                     lost += 1;
                     if v["status"] == "errored" { why = codex_reason(&a, since).await.unwrap_or(why); }
-                    self.set(key, RemoteState::Starting, if why.is_empty() { "กำลังต่อกับ OpenAI" } else { &why }, None);
+                    self.set(key, RemoteState::Starting, if why.is_empty() { tr("Connecting to OpenAI", "กำลังต่อกับ OpenAI") } else { &why }, None);
                 }
                 Err(e) => { lost += 1; if lost > 2 { return Err(e); } }
             }
             if lost > 10 || needs_person(&why, Agent::Codex).is_some() {
                 // The next try starts from nothing, with whatever login there is by then.
                 codex_stop(&a).await;
-                return Ok(if why.is_empty() { "Codex ต่อกับ OpenAI ไม่ได้ และไม่ได้บอกเหตุผล".into() } else { why });
+                return Ok(if why.is_empty() { tr("Codex could not connect to OpenAI and did not say why", "Codex ต่อกับ OpenAI ไม่ได้ และไม่ได้บอกเหตุผล").into() } else { why });
             }
-            self.bridge.memory.host(key, &format!("รีโมต Codex: {}", a.label), codex_pid(&a));
+            self.bridge.memory.host(key, &say!("Codex remote: {}", "รีโมต Codex: {}", a.label), codex_pid(&a));
             tokio::select! { () = stop.cancelled() => return Ok(String::new()), () = tokio::time::sleep(Duration::from_secs(if lost > 0 { 3 } else { 30 })) => {} }
         }
     }
@@ -221,27 +223,27 @@ pub fn claude_args(r: &Remote) -> Vec<String> { ["remote-control", "--spawn", ma
 pub async fn pair(a: &Account) -> Result<Value> {
     let mut c = proc::command(bin(Agent::Codex), &HOME, &env_for(a));
     c.args(["remote-control", "pair", "--json"]);
-    let d = tokio::time::timeout(Duration::from_secs(30), proc::run(c, Keep::Tail(4000))).await.context("codex ไม่ตอบ")??;
+    let d = tokio::time::timeout(Duration::from_secs(30), proc::run(c, Keep::Tail(4000))).await.context(tr("codex did not answer", "codex ไม่ตอบ"))??;
     let v: Option<Value> = d.out.lines().rev().find_map(|l| serde_json::from_str(l).ok()).or_else(|| serde_json::from_str(&d.out).ok());
-    match v { Some(v) if d.code == 0 && v["pairingCode"].is_string() => Ok(json!({ "code": v["manualPairingCode"].as_str().or(v["pairingCode"].as_str()), "expiresAt": v["expiresAt"] })), _ => Err(user(format!("ขอรหัสจับคู่ไม่ได้\n{}", plain(d.err.trim())))) }
+    match v { Some(v) if d.code == 0 && v["pairingCode"].is_string() => Ok(json!({ "code": v["manualPairingCode"].as_str().or(v["pairingCode"].as_str()), "expiresAt": v["expiresAt"] })), _ => Err(user(say!("Could not get a pairing code\n{}", "ขอรหัสจับคู่ไม่ได้\n{}", plain(d.err.trim())))) }
 }
 
-fn missing(e: std::io::Error, a: Agent) -> anyhow::Error { if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", a.id())) } else { e.into() } }
-fn missing_any(e: anyhow::Error, a: Agent) -> anyhow::Error { if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", a.id())) } else { e } }
+fn missing(e: std::io::Error, a: Agent) -> anyhow::Error { if e.kind() == std::io::ErrorKind::NotFound { user(say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {} ในเครื่อง", a.id())) } else { e.into() } }
+fn missing_any(e: anyhow::Error, a: Agent) -> anyhow::Error { if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) { user(say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {} ในเครื่อง", a.id())) } else { e } }
 
 /// Marks a problem found here, not by the CLI, that is fixed on the accounts page.
 const ACCOUNT: &str = "account: ";
 /// Problems that trying again cannot fix, and where the person fixes them.
 fn needs_person(said: &str, agent: Agent) -> Option<(Need, String)> {
     if let Some(p) = said.strip_prefix(ACCOUNT) { return Some((Need::Account, p.into())); }
-    if agent == Agent::Codex && ["OpenAI ให้เปิดการยืนยันตัวตน", "บัญชีนี้ต้องล็อกอินด้วย ChatGPT", "OpenAI ไม่ให้บัญชีนี้"].iter().any(|k| said.starts_with(k)) { return Some((Need::Account, said.into())); }
+    if agent == Agent::Codex && [tr("OpenAI wants multi-factor", "OpenAI ให้เปิดการยืนยันตัวตน"), tr("This account has to be signed in with ChatGPT", "บัญชีนี้ต้องล็อกอินด้วย ChatGPT"), tr("OpenAI does not let this account", "OpenAI ไม่ให้บัญชีนี้")].iter().any(|k| said.starts_with(k)) { return Some((Need::Account, said.into())); }
     let s = said.to_lowercase();
     let any = |w: &[&str]| w.iter().any(|w| s.contains(w));
     let last = proc::tail(said.trim(), 400);
-    if any(&["ไม่พบคำสั่ง", "ไม่พบบัญชี"]) { return Some((Need::Account, last.into())); }
-    if agent == Agent::Claude && any(&["not trusted", "trust <", "trust this", "enable remote control?", "isn't a terminal", "not a terminal"]) { return Some((Need::Terminal, "Claude Code ต้องถามคุณก่อนว่าเชื่อถือโฟลเดอร์นี้และเปิด Remote Control ไหม".into())); }
-    if any(&["logged in", "log in", "login", "sign in", "signed in", "subscription", "unauthorized", "api-key auth", "organization's policy", "isn't enabled"]) { return Some((Need::Account, if s.trim() == "not logged in" { "บัญชีนี้ยังไม่ได้ล็อกอิน".into() } else { format!("ต้องล็อกอินหรือเปิดสิทธิ์ก่อน\n{last}") })); }
-    if s.contains("unrecognized subcommand") || s.contains("unknown command") { return Some((Need::Update, format!("CLI รุ่นนี้ยังไม่มีรีโมต อัปเดตก่อน\n{last}"))); }
+    if any(&[tr("was not found on this computer", "ไม่พบคำสั่ง"), tr("there is no account", "ไม่พบบัญชี")]) { return Some((Need::Account, last.into())); }
+    if agent == Agent::Claude && any(&["not trusted", "trust <", "trust this", "enable remote control?", "isn't a terminal", "not a terminal"]) { return Some((Need::Terminal, tr("Claude Code has to ask you first whether you trust this folder and want Remote Control", "Claude Code ต้องถามคุณก่อนว่าเชื่อถือโฟลเดอร์นี้และเปิด Remote Control ไหม").into())); }
+    if any(&["logged in", "log in", "login", "sign in", "signed in", "subscription", "unauthorized", "api-key auth", "organization's policy", "isn't enabled"]) { return Some((Need::Account, if s.trim() == "not logged in" { tr("This account is not signed in", "บัญชีนี้ยังไม่ได้ล็อกอิน").into() } else { say!("Sign in or get access first\n{last}", "ต้องล็อกอินหรือเปิดสิทธิ์ก่อน\n{last}") })); }
+    if s.contains("unrecognized subcommand") || s.contains("unknown command") { return Some((Need::Update, say!("This version of the CLI has no remote yet. Update it first\n{last}", "CLI รุ่นนี้ยังไม่มีรีโมต อัปเดตก่อน\n{last}"))); }
     None
 }
 /// Takes out the codes that colour and move text in a terminal.
@@ -293,17 +295,17 @@ fn explain(line: &str) -> Option<String> {
     let raw = proc::clip(rest[..[" error_kind=", " reconnect_attempt="].iter().filter_map(|k| rest.find(k)).min().unwrap_or(rest.len())].trim(), 400);
     let s = raw.to_lowercase();
     let known = if s.contains("multi-factor") || s.contains("mfa") {
-        "OpenAI ให้เปิดการยืนยันตัวตนหลายขั้น (MFA) ในบัญชี ChatGPT ก่อนใช้รีโมต เปิดแล้วกดล็อกอินใหม่"
+        tr("OpenAI wants multi-factor authentication (MFA) on your ChatGPT account before you use a remote. Turn it on, then sign in again", "OpenAI ให้เปิดการยืนยันตัวตนหลายขั้น (MFA) ในบัญชี ChatGPT ก่อนใช้รีโมต เปิดแล้วกดล็อกอินใหม่")
     } else if s.contains("409") || s.contains("already online") {
-        "OpenAI บอกว่าเครื่องนี้ต่อรีโมตอยู่แล้ว อาจเป็นแอพ ChatGPT บน Mac หรือการต่อครั้งก่อนที่ยังไม่หมดอายุ ถ้าเปิดรีโมตในแอพ ChatGPT ไว้ ให้ใช้อันนั้นและปิดอันนี้"
+        tr("OpenAI says this computer already has a remote open. It may be the ChatGPT app on this Mac, or an earlier connection that has not run out. If the remote is on in the ChatGPT app, use that one and close this one", "OpenAI บอกว่าเครื่องนี้ต่อรีโมตอยู่แล้ว อาจเป็นแอพ ChatGPT บน Mac หรือการต่อครั้งก่อนที่ยังไม่หมดอายุ ถ้าเปิดรีโมตในแอพ ChatGPT ไว้ ให้ใช้อันนั้นและปิดอันนี้")
     } else if s.contains("requires chatgpt authentication") {
-        "บัญชีนี้ต้องล็อกอินด้วย ChatGPT ไม่ใช่ API key"
+        tr("This account has to be signed in with ChatGPT, not an API key", "บัญชีนี้ต้องล็อกอินด้วย ChatGPT ไม่ใช่ API key")
     } else if s.contains("403") || s.contains("401") {
-        "OpenAI ไม่ให้บัญชีนี้ใช้รีโมต ลองล็อกอินใหม่ ถ้าเป็นบัญชีของทีม ผู้ดูแลอาจต้องเปิดให้ก่อน"
+        tr("OpenAI does not let this account use a remote. Try signing in again. For a team account, an admin may have to allow it first", "OpenAI ไม่ให้บัญชีนี้ใช้รีโมต ลองล็อกอินใหม่ ถ้าเป็นบัญชีของทีม ผู้ดูแลอาจต้องเปิดให้ก่อน")
     } else if s.contains("timed out") || s.contains("dns") || s.contains("connect error") || s.contains("proxy") || s.contains("503") || s.contains("502") {
-        "ต่อกับ chatgpt.com ไม่ได้ เช็กเน็ต VPN และ proxy"
-    } else { "Codex ต่อกับ OpenAI ไม่ได้" };
-    Some(format!("{known}\nCodex บอกว่า: {raw}"))
+        tr("Could not reach chatgpt.com. Check the network, VPN and proxy", "ต่อกับ chatgpt.com ไม่ได้ เช็กเน็ต VPN และ proxy")
+    } else { tr("Codex could not connect to OpenAI", "Codex ต่อกับ OpenAI ไม่ได้") };
+    Some(say!("{known}\nCodex says: {raw}", "{known}\nCodex บอกว่า: {raw}"))
 }
 
 /// Asks the background Codex one question. `app-server proxy` only passes bytes along, and the
@@ -318,8 +320,8 @@ async fn codex_call(a: &Account, method: &str, params: Value) -> Result<Value> {
         let (mut line, mut first) = (String::new(), true);
         loop {
             line.clear();
-            if o.read_line(&mut line).await? == 0 { anyhow::bail!("ตัว Codex เบื้องหลังไม่ได้วิ่งอยู่"); }
-            if first && !line.contains(" 101 ") { anyhow::bail!("ตัว Codex เบื้องหลังไม่รับการเชื่อมต่อ: {}", line.trim()); }
+            if o.read_line(&mut line).await? == 0 { anyhow::bail!("{}", say!("The Codex in the background is not running", "ตัว Codex เบื้องหลังไม่ได้วิ่งอยู่")); }
+            if first && !line.contains(" 101 ") { anyhow::bail!("{}", say!("The Codex in the background did not accept the connection: {}", "ตัว Codex เบื้องหลังไม่รับการเชื่อมต่อ: {}", line.trim())); }
             first = false;
             if line.trim().is_empty() { break; }
         }
@@ -333,9 +335,9 @@ async fn codex_call(a: &Account, method: &str, params: Value) -> Result<Value> {
             }
             if v["id"] == 2 { if v["error"].is_null() { return Ok(v["result"].clone()); } anyhow::bail!("{}", v["error"]["message"]); }
         }
-        anyhow::bail!("ตัว Codex เบื้องหลังปิดการเชื่อมต่อ")
+        anyhow::bail!("{}", say!("The Codex in the background closed the connection", "ตัว Codex เบื้องหลังปิดการเชื่อมต่อ"))
     };
-    let r = tokio::time::timeout(Duration::from_secs(10), talk).await.unwrap_or_else(|_| Err(anyhow::anyhow!("ตัว Codex เบื้องหลังไม่ตอบ")));
+    let r = tokio::time::timeout(Duration::from_secs(10), talk).await.unwrap_or_else(|_| Err(anyhow::anyhow!("{}", say!("The Codex in the background did not answer", "ตัว Codex เบื้องหลังไม่ตอบ"))));
     let _ = child.kill().await;
     r
 }
@@ -360,7 +362,7 @@ async fn message<R: tokio::io::AsyncRead + Unpin>(o: &mut R) -> Result<Option<Va
         let mut h = [0u8; 2];
         if o.read_exact(&mut h).await.is_err() { return Ok(None); }
         let n = match h[1] & 0x7f { 126 => u64::from(o.read_u16().await?), 127 => o.read_u64().await?, n => u64::from(n) };
-        if n > 1 << 24 { anyhow::bail!("ข้อความจาก Codex ยาวผิดปกติ"); }
+        if n > 1 << 24 { anyhow::bail!("{}", say!("A message from Codex was unusually long", "ข้อความจาก Codex ยาวผิดปกติ")); }
         let mut part = vec![0; n as usize];
         o.read_exact(&mut part).await?;
         match h[0] & 0x0f { 8 => return Ok(None), 0..=2 => whole.extend(part), _ => continue }
@@ -394,7 +396,7 @@ mod tests {
         assert!(mfa.contains("MFA") && !mfa.contains("reconnect_attempt"));
         assert_eq!(needs_person(&mfa, Agent::Codex).unwrap().0, Need::Account);
         let busy = explain(&line("HTTP error: 409 Conflict {\"detail\":\"Remote app server already online\"}")).unwrap();
-        assert!(busy.contains("ต่อรีโมตอยู่แล้ว") && needs_person(&busy, Agent::Codex).is_none(), "this one can pass by itself");
+        assert!(busy.contains("already has a remote open") && needs_person(&busy, Agent::Codex).is_none(), "this one can pass by itself");
         assert_eq!(explain("connected"), None);
         assert_eq!(without_progress("{\"timestampMs\":1}\n{\"stage\":\"pid_write\"}\nError: no"), "Error: no");
     }

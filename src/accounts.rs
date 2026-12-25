@@ -1,6 +1,8 @@
 //! Accounts are folders. Each CLI keeps its own login inside the folder we point it at.
 //! An account can also use a key or token from the person's shell. That one is handed to the CLI and
 //! held in memory at most. Nothing here writes a key or token to disk, or shows one.
+use crate::lang::tr;
+use crate::say;
 use crate::error::user;
 use crate::kit::connectors;
 use crate::library::check_id;
@@ -18,32 +20,37 @@ use std::{env, fs};
 
 pub fn load() -> Result<Vec<Account>> {
     let Ok(text) = fs::read_to_string(at("accounts.yaml")) else { return Ok(vec![]) };
-    let mut all: Vec<Account> = serde_yaml_ng::from_str::<Option<Vec<Account>>>(&text).map_err(|e| user(format!("accounts.yaml ผิดรูปแบบ: {e}")))?.unwrap_or_default();
-    for a in &mut all { if a.label.is_empty() { a.label = a.id.clone(); } }
+    let mut all: Vec<Account> = serde_yaml_ng::from_str::<Option<Vec<Account>>>(&text).map_err(|e| user(say!("accounts.yaml cannot be read: {e}", "accounts.yaml ผิดรูปแบบ: {e}")))?.unwrap_or_default();
+    for a in &mut all {
+        if a.label.is_empty() { a.label = a.id.clone(); }
+        // The names Interline gives by itself are in the person's language. Theirs stay as they wrote them.
+        let own = a.agent.name().split(' ').next().unwrap_or_default();
+        if [format!("{own} ในเครื่อง"), format!("{own} (default)")].contains(&a.label) { a.label = say!("{own} (default)", "{own} ในเครื่อง"); }
+    }
     Ok(all)
 }
 fn save(list: &[Account]) -> Result<()> { write_atomic(&at("accounts.yaml"), &serde_yaml_ng::to_string(list)?) }
 
-pub fn get(id: &str) -> Result<Account> { load()?.into_iter().find(|a| a.id == id).ok_or_else(|| user(format!("ไม่พบบัญชี \"{id}\""))) }
+pub fn get(id: &str) -> Result<Account> { load()?.into_iter().find(|a| a.id == id).ok_or_else(|| user(say!("There is no account \"{id}\"", "ไม่พบบัญชี \"{id}\""))) }
 /// An account whose add-ons, remote and bridge can be managed here.
 pub fn full(id: &str) -> Result<Account> { let a = get(id)?; if a.agent.own_ways() { Err(not_for_agy()) } else { Ok(a) } }
-pub fn not_for_agy() -> anyhow::Error { user("ส่วนนี้ยังไม่รองรับ AGY ตั้งค่าใน agy เอง") }
+pub fn not_for_agy() -> anyhow::Error { user(tr("This does not work with AGY yet. Set it in agy itself", "ส่วนนี้ยังไม่รองรับ AGY ตั้งค่าใน agy เอง")) }
 pub fn get_for(id: &str, agent: Agent) -> Result<Account> {
     let a = get(id)?;
-    if a.agent == agent { Ok(a) } else { Err(user(format!("บัญชี \"{}\" เป็นของ {} ใช้กับ {} ไม่ได้", a.label, a.agent.name(), agent.name()))) }
+    if a.agent == agent { Ok(a) } else { Err(user(say!("The account \"{}\" is for {} and cannot be used with {}", "บัญชี \"{}\" เป็นของ {} ใช้กับ {} ไม่ได้", a.label, a.agent.name(), agent.name()))) }
 }
 
 pub fn add(agent: Agent, label: &str, billing: Billing, local: Option<Local>) -> Result<Account> {
     let label = label.trim();
-    if agent == Agent::Codex && billing == Billing::Token { return Err(user("OAuth token ใช้ได้กับ Claude Code เท่านั้น")); }
-    if label.is_empty() { return Err(user("ตั้งชื่อบัญชีก่อน")); }
-    if (billing == Billing::Local) != local.is_some() { return Err(user("เลือก server และโมเดลก่อน")); }
+    if agent == Agent::Codex && billing == Billing::Token { return Err(user(tr("An OAuth token works with Claude Code only", "OAuth token ใช้ได้กับ Claude Code เท่านั้น"))); }
+    if label.is_empty() { return Err(user(tr("Give the account a name first", "ตั้งชื่อบัญชีก่อน"))); }
+    if (billing == Billing::Local) != local.is_some() { return Err(user(tr("Pick a server and a model first", "เลือก server และโมเดลก่อน"))); }
     let local = local.map(checked).transpose()?;
     let mut list = load()?;
     if agent == Agent::Agy {
         // It keeps its login in the system's keyring, one for the whole computer.
-        if billing != Billing::Subscription { return Err(user("AGY ใช้ได้กับการล็อกอินด้วยบัญชี Google เท่านั้น")); }
-        if list.iter().any(|a| a.agent == agent) { return Err(user("เพิ่ม AGY ไว้แล้ว ใช้ได้บัญชีเดียวต่อเครื่อง")); }
+        if billing != Billing::Subscription { return Err(user(tr("AGY works only with a Google account sign-in", "AGY ใช้ได้กับการล็อกอินด้วยบัญชี Google เท่านั้น"))); }
+        if list.iter().any(|a| a.agent == agent) { return Err(user(tr("AGY is already added. There can be one on each computer", "เพิ่ม AGY ไว้แล้ว ใช้ได้บัญชีเดียวต่อเครื่อง"))); }
         let account = Account { id: agent.id().into(), agent, label: label.into(), billing, dir: None, var: None, local: None };
         list.push(account.clone());
         save(&list)?;
@@ -71,15 +78,15 @@ pub fn remove(id: &str) -> Result<()> { save(&load()?.into_iter().filter(|a| a.i
 
 fn checked(l: Local) -> Result<Local> {
     let model = l.model.trim().to_string();
-    if model.is_empty() || model.len() > 200 || model.chars().any(char::is_control) { return Err(user("เลือกโมเดลก่อน")); }
-    if l.context.is_some_and(|c| !(32_000..=10_000_000).contains(&c)) { return Err(user("context ต้องอยู่ระหว่าง 32,000 ถึง 10,000,000 token")); }
+    if model.is_empty() || model.len() > 200 || model.chars().any(char::is_control) { return Err(user(tr("Pick a model first", "เลือกโมเดลก่อน"))); }
+    if l.context.is_some_and(|c| !(32_000..=10_000_000).contains(&c)) { return Err(user(tr("The context has to be between 32,000 and 10,000,000 tokens", "context ต้องอยู่ระหว่าง 32,000 ถึง 10,000,000 token"))); }
     Ok(Local { url: crate::local::address(&l.url)?, model, context: l.context })
 }
 /// Points an account with a model of the person's own at another server or model.
 pub fn set_local(id: &str, l: Local) -> Result<Account> {
     let mut list = load()?;
-    let a = list.iter_mut().find(|a| a.id == id).ok_or_else(|| user(format!("ไม่พบบัญชี \"{id}\"")))?;
-    let (Billing::Local, Some(dir)) = (a.billing, &a.dir) else { return Err(user("บัญชีนี้ไม่ได้ใช้โมเดลในเครื่อง")) };
+    let a = list.iter_mut().find(|a| a.id == id).ok_or_else(|| user(say!("There is no account \"{id}\"", "ไม่พบบัญชี \"{id}\"")))?;
+    let (Billing::Local, Some(dir)) = (a.billing, &a.dir) else { return Err(user(tr("This account does not use a local model", "บัญชีนี้ไม่ได้ใช้โมเดลในเครื่อง"))) };
     let l = checked(l)?;
     if a.agent == Agent::Codex { crate::local::write(dir, &l)?; }
     a.local = Some(l);
@@ -92,10 +99,10 @@ pub fn set_local(id: &str, l: Local) -> Result<Account> {
 /// Changes how a Claude account signs in. Its stored login, if any, stays where it is.
 pub fn set_auth(id: &str, billing: Billing, var: Option<&str>) -> Result<Account> {
     let mut list = load()?;
-    let a = list.iter_mut().find(|a| a.id == id).ok_or_else(|| user(format!("ไม่พบบัญชี \"{id}\"")))?;
-    if a.agent != Agent::Claude || a.billing == Billing::Local || billing == Billing::Local { return Err(user("เลือกวิธีล็อกอินได้เฉพาะบัญชี Claude ที่ไม่ได้ใช้โมเดลในเครื่อง")); }
+    let a = list.iter_mut().find(|a| a.id == id).ok_or_else(|| user(say!("There is no account \"{id}\"", "ไม่พบบัญชี \"{id}\"")))?;
+    if a.agent != Agent::Claude || a.billing == Billing::Local || billing == Billing::Local { return Err(user(tr("Only a Claude account that does not use a local model lets you pick how to sign in", "เลือกวิธีล็อกอินได้เฉพาะบัญชี Claude ที่ไม่ได้ใช้โมเดลในเครื่อง"))); }
     let var = var.map(str::trim).filter(|v| !v.is_empty());
-    if var.is_some_and(|v| !is_name(v)) { return Err(user("ใส่ชื่อตัวแปร เช่น ANTHROPIC_API_KEY ไม่ใช่ตัว key ชื่อใช้ได้เฉพาะตัวอักษรอังกฤษ ตัวเลข และ _")); }
+    if var.is_some_and(|v| !is_name(v)) { return Err(user(tr("Enter the name of a variable, such as ANTHROPIC_API_KEY, not the key itself. A name has only English letters, digits and _", "ใส่ชื่อตัวแปร เช่น ANTHROPIC_API_KEY ไม่ใช่ตัว key ชื่อใช้ได้เฉพาะตัวอักษรอังกฤษ ตัวเลข และ _"))); }
     a.billing = billing;
     a.var = var.filter(|v| Some(*v) != usual(billing)).map(String::from);
     let a = a.clone();
@@ -195,18 +202,18 @@ pub async fn status(a: &Account) -> Status {
     if let Some(l) = &a.local {
         // There is no login. It works when the CLI is here and the server answers with the model.
         s.installed = which::which(bin(a.agent)).is_ok();
-        s.problem = if s.installed { crate::local::trouble(a).await.unwrap_or_default() } else { format!("ไม่พบคำสั่ง {}", bin(a.agent)) };
+        s.problem = if s.installed { crate::local::trouble(a).await.unwrap_or_default() } else { say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {}", bin(a.agent)) };
         s.logged_in = s.problem.is_empty();
-        s.detail = format!("{} ที่ {}", l.model, l.url);
+        s.detail = say!("{} at {}", "{} ที่ {}", l.model, l.url);
         return s;
     }
     let mut cmd = proc::command(bin(a.agent), &HOME, &env_for(a));
     cmd.args(match a.agent { Agent::Claude => ["auth", "status"], Agent::Codex => ["login", "status"], Agent::Agy => ["login", "--status"] });
     match tokio::time::timeout(Duration::from_secs(20), proc::run(cmd, Keep::Head(8000))).await {
-        Err(_) => s.detail = "CLI ไม่ตอบภายใน 20 วินาที".into(),
+        Err(_) => s.detail = tr("The CLI did not answer within 20 seconds", "CLI ไม่ตอบภายใน 20 วินาที").into(),
         Ok(Err(e)) => {
             s.installed = e.downcast_ref::<std::io::Error>().is_none_or(|e| e.kind() != std::io::ErrorKind::NotFound);
-            s.detail = if s.installed { e.to_string() } else { format!("ไม่พบคำสั่ง {}", bin(a.agent)) };
+            s.detail = if s.installed { e.to_string() } else { say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {}", bin(a.agent)) };
         }
         Ok(Ok(d)) if a.agent == Agent::Codex => {
             s.logged_in = d.code == 0;
@@ -215,7 +222,7 @@ pub async fn status(a: &Account) -> Status {
         Ok(Ok(d)) if a.agent == Agent::Agy => {
             let said = format!("{}\n{}", d.out, d.err).to_lowercase();
             s.old = d.code != 0 && ["unexpected argument", "unknown command", "unknown flag"].iter().any(|w| said.contains(w));
-            s.problem = if s.old { "agy ในเครื่องนี้เก่าเกินไป ยังไม่มีคำสั่งล็อกอินที่ Interline ใช้ ต้องเป็นรุ่น 1.5.28 ขึ้นไป".into() } else { agy_problem(a).unwrap_or_default() };
+            s.problem = if s.old { tr("The agy on this computer is too old to have the sign-in that Interline uses. It has to be 1.5.28 or later", "agy ในเครื่องนี้เก่าเกินไป ยังไม่มีคำสั่งล็อกอินที่ Interline ใช้ ต้องเป็นรุ่น 1.5.28 ขึ้นไป").into() } else { agy_problem(a).unwrap_or_default() };
             s.logged_in = d.code == 0 && s.problem.is_empty();
         }
         Ok(Ok(d)) => {
@@ -231,36 +238,36 @@ pub async fn status(a: &Account) -> Status {
 
 /// Has AGY bring itself up to date, as its own command does.
 pub async fn update_agy(a: &Account) -> Result<()> {
-    if a.agent != Agent::Agy { return Err(user("อัปเดตจากที่นี่ได้เฉพาะ AGY")); }
+    if a.agent != Agent::Agy { return Err(user(tr("Only AGY can be updated here", "อัปเดตจากที่นี่ได้เฉพาะ AGY"))); }
     let mut c = proc::command(bin(a.agent), &HOME, &env_for(a));
     c.arg("update");
-    let d = tokio::time::timeout(Duration::from_secs(300), proc::run(c, Keep::Tail(4000))).await.map_err(|_| user("agy อัปเดตไม่เสร็จใน 5 นาที ลองรัน agy update ใน terminal"))??;
+    let d = tokio::time::timeout(Duration::from_secs(300), proc::run(c, Keep::Tail(4000))).await.map_err(|_| user(tr("agy did not finish updating in 5 minutes. Try running agy update in a terminal", "agy อัปเดตไม่เสร็จใน 5 นาที ลองรัน agy update ใน terminal")))??;
     recheck(&a.id);
-    if d.code != 0 { return Err(user(format!("อัปเดต agy ไม่ได้ ลองรัน agy update ใน terminal\n{}", proc::tail(format!("{}{}", d.out, d.err).trim(), 600)))); }
-    if status(a).await.old { return Err(user("agy update เสร็จแล้วแต่ยังเป็นรุ่นเก่าอยู่ ในเครื่องอาจมี agy มากกว่าหนึ่งตัว ลองติดตั้งใหม่จากหน้าเว็บของ Antigravity")); }
+    if d.code != 0 { return Err(user(say!("Could not update agy. Try running agy update in a terminal\n{}", "อัปเดต agy ไม่ได้ ลองรัน agy update ใน terminal\n{}", proc::tail(format!("{}{}", d.out, d.err).trim(), 600)))); }
+    if status(a).await.old { return Err(user(tr("agy update finished, but the version is still old. There may be more than one agy on this computer. Try installing it again from Antigravity's website", "agy update เสร็จแล้วแต่ยังเป็นรุ่นเก่าอยู่ ในเครื่องอาจมี agy มากกว่าหนึ่งตัว ลองติดตั้งใหม่จากหน้าเว็บของ Antigravity"))); }
     Ok(())
 }
 /// A setting that takes away the one thing that keeps a helper in its folder: that AGY asks before it runs a command.
 fn agy_problem(a: &Account) -> Option<String> { agy_asks(&fs::read_to_string(home(a).join("settings.json")).unwrap_or_default()) }
 fn agy_asks(settings: &str) -> Option<String> {
     let v: Value = serde_json::from_str(settings).ok()?;
-    (v["toolPermission"] == "always-proceed").then(|| "AGY ตั้ง toolPermission เป็น always-proceed ไว้ จึงรันทุกคำสั่งโดยไม่ถาม เปลี่ยนเป็นค่าอื่นด้วย /config ใน agy ก่อน ถึงจะใช้กับ Interline ได้".into())
+    (v["toolPermission"] == "always-proceed").then(|| tr("toolPermission in AGY is set to always-proceed, so it runs every command without asking. Change it with /config in agy before you use it with Interline", "AGY ตั้ง toolPermission เป็น always-proceed ไว้ จึงรันทุกคำสั่งโดยไม่ถาม เปลี่ยนเป็นค่าอื่นด้วย /config ใน agy ก่อน ถึงจะใช้กับ Interline ได้").into())
 }
 
 /// Why the way Claude Code signs in is not the way the person chose. It would go on without a word,
 /// on someone else's bill.
 fn mismatch(a: &Account, key_found: Option<bool>, how: &str, source: &str) -> Option<String> {
     let var = var_of(a).unwrap_or("");
-    let from = match source { "" => how.to_string(), "ANTHROPIC_API_KEY" => "ANTHROPIC_API_KEY ใน settings.json ของ Claude Code".into(), "apiKeyHelper" => "apiKeyHelper ใน settings.json ของ Claude Code".into(), "/login managed key" => "API key ที่ล็อกอินไว้ผ่าน Console".into(), s => s.into() };
+    let from = match source { "" => how.to_string(), "ANTHROPIC_API_KEY" => tr("ANTHROPIC_API_KEY in Claude Code's settings.json", "ANTHROPIC_API_KEY ใน settings.json ของ Claude Code").into(), "apiKeyHelper" => tr("apiKeyHelper in Claude Code's settings.json", "apiKeyHelper ใน settings.json ของ Claude Code").into(), "/login managed key" => tr("the API key signed in through Console", "API key ที่ล็อกอินไว้ผ่าน Console").into(), s => s.into() };
     match (a.billing, how) {
         (Billing::Local, _) => None,
         (Billing::Subscription, "claude.ai" | "none") => None,
-        (Billing::Subscription, _) => Some(format!("ตั้งไว้เป็น Subscription แต่ Claude Code ยังใช้ {from}")),
-        (Billing::Api, "claude.ai" | "oauth_token" | "none") => Some(format!("ไม่เจอ {var} ใน shell ตั้งใน ~/.zshrc แล้วกดเช็กสถานะ")),
+        (Billing::Subscription, _) => Some(say!("Set to Subscription, but Claude Code still uses {from}", "ตั้งไว้เป็น Subscription แต่ Claude Code ยังใช้ {from}")),
+        (Billing::Api, "claude.ai" | "oauth_token" | "none") => Some(say!("{var} was not found in your shell. Set it in ~/.zshrc, then check the status again", "ไม่เจอ {var} ใน shell ตั้งใน ~/.zshrc แล้วกดเช็กสถานะ")),
         (Billing::Api, _) => None,
-        (Billing::Token, _) if key_found != Some(true) => Some(format!("ไม่เจอ {var} ใน shell รัน claude setup-token แล้วตั้งค่าที่ได้ใน ~/.zshrc จากนั้นกดเช็กสถานะ")),
+        (Billing::Token, _) if key_found != Some(true) => Some(say!("{var} was not found in your shell. Run claude setup-token, set what it gives you in ~/.zshrc, then check the status again", "ไม่เจอ {var} ใน shell รัน claude setup-token แล้วตั้งค่าที่ได้ใน ~/.zshrc จากนั้นกดเช็กสถานะ")),
         (Billing::Token, "oauth_token") => None,
-        (Billing::Token, _) => Some(format!("ตั้งไว้เป็น OAuth token แต่ Claude Code ยังใช้ {from}")),
+        (Billing::Token, _) => Some(say!("Set to OAuth token, but Claude Code still uses {from}", "ตั้งไว้เป็น OAuth token แต่ Claude Code ยังใช้ {from}")),
     }
 }
 /// Accounts that were fine a moment ago, so a run of helpers does not ask the CLI every time.
@@ -303,7 +310,7 @@ pub fn open_link(link: &str) -> Result<bool> {
     if env::var_os("INTERLINE_NO_WINDOWS").is_some() { return Ok(false); } // the tests set this
     let (bin, first): (&str, &[&str]) = if cfg!(target_os = "macos") { ("open", &[]) } else if cfg!(windows) { ("rundll32", &["url.dll,FileProtocolHandler"]) } else { ("xdg-open", &[]) };
     let ok = std::process::Command::new(bin).args(first).arg(link).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
-    if ok { Ok(true) } else { Err(user("เปิดแอพไม่ได้ ดูว่าติดตั้งแอพไว้แล้วหรือยัง")) }
+    if ok { Ok(true) } else { Err(user(tr("Could not open the app. Check that it is installed", "เปิดแอพไม่ได้ ดูว่าติดตั้งแอพไว้แล้วหรือยัง"))) }
 }
 /// Everything but plain letters and digits as %XX.
 pub fn escaped(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }
@@ -409,20 +416,20 @@ pub async fn set_bridge(a: &Account, on: bool) -> Result<()> {
                 let mut args = vec!["mcp", "add", "--scope", "user", "interline", "--"];
                 args.extend(line.iter().map(String::as_str));
                 let d = run(&args).await?;
-                if d.code != 0 { return Err(user(format!("ติดสะพานให้ Claude ไม่ได้\n{}{}", d.out, d.err))); }
+                if d.code != 0 { return Err(user(say!("Could not install the bridge in Claude\n{}{}", "ติดสะพานให้ Claude ไม่ได้\n{}{}", d.out, d.err))); }
             }
         }
         Agent::Codex => {
             let file = codex_config(a);
             let before = fs::read_to_string(&file).unwrap_or_default();
-            let mut doc: toml_edit::DocumentMut = before.parse().map_err(|e| user(format!("{} ผิดรูปแบบ เลยไม่ได้แก้อะไร\n{e}", file.display())))?;
+            let mut doc: toml_edit::DocumentMut = before.parse().map_err(|e| user(say!("{} is not written correctly, so nothing was changed\n{e}", "{} ผิดรูปแบบ เลยไม่ได้แก้อะไร\n{e}", file.display())))?;
             if on {
                 let mut t = toml_edit::Table::new();
                 t["command"] = toml_edit::value(line[0].clone());
                 t["args"] = toml_edit::value(line[1..].iter().map(String::as_str).collect::<toml_edit::Array>());
                 t["tool_timeout_sec"] = toml_edit::value(86_400); // a helper may work for hours, and Codex gives up after a minute by default
                 let servers = doc.entry("mcp_servers").or_insert_with(|| { let mut t = toml_edit::Table::new(); t.set_implicit(true); toml_edit::Item::Table(t) });
-                servers.as_table_like_mut().ok_or_else(|| user("mcp_servers ใน config.toml ไม่ใช่ตาราง เลยไม่ได้แก้อะไร"))?.insert("interline", toml_edit::Item::Table(t));
+                servers.as_table_like_mut().ok_or_else(|| user(tr("mcp_servers in config.toml is not a table, so nothing was changed", "mcp_servers ใน config.toml ไม่ใช่ตาราง เลยไม่ได้แก้อะไร")))?.insert("interline", toml_edit::Item::Table(t));
             } else if let Some(s) = doc.get_mut("mcp_servers").and_then(|m| m.as_table_like_mut()) { s.remove("interline"); }
             let after = doc.to_string();
             if after == before { return Ok(()); }
@@ -434,7 +441,7 @@ pub async fn set_bridge(a: &Account, on: bool) -> Result<()> {
         }
         Agent::Agy => return Err(not_for_agy()),
     }
-    if bridge_installed(a) == on { Ok(()) } else { Err(user("CLI บันทึกแล้ว แต่ยังอ่านไม่เจอสะพานในการตั้งค่า")) }
+    if bridge_installed(a) == on { Ok(()) } else { Err(user(tr("The CLI saved it, but the bridge does not show in its settings", "CLI บันทึกแล้ว แต่ยังอ่านไม่เจอสะพานในการตั้งค่า"))) }
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@ pub mod acp;
 mod claude;
 mod codex;
 
+use crate::say;
 use crate::bridge::Host;
 use crate::error::Stopped;
 use crate::memory::{Memory, Permit};
@@ -73,7 +74,7 @@ pub async fn writer(mut stdin: ChildStdin, mut rx: mpsc::UnboundedReceiver<Optio
 
 async fn drive(mut cmd: Command, talk: &mut dyn Talk, agent: Agent, memory: &Memory, permit: &Permit, stop: &CancellationToken) -> Result<TurnResult> {
     let mut child = match cmd.spawn() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!("ไม่พบคำสั่ง {} ในเครื่อง ติดตั้ง {} CLI ก่อน", agent.id(), agent.name()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!("{}", say!("The command {} was not found on this computer. Install the {} CLI first", "ไม่พบคำสั่ง {} ในเครื่อง ติดตั้ง {} CLI ก่อน", agent.id(), agent.name())),
         r => r?,
     };
     let limit = memory.track(permit, child.id());
@@ -117,7 +118,7 @@ async fn drive(mut cmd: Command, talk: &mut dyn Talk, agent: Agent, memory: &Mem
             proc::stop(&mut child).await;
             let code = child.wait().await.ok().and_then(|s| s.code());
             let err = tokio::time::timeout(std::time::Duration::from_secs(1), errors).await.ok().and_then(Result::ok).unwrap_or_default();
-            Err(anyhow::anyhow!("{} ปิดตัวก่อนทำเสร็จ (exit {})\n{}{}", agent.name(), code.map_or("?".into(), |c| c.to_string()), talk.unheard().map(|s| format!("{s}\n")).unwrap_or_default(), err.trim()))
+            Err(anyhow::anyhow!("{}", say!("{} closed before it was done (exit {})\n{}{}", "{} ปิดตัวก่อนทำเสร็จ (exit {})\n{}{}", agent.name(), code.map_or("?".into(), |c| c.to_string()), talk.unheard().map(|s| format!("{s}\n")).unwrap_or_default(), err.trim())))
         }
         Err(e) => { proc::stop(&mut child).await; Err(e) }
     };
@@ -131,7 +132,7 @@ fn relative(path: &str, cwd: &std::path::Path) -> String {
     std::path::Path::new(path).strip_prefix(cwd).ok().filter(|p| !p.as_os_str().is_empty()).map_or_else(|| path.into(), |p| p.to_string_lossy().into_owned())
 }
 fn signed_out(a: &Account, why: &str) -> anyhow::Error {
-    crate::error::user(format!("บัญชี \"{}\" ใช้ไม่ได้ อาจยังไม่ได้ล็อกอิน ไปที่หน้าบัญชีแล้วกดล็อกอิน\n{why}", a.label))
+    crate::error::user(say!("The account \"{}\" does not work. It may not be signed in. Go to the accounts page and sign in\n{why}", "บัญชี \"{}\" ใช้ไม่ได้ อาจยังไม่ได้ล็อกอิน ไปที่หน้าบัญชีแล้วกดล็อกอิน\n{why}", a.label))
 }
 
 /// Codex reports `/bin/bash -lc 'npm test'`. People and allow-lists care about `npm test`.

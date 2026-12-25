@@ -204,7 +204,7 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .node { position: absolute; inset-inline-start: calc(var(--mid) - 8px); top: 4px; width: 16px; height: 16px; border-radius: 50%; background: var(--bg); border: 3px solid var(--ink); } .mine > .node { top: 14px; }
 .node.c-codex { border-radius: 50%; } .node.you { width: 24px; height: 24px; inset-inline-start: calc(var(--mid) - 12px); top: 0; border: 5px solid var(--you-ring); }
 .node.full { background: var(--c); } .track-rows .live { animation: live 1.8s ease-in-out infinite; }
-@keyframes live { 50% { border-color: color-mix(in srgb, var(--c) 50%, var(--bg)); stroke: color-mix(in srgb, var(--c) 50%, var(--bg)); } }
+@keyframes live { 50% { stroke-opacity: .4; } }
 .sent-by { font-size: .8125rem; color: var(--soft); margin: 0 0 4px; } .said.theirs { background: var(--sunk); border-style: dashed; } .pick-all { user-select: all; }
 .said.unread { background: none; border: 1px dashed var(--edge); } .fate { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 0 8px; margin: 4px 0 0; } .fate small { font-size: .8125rem; color: var(--soft); } .fate small.bad { color: var(--bad); } .fate button { font-size: .8125rem; }
 .said { background: var(--tint); border: 1px solid transparent; border-radius: 14px; padding: 10px 16px; border-end-end-radius: 4px; width: fit-content; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -311,6 +311,8 @@ input[type=number] { appearance: textfield; font-variant-numeric: tabular-nums; 
 /* To a helper: one light through the bend and on down, in two parts that move as one. */
 .way .flow { opacity: 0; } .way .flow, .way.live i::after { animation: down 1.6s linear infinite; } @keyframes down { 10%, 45% { opacity: 1; } 85%, to { opacity: 0; } to { transform: translateY(170px); } }
 .way.live i { overflow: hidden; } .way.live i::after { top: -76px; height: 40px; } .glow-0 { stop-color: var(--spark); stop-opacity: 0; } .glow-1 { stop-color: var(--spark); }
+.say:has(.row) p, .say:has(.row) code { line-height: 1.25rem; } .say:has(.row) .row { margin-top: 4px; } /* A command is seen whole. What stands under it makes room. */ .wide > .say:has(.row) { display: flex; flex-direction: column; max-height: 96px; } .wide > .say:has(.row) > :is(p, .row) { flex: none; } .wide > .say:has(.row) > small { min-height: 0; }
+.entry > .pair { justify-self: start; }
 .gone { font-variant-numeric: tabular-nums; } .talk.on .does > :last-child { animation: enter 200ms var(--ease); }
 
 /* A row that is being moved follows the pointer, and the others make room where it will land */

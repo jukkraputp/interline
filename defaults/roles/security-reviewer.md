@@ -1,6 +1,6 @@
 ---
 name: Security reviewer
-description: หาช่องโหว่ที่ diff นี้เพิ่มเข้ามา
+description: Finds the security holes that a diff adds
 access: read
 output: verdict
 ---

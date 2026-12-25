@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef } from 'react';
 import type { Step } from './types.ts';
+import { tr } from './tr.ts';
 
 const GAP = 132, PAD = 66;
 
@@ -24,7 +25,7 @@ export function LineMap({ steps, at, passed }: { steps: Step[]; at?: string | un
 
   return (
     <div className="linemap" ref={box}>
-      <svg viewBox={`0 0 ${w} ${h}`} width={w} height={h} role="group" aria-label={at ? `กำลังอยู่ที่ ${steps.find((s) => s.id === at)?.title}` : 'ลำดับ step ของ pipeline'}>
+      <svg viewBox={`0 0 ${w} ${h}`} width={w} height={h} role="group" aria-label={at ? tr(`Now at ${steps.find((s) => s.id === at)?.title}`, `กำลังอยู่ที่ ${steps.find((s) => s.id === at)?.title}`) : tr('The steps of the pipeline in order', 'ลำดับ step ของ pipeline')}>
         {steps.length > 1 && <line x1={x(0)} x2={x(steps.length - 1)} y1={top} y2={top} className={`track c-${trunk}`} />}
         {loops.map((l) => {
           const a = x(l.from), b = x(l.to), y = top - 17, r = rise(l);
@@ -32,7 +33,7 @@ export function LineMap({ steps, at, passed }: { steps: Step[]; at?: string | un
             <g key={`${l.from}-${l.to}`} className="loop">
               <path d={`M${a} ${y} C${a} ${y - r}, ${b} ${y - r}, ${b} ${y - 5}`} />
               <path className="tip" d={`M${b - 5} ${y - 7} L${b} ${y + 1} L${b + 5} ${y - 7}Z`} />
-              <text x={b + (a - b) * 0.66} y={y - r * 0.75 - 4}>ไม่เกิน {l.max} รอบ</text>
+              <text x={b + (a - b) * 0.66} y={y - r * 0.75 - 4}>{tr('up to ', 'ไม่เกิน ')}{l.max}{tr(' rounds', ' รอบ')}</text>
             </g>
           );
         })}
@@ -42,7 +43,7 @@ export function LineMap({ steps, at, passed }: { steps: Step[]; at?: string | un
             {at === s.id && <circle className="ring" cx={x(i)} cy={top} r="23" />}
             <g transform={`translate(${x(i)} ${top})`}><Shape step={s} lead={i === 0} /></g>
             <text className="name" x={x(i)} y={top + 41}>{s.title.length > 17 ? `${s.title.slice(0, 16)}…` : s.title}</text>
-            <text className="who" x={x(i)} y={top + 59}>{at === s.id ? 'อยู่ตรงนี้' : who(s, i === 0)}</text>
+            <text className="who" x={x(i)} y={top + 59}>{at === s.id ? tr('here', 'อยู่ตรงนี้') : who(s, i === 0)}</text>
           </g>
         ))}
       </svg>
@@ -65,9 +66,9 @@ function Shape({ step, lead }: { step: Step; lead: boolean }) {
 export const agentName = (a: string) => (a === 'claude' ? 'Claude' : a === 'agy' ? 'AGY' : 'Codex');
 function who(s: Step, lead: boolean): string {
   switch (s.kind) {
-    case 'agent': return lead ? `${agentName(s.agent)}${s.model ? ` ${s.model}` : ''} คุมงาน` : `${agentName(s.agent)}${s.model ? ` ${s.model}` : ''}`;
-    case 'race': return s.workers.map((w) => agentName(w.agent)).join(' กับ ');
-    case 'shell': return 'รันคำสั่ง';
-    case 'approve': return 'คุณ';
+    case 'agent': return lead ? tr(`${agentName(s.agent)}${s.model ? ` ${s.model}` : ''} leads`, `${agentName(s.agent)}${s.model ? ` ${s.model}` : ''} คุมงาน`) : `${agentName(s.agent)}${s.model ? ` ${s.model}` : ''}`;
+    case 'race': return s.workers.map((w) => agentName(w.agent)).join(tr(' and ', ' กับ '));
+    case 'shell': return tr('command', 'รันคำสั่ง');
+    case 'approve': return tr('You', 'คุณ');
   }
 }

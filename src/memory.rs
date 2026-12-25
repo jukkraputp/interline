@@ -3,6 +3,8 @@
 //! Interline itself is small. What fills a computer is the CLIs and whatever they start: test
 //! runners, compilers, dev servers. So every turn is measured with its whole process tree, turns
 //! wait in line when they would not fit, and a turn that outgrows its ceiling is stopped.
+use crate::lang::tr;
+use crate::say;
 use crate::disk::{self, Volume, gb};
 use crate::error::{Stopped, user};
 use crate::paths::{at, write_atomic};
@@ -121,17 +123,17 @@ impl Inner {
     /// Why the ticket cannot start yet, or None when it can.
     fn obstacle(&self, t: &Ticket) -> Option<String> {
         if t.forced { return None; }
-        if let Some(d) = self.disk.filter(|d| d.free_mb < d.reserve_mb) { return Some(format!("ดิสก์เหลือ {} น้อยกว่าที่กันไว้ {}", gb(d.free_mb), gb(d.reserve_mb))); }
+        if let Some(d) = self.disk.filter(|d| d.free_mb < d.reserve_mb) { return Some(say!("{} of the disk is free, less than the {} reserved", "ดิสก์เหลือ {} น้อยกว่าที่กันไว้ {}", gb(d.free_mb), gb(d.reserve_mb))); }
         let l = self.settings.resolve(self.total);
-        if self.active.len() as u64 >= l.max_agents { return Some(format!("มีงานวิ่งครบ {} ตัวแล้ว", l.max_agents)); }
-        if self.available < l.reserve_mb { return Some(format!("เครื่องเหลือ RAM {} น้อยกว่าที่กันไว้ {}", gb(self.available), gb(l.reserve_mb))); }
+        if self.active.len() as u64 >= l.max_agents { return Some(say!("{} are running already", "มีงานวิ่งครบ {} ตัวแล้ว", l.max_agents)); }
+        if self.available < l.reserve_mb { return Some(say!("{} of RAM is free, less than the {} reserved", "เครื่องเหลือ RAM {} น้อยกว่าที่กันไว้ {}", gb(self.available), gb(l.reserve_mb))); }
         // Alone, a turn may always start: its own ceiling still applies.
         if self.active.is_empty() { return None; }
         // A turn that just started has not grown yet, so it counts for what it is expected to need.
         let promised: u64 = self.active.values().map(|a| a.current.max(a.estimate)).sum::<u64>() + self.hosted.values().map(|h| h.current).sum::<u64>();
-        if promised + t.estimate > l.budget_mb { return Some(format!("ใช้และจองไว้ {} ตัวนี้น่าจะใช้อีก {} เกินงบ {}", gb(promised), gb(t.estimate), gb(l.budget_mb))); }
+        if promised + t.estimate > l.budget_mb { return Some(say!("{} is used or promised, and this one would take about {} more, over the budget of {}", "ใช้และจองไว้ {} ตัวนี้น่าจะใช้อีก {} เกินงบ {}", gb(promised), gb(t.estimate), gb(l.budget_mb))); }
         let growth: u64 = self.active.values().map(|a| a.estimate.saturating_sub(a.current)).sum();
-        if self.available < l.reserve_mb + growth + t.estimate { return Some(format!("เครื่องเหลือ RAM {} ไม่พอสำหรับอีก {}", gb(self.available), gb(t.estimate))); }
+        if self.available < l.reserve_mb + growth + t.estimate { return Some(say!("{} of RAM is free, not enough for {} more", "เครื่องเหลือ RAM {} ไม่พอสำหรับอีก {}", gb(self.available), gb(t.estimate))); }
         None
     }
 }
@@ -141,7 +143,7 @@ impl Inner {
     fn guard_disk(&mut self) {
         let Some(d) = self.disk.filter(|d| d.free_mb < d.critical_mb()) else { return };
         for a in self.active.values_mut().filter(|a| a.why.is_none()) {
-            a.why = Some(format!("หยุด step นี้เพราะดิสก์เหลือแค่ {} ล้างพื้นที่ก่อน แล้วสั่งใหม่", gb(d.free_mb)));
+            a.why = Some(say!("This step was stopped because only {} of the disk is free. Make room, then ask again", "หยุด step นี้เพราะดิสก์เหลือแค่ {} ล้างพื้นที่ก่อน แล้วสั่งใหม่", gb(d.free_mb)));
             a.limit.cancel();
         }
     }
@@ -173,7 +175,7 @@ impl Memory {
                 let mut m = self.inner.lock().unwrap();
                 let place = m.queue.iter().position(|t| t.key == key).expect("still in line");
                 let t = &m.queue[place];
-                let why = if place > 0 && !t.forced { Some("รอตัวที่มาก่อน".to_string()) } else { m.obstacle(t) };
+                let why = if place > 0 && !t.forced { Some(tr("Waiting for the one before it", "รอตัวที่มาก่อน").to_string()) } else { m.obstacle(t) };
                 match why {
                     None => {
                         let estimate = t.estimate;
@@ -211,12 +213,12 @@ impl Memory {
         let m = self.inner.lock().unwrap();
         if let Some(why) = m.active.get(&permit.key).and_then(|a| a.why.clone()) { return user(why); }
         let peak = m.active.get(&permit.key).map_or(0, |a| a.peak);
-        user(format!("หยุด step นี้เพราะใช้ RAM {} เกินเพดาน {} ต่อ step ปรับเพดานได้ที่หน้า RAM แล้วสั่งใหม่", gb(peak), gb(m.settings.resolve(m.total).step_limit_mb)))
+        user(say!("This step was stopped because it used {} of RAM, over the limit of {} for a step. The limit can be changed on the RAM page. Then ask again", "หยุด step นี้เพราะใช้ RAM {} เกินเพดาน {} ต่อ step ปรับเพดานได้ที่หน้า RAM แล้วสั่งใหม่", gb(peak), gb(m.settings.resolve(m.total).step_limit_mb)))
     }
     /// The person wants this one now, whatever the numbers say.
     pub fn force(&self, key: &str) -> Result<()> {
         let mut m = self.inner.lock().unwrap();
-        m.queue.iter_mut().find(|t| t.key == key).ok_or_else(|| user("งานนี้ไม่ได้อยู่ในคิวแล้ว"))?.forced = true;
+        m.queue.iter_mut().find(|t| t.key == key).ok_or_else(|| user(tr("This job is no longer in the queue", "งานนี้ไม่ได้อยู่ในคิวแล้ว")))?.forced = true;
         drop(m);
         self.changed.notify_waiters();
         Ok(())
@@ -224,11 +226,11 @@ impl Memory {
 
     pub fn set(&self, s: Settings) -> Result<()> {
         let mut m = self.inner.lock().unwrap();
-        if s.max_agents > 16 { return Err(user("จำนวนงานพร้อมกันต้องไม่เกิน 16")); }
-        for (v, what) in [(s.budget_mb, "งบรวม"), (s.step_limit_mb, "เพดานต่อ step")] {
-            if v != 0 && (v < 256 || v > m.total) { return Err(user(format!("{what}ต้องอยู่ระหว่าง 256 MB ถึง {} หรือปล่อยเป็นอัตโนมัติ", gb(m.total)))); }
+        if s.max_agents > 16 { return Err(user(tr("At most 16 jobs can run at once", "จำนวนงานพร้อมกันต้องไม่เกิน 16"))); }
+        for (v, what) in [(s.budget_mb, tr("The total ", "งบรวม")), (s.step_limit_mb, tr("The limit per step ", "เพดานต่อ step"))] {
+            if v != 0 && (v < 256 || v > m.total) { return Err(user(say!("{what}has to be between 256 MB and {}, or left automatic", "{what}ต้องอยู่ระหว่าง 256 MB ถึง {} หรือปล่อยเป็นอัตโนมัติ", gb(m.total)))); }
         }
-        if s.reserve_mb > m.total / 2 { return Err(user("RAM ที่กันไว้ให้เครื่องต้องไม่เกินครึ่งหนึ่งของทั้งหมด")); }
+        if s.reserve_mb > m.total / 2 { return Err(user(tr("The RAM kept for the computer can be at most half of it all", "RAM ที่กันไว้ให้เครื่องต้องไม่เกินครึ่งหนึ่งของทั้งหมด"))); }
         write_atomic(&at("memory.yaml"), &serde_yaml_ng::to_string(&s)?)?;
         m.settings = s;
         drop(m);
@@ -334,7 +336,7 @@ mod tests {
         let a = m.admit(req("a"), &stop).await.unwrap();
         let mut b = Box::pin(m.admit(req("b"), &stop));
         assert!(soon(&mut b).await.is_none(), "600 + 600 does not fit in 1000");
-        assert!(m.snapshot().queue[0].reason.contains("เกินงบ"));
+        assert!(m.snapshot().queue[0].reason.contains("over the budget"));
         let mut c = Box::pin(m.admit(req("c"), &stop));
         assert!(soon(&mut c).await.is_none());
         drop(a);
@@ -375,7 +377,7 @@ mod tests {
         assert!(soon(m.admit(req("b"), &stop)).await.is_none(), "a new step waits");
         fill(900);
         assert!(limit.is_cancelled());
-        assert!(m.over_limit(&a).to_string().contains("ดิสก์เหลือแค่ 900 MB"));
+        assert!(m.over_limit(&a).to_string().contains("only 900 MB of the disk"));
     }
     #[test]
     fn learns_from_what_ran_before() {

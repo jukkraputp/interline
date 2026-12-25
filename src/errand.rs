@@ -1,6 +1,8 @@
 //! Signing in, and the first questions of a remote, without a terminal window. The CLI runs behind the
 //! page, believing it has a terminal where it wants one. The page shows what it says and passes on the answers.
 //! What is typed goes to the CLI and nowhere else: it is not kept, logged or shown again.
+use crate::lang::tr;
+use crate::say;
 use crate::accounts::{self, bin, env_for};
 use crate::bridge::Bridge;
 use crate::error::user;
@@ -61,16 +63,16 @@ impl Errands {
     fn plan(&self, what: &What) -> Result<Plan> {
         let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
         Ok(match what {
-            What::Login { account } => { let a = accounts::get(account)?; if a.local.is_some() { return Err(user("บัญชีนี้ใช้โมเดลในเครื่อง ไม่ต้องล็อกอิน")); } let args = accounts::login_args(&a); Plan { cwd: HOME.clone(), args: words(args), terminal: a.agent != Agent::Codex, key: args.contains(&"--with-api-key"), account: a } }
+            What::Login { account } => { let a = accounts::get(account)?; if a.local.is_some() { return Err(user(tr("This account uses a local model and needs no sign-in", "บัญชีนี้ใช้โมเดลในเครื่อง ไม่ต้องล็อกอิน"))); } let args = accounts::login_args(&a); Plan { cwd: HOME.clone(), args: words(args), terminal: a.agent != Agent::Codex, key: args.contains(&"--with-api-key"), account: a } }
             What::Connector { account, name } => { let a = accounts::full(account)?; Plan { cwd: HOME.clone(), args: words(&["mcp", "login", "--", name]), terminal: a.agent == Agent::Claude, key: false, account: a } }
             What::Remote { key } => {
-                let r = self.remotes.list().into_iter().find(|r| r.key == *key).ok_or_else(|| user("ไม่พบรีโมตนี้"))?.remote;
+                let r = self.remotes.list().into_iter().find(|r| r.key == *key).ok_or_else(|| user(tr("This remote was not found", "ไม่พบรีโมตนี้")))?.remote;
                 Plan { account: accounts::get_for(&r.account, Agent::Claude)?, cwd: r.path.as_deref().unwrap_or(".").into(), args: remote::claude_args(&r), terminal: true, key: false }
             }
         })
     }
     pub fn start(self: &Arc<Self>, what: What) -> Result<Errand> {
-        if !cfg!(unix) { return Err(user("ระบบนี้ต้องทำใน terminal")); }
+        if !cfg!(unix) { return Err(user(tr("On this system it has to be done in a terminal", "ระบบนี้ต้องทำใน terminal"))); }
         let plan = self.plan(&what)?;
         // Asking again starts over. Two sign-ins at once would wait for the same port.
         let old: Vec<String> = self.all.lock().unwrap().values().filter(|l| l.errand.what == what).map(|l| l.errand.id.clone()).collect();
@@ -85,7 +87,7 @@ impl Errands {
         Ok(errand)
     }
     pub fn say(&self, id: &str, text: String) -> Result<()> {
-        self.all.lock().unwrap().get(id).filter(|l| l.errand.state == State::Running).and_then(|l| l.say.send(text).ok()).ok_or_else(|| user("ขั้นตอนนี้จบไปแล้ว เริ่มใหม่ได้เลย"))
+        self.all.lock().unwrap().get(id).filter(|l| l.errand.state == State::Running).and_then(|l| l.say.send(text).ok()).ok_or_else(|| user(tr("This is over. You can start it again", "ขั้นตอนนี้จบไปแล้ว เริ่มใหม่ได้เลย")))
     }
     /// Takes it off the page, and stops it when it is still going.
     pub fn end(&self, id: &str) { if let Some(l) = self.all.lock().unwrap().remove(id) { l.stop.cancel(); } self.tell(); }
@@ -180,7 +182,7 @@ impl Cli {
     #[cfg(unix)]
     fn open(p: &Plan) -> Result<Cli> {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-        let program = which::which(bin(p.account.agent)).map_err(|_| user(format!("ไม่พบคำสั่ง {} ในเครื่อง", p.account.agent.id())))?;
+        let program = which::which(bin(p.account.agent)).map_err(|_| user(say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {} ในเครื่อง", p.account.agent.id())))?;
         let mut c = tokio::process::Command::new(program);
         c.args(&p.args).current_dir(&p.cwd).kill_on_drop(true);
         for (k, v) in env_for(&p.account) { match v { Some(v) => c.env(k, v), None => c.env_remove(k) }; }
@@ -218,12 +220,12 @@ impl Cli {
             read(our_out, tx);
             p.key.then_some(our_in)
         };
-        let child = c.spawn().context("เปิด CLI ไม่ได้")?;
+        let child = c.spawn().context(tr("Could not start the CLI", "เปิด CLI ไม่ได้"))?;
         drop(c); // and with it our copies of its end, so that the end is seen
         Ok(Cli { child, out, input })
     }
     #[cfg(not(unix))]
-    fn open(_: &Plan) -> Result<Cli> { Err(user("ระบบนี้ต้องทำใน terminal")) }
+    fn open(_: &Plan) -> Result<Cli> { Err(user(tr("On this system it has to be done in a terminal", "ระบบนี้ต้องทำใน terminal"))) }
 }
 
 #[cfg(test)]

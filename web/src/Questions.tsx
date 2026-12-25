@@ -2,6 +2,7 @@ import { Check } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Pending, Question } from './types.ts';
 import { Action } from './bits.tsx';
+import { tr } from './tr.ts';
 
 /**
  * What an agent asks, one question at a time, the way Claude Code does it in a terminal: numbered answers, a press
@@ -42,11 +43,11 @@ export function Questions({ p, who, answer }: { p: Pending; who: string; answer:
   const preview = q?.options.find((o) => o.label === (shown ?? picked[q.id]?.[0] ?? q.options[0]?.label))?.preview;
 
   return (
-    <section className="decide asks" ref={box} aria-label="คำถามรอคุณ" onKeyDown={keys}>
-      {several ? <nav className="q-tabs" aria-label="คำถามทั้งหมด">
-        {all.map((x, n) => <button key={x.id} type="button" className="quiet" aria-current={at === n ? 'step' : undefined} onClick={() => go(n)}><i className={of(x).length ? 'ok' : ''}>{of(x).length > 0 && <Check aria-label="ตอบแล้ว" />}</i>{x.head || `ข้อ ${n + 1}`}</button>)}
-        <button type="button" className="quiet" aria-current={at === all.length ? 'step' : undefined} onClick={() => go(all.length)}>ตรวจแล้วส่ง</button>
-      </nav> : <p className="from">{who} ถาม{q?.head ? <> เรื่อง {q.head}</> : ''}</p>}
+    <section className="decide asks" ref={box} aria-label={tr('Questions waiting for you', 'คำถามรอคุณ')} onKeyDown={keys}>
+      {several ? <nav className="q-tabs" aria-label={tr('All questions', 'คำถามทั้งหมด')}>
+        {all.map((x, n) => <button key={x.id} type="button" className="quiet" aria-current={at === n ? 'step' : undefined} onClick={() => go(n)}><i className={of(x).length ? 'ok' : ''}>{of(x).length > 0 && <Check aria-label={tr('Answered', 'ตอบแล้ว')} />}</i>{x.head || tr(`Question ${n + 1}`, `ข้อ ${n + 1}`)}</button>)}
+        <button type="button" className="quiet" aria-current={at === all.length ? 'step' : undefined} onClick={() => go(all.length)}>{tr('Check and send', 'ตรวจแล้วส่ง')}</button>
+      </nav> : <p className="from">{who}{tr(' asks', ' ถาม')}{q?.head ? <>{tr(' about ', ' เรื่อง ')}{q.head}</> : ''}</p>}
       {q ? <>
         <h2 id={`${p.id}q`}>{q.text}</h2>
         <div className={preview ? 'with-preview' : ''}>
@@ -56,19 +57,19 @@ export function Questions({ p, who, answer }: { p: Pending; who: string; answer:
                 {q.many ? <i className={on ? 'ok' : ''}>{on && <Check aria-hidden="true" />}</i> : <kbd aria-hidden="true">{n + 1}</kbd>}<span>{o.label}{o.about && <small>{o.about}</small>}</span>{!q.many && on && <Check aria-hidden="true" />}
               </button>); })}
             <label className="other">{!q.many && q.options.length > 0 && <kbd aria-hidden="true">{q.options.length + 1}</kbd>}{q.many && <i className={typed[q.id]?.trim() ? 'ok' : ''}>{typed[q.id]?.trim() && <Check aria-hidden="true" />}</i>}
-              <input data-row type={q.secret ? 'password' : 'text'} autoComplete="off" aria-label={`คำตอบอื่นของ ${q.text}`} placeholder={q.options.length ? 'พิมพ์คำตอบเอง' : 'พิมพ์คำตอบ'} value={typed[q.id] ?? ''} onChange={(e) => write(e.target.value)} /></label>
+              <input data-row type={q.secret ? 'password' : 'text'} autoComplete="off" aria-label={tr(`Another answer to ${q.text}`, `คำตอบอื่นของ ${q.text}`)} placeholder={q.options.length ? tr('Type your own answer', 'พิมพ์คำตอบเอง') : tr('Type an answer', 'พิมพ์คำตอบ')} value={typed[q.id] ?? ''} onChange={(e) => write(e.target.value)} /></label>
           </div>
           {preview && <pre className="preview">{preview}</pre>}
         </div>
       </> : <>
-        <h2>ตรวจคำตอบก่อนส่ง</h2>
-        <dl className="answers-all">{all.map((x, n) => <div key={x.id}><dt>{x.text}</dt><dd>{of(x).length ? (x.secret ? '••••••' : of(x).join(', ')) : <span className="you">ยังไม่ได้ตอบ</span>}<button type="button" className="quiet" onClick={() => go(n)}>แก้<span className="sr"> {x.text}</span></button></dd></div>)}</dl>
+        <h2>{tr('Check your answers', 'ตรวจคำตอบก่อนส่ง')}</h2>
+        <dl className="answers-all">{all.map((x, n) => <div key={x.id}><dt>{x.text}</dt><dd>{of(x).length ? (x.secret ? '••••••' : of(x).join(', ')) : <span className="you">{tr('Not answered yet', 'ยังไม่ได้ตอบ')}</span>}<button type="button" className="quiet" onClick={() => go(n)}>{tr('Change', 'แก้')}<span className="sr"> {x.text}</span></button></dd></div>)}</dl>
       </>}
       <div className="row foot">
-        <small className="keys">{q ? <><kbd>↑</kbd> <kbd>↓</kbd> เลื่อน, <kbd>Enter</kbd> {q.many ? 'เลือกหรือยกเลิก' : 'เลือก'}{several && <>, <kbd>←</kbd> <kbd>→</kbd> เปลี่ยนข้อ</>}</> : ''}</small>
-        <Action className="quiet" run={() => answer({ yes: false })}>ไม่ตอบ</Action>
-        {!q ? <button type="button" data-row className="primary" disabled={open.length > 0 || sending} onClick={() => void send()}>ส่งคำตอบ</button>
-          : (q.many || of(q).length > 0 || !q.options.length) && <button type="button" className="primary" disabled={!of(q).length || sending} onClick={() => next()}>{several ? 'ถัดไป' : 'ส่งคำตอบ'}</button>}
+        <small className="keys">{q ? <><kbd>↑</kbd> <kbd>↓</kbd>{tr(' move, ', ' เลื่อน, ')}<kbd>Enter</kbd> {q.many ? tr('pick or unpick', 'เลือกหรือยกเลิก') : tr('pick', 'เลือก')}{several && <>, <kbd>←</kbd> <kbd>→</kbd>{tr(' other question', ' เปลี่ยนข้อ')}</>}</> : ''}</small>
+        <Action className="quiet" run={() => answer({ yes: false })}>{tr('Do not answer', 'ไม่ตอบ')}</Action>
+        {!q ? <button type="button" data-row className="primary" disabled={open.length > 0 || sending} onClick={() => void send()}>{tr('Send answers', 'ส่งคำตอบ')}</button>
+          : (q.many || of(q).length > 0 || !q.options.length) && <button type="button" className="primary" disabled={!of(q).length || sending} onClick={() => next()}>{several ? tr('Next', 'ถัดไป') : tr('Send answer', 'ส่งคำตอบ')}</button>}
       </div>
     </section>
   );

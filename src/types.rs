@@ -459,6 +459,8 @@ pub struct Settings {
     pub go_on: bool,
     /// Keep the Mac app out of the menu bar.
     pub hide_bar: bool,
+    /// Speak Thai instead of English.
+    pub thai: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

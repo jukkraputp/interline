@@ -1,4 +1,6 @@
 //! Skills and agents: files the CLI reads at the start of a session.
+use crate::lang::tr;
+use crate::say;
 use super::{From, change_claude, change_codex, claude_settings, codex_config, in_list, plugins};
 use crate::accounts::home;
 use crate::error::user;
@@ -49,17 +51,17 @@ fn head(text: &str) -> Option<(String, String)> {
     Some((line("name"), line("description")))
 }
 fn role(text: &str) -> Result<(String, String), String> {
-    let d: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| format!("TOML ผิดรูปแบบ: {}", e.message()))?;
+    let d: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| say!("The TOML is not written correctly: {}", "TOML ผิดรูปแบบ: {}", e.message()))?;
     let s = |k: &str| d.get(k).and_then(|v| v.as_str()).unwrap_or_default().trim().to_string();
-    if s("developer_instructions").is_empty() { return Err("ขาด developer_instructions".into()); }
+    if s("developer_instructions").is_empty() { return Err(tr("developer_instructions is missing", "ขาด developer_instructions").into()); }
     Ok((s("name"), s("description")))
 }
 /// Reads one file. `usual` is its name when the file does not give one.
 fn read(kind: Kind, agent: Agent, path: &Path, usual: &str, from: From, plugin: Option<&str>) -> Entry {
     let e = |name: &str, about: String, problem: String| Entry { name: if name.is_empty() { usual.into() } else { name.into() }, about, from, plugin: plugin.map(String::from), path: path.into(), on: true, can_switch: false, problem };
-    let text = match fs::read_to_string(path) { Ok(t) => t, Err(x) => return e("", String::new(), format!("อ่านไฟล์ไม่ได้: {x}")) };
+    let text = match fs::read_to_string(path) { Ok(t) => t, Err(x) => return e("", String::new(), say!("Could not read the file: {x}", "อ่านไฟล์ไม่ได้: {x}")) };
     match (kind, agent) {
-        (Kind::Agents, Agent::Codex) => match role(&text) { Ok((n, d)) => e(&n, d.clone(), if d.is_empty() { "ขาด description".into() } else { String::new() }), Err(p) => e("", String::new(), p) },
+        (Kind::Agents, Agent::Codex) => match role(&text) { Ok((n, d)) => e(&n, d.clone(), if d.is_empty() { tr("description is missing", "ขาด description").into() } else { String::new() }), Err(p) => e("", String::new(), p) },
         // Claude calls a skill by its folder, whatever the file says, and takes the first line when nothing describes it.
         (Kind::Skills, Agent::Claude) => {
             let d = head(&text).map(|h| h.1).unwrap_or_default();
@@ -67,7 +69,7 @@ fn read(kind: Kind, agent: Agent, path: &Path, usual: &str, from: From, plugin: 
         }
         _ => {
             let (n, d) = head(&text).unwrap_or_default();
-            let problem = if n.is_empty() || d.is_empty() { "ขาด name หรือ description ในส่วนหัว".into() } else { String::new() };
+            let problem = if n.is_empty() || d.is_empty() { tr("name or description is missing at the top", "ขาด name หรือ description ในส่วนหัว").into() } else { String::new() };
             e(&n, d, problem)
         }
     }
@@ -139,7 +141,7 @@ async fn codex_skills(a: &Account) -> Result<Vec<Entry>> {
             let path = PathBuf::from(e["path"].as_str().unwrap_or_default());
             let name = path.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned();
             let from = if path.starts_with(&mine) { From::Own } else if path.starts_with(&shared) { From::Shared } else { From::Plugin };
-            all.push(Entry { name, about: String::new(), from, plugin: None, path, on: true, can_switch: false, problem: e["message"].as_str().unwrap_or("อ่านไม่ได้").into() });
+            all.push(Entry { name, about: String::new(), from, plugin: None, path, on: true, can_switch: false, problem: e["message"].as_str().unwrap_or(tr("Could not be read", "อ่านไม่ได้")).into() });
         }
     }
     Ok(all)
@@ -147,11 +149,11 @@ async fn codex_skills(a: &Account) -> Result<Vec<Entry>> {
 
 /// Only something the list shows can be reached from the page, so a made-up path gets nowhere.
 async fn find(kind: Kind, a: &Account, path: &Path) -> Result<Entry> {
-    list(kind, a).await?.into_iter().find(|e| e.path == path).ok_or_else(|| user(format!("ไม่พบ {} นี้แล้ว", kind.word())))
+    list(kind, a).await?.into_iter().find(|e| e.path == path).ok_or_else(|| user(say!("This {} is gone", "ไม่พบ {} นี้แล้ว", kind.word())))
 }
 async fn own(kind: Kind, a: &Account, path: &Path) -> Result<Entry> {
     let e = find(kind, a, path).await?;
-    if !matches!(e.from, From::Own | From::Shared) { return Err(user(format!("{} นี้มาจากที่อื่น แก้หรือลบที่นี่ไม่ได้", kind.word()))); }
+    if !matches!(e.from, From::Own | From::Shared) { return Err(user(say!("This {} comes from somewhere else and cannot be edited or deleted here", "{} นี้มาจากที่อื่น แก้หรือลบที่นี่ไม่ได้", kind.word()))); }
     Ok(e)
 }
 
@@ -159,7 +161,7 @@ async fn own(kind: Kind, a: &Account, path: &Path) -> Result<Entry> {
 pub struct Opened { pub entry: Entry, pub source: String, /** Other files in the skill's folder. */ pub files: Vec<String> }
 pub async fn open(kind: Kind, a: &Account, path: &Path) -> Result<Opened> {
     let entry = find(kind, a, path).await?;
-    let source = fs::read_to_string(path).map_err(|e| user(format!("อ่าน {} ไม่ได้: {e}", path.display())))?;
+    let source = fs::read_to_string(path).map_err(|e| user(say!("Could not read {}: {e}", "อ่าน {} ไม่ได้: {e}", path.display())))?;
     let mut files = vec![];
     if kind == Kind::Skills && let Some(d) = path.parent() { walk(d, d, &mut files); files.retain(|f| f != "SKILL.md"); files.sort(); }
     Ok(Opened { entry, source, files })
@@ -176,14 +178,14 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
 fn check(kind: Kind, agent: Agent, source: &str) -> Result<()> {
     let (name, about) = match (kind, agent) {
         (Kind::Agents, Agent::Codex) => role(source).map_err(user)?,
-        _ => head(source).ok_or_else(|| user("ต้องขึ้นต้นด้วยส่วนหัวระหว่าง --- ที่บอก name และ description"))?,
+        _ => head(source).ok_or_else(|| user(tr("It has to begin with a part between two --- that gives name and description", "ต้องขึ้นต้นด้วยส่วนหัวระหว่าง --- ที่บอก name และ description")))?,
     };
-    if name.is_empty() || about.is_empty() { return Err(user("ต้องมีทั้ง name และ description เพราะตัว agent ใช้ตัดสินใจว่าจะเรียกเมื่อไหร่")); }
+    if name.is_empty() || about.is_empty() { return Err(user(tr("It needs both name and description, because agents decide by them when to call it", "ต้องมีทั้ง name และ description เพราะตัว agent ใช้ตัดสินใจว่าจะเรียกเมื่อไหร่"))); }
     Ok(())
 }
 fn name_ok(n: &str) -> Result<&str> {
     if !n.is_empty() && n.len() <= 64 && n.starts_with(|c: char| c.is_ascii_alphanumeric()) && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') { Ok(n) }
-    else { Err(user(format!("ชื่อ \"{n}\" ใช้ได้เฉพาะ a-z 0-9 และ - ยาวไม่เกิน 64 ตัว"))) }
+    else { Err(user(say!("The name \"{n}\" can have only a-z 0-9 and -, and up to 64 characters", "ชื่อ \"{n}\" ใช้ได้เฉพาะ a-z 0-9 และ - ยาวไม่เกิน 64 ตัว"))) }
 }
 pub async fn save(kind: Kind, a: &Account, path: &Path, source: &str) -> Result<()> {
     if (kind, a.agent) != (Kind::Skills, Agent::Claude) { check(kind, a.agent, source)?; }
@@ -194,7 +196,7 @@ pub fn create(kind: Kind, a: &Account, name: &str, source: &str) -> Result<PathB
     check(kind, a.agent, source)?;
     let dir = folder(kind, a);
     let file = match (kind, a.agent) { (_, Agent::Agy) => return Err(crate::accounts::not_for_agy()), (Kind::Skills, _) => dir.join(name_ok(name)?).join("SKILL.md"), (_, Agent::Claude) => dir.join(format!("{}.md", name_ok(name)?)), (_, Agent::Codex) => dir.join(format!("{}.toml", name_ok(name)?)) };
-    if file.exists() || kind == Kind::Skills && file.parent().is_some_and(Path::exists) { return Err(user(format!("มี {} ชื่อ {name} อยู่แล้ว", kind.word()))); }
+    if file.exists() || kind == Kind::Skills && file.parent().is_some_and(Path::exists) { return Err(user(say!("There is already a {} named {name}", "มี {} ชื่อ {name} อยู่แล้ว", kind.word()))); }
     if let Some(d) = file.parent() { fs::create_dir_all(d)?; }
     write_atomic(&file, source)?;
     Ok(file)
@@ -202,7 +204,7 @@ pub fn create(kind: Kind, a: &Account, name: &str, source: &str) -> Result<PathB
 
 pub async fn switch(kind: Kind, a: &Account, path: &Path, on: bool) -> Result<()> {
     let e = find(kind, a, path).await?;
-    if !e.can_switch { return Err(user(if e.from == From::Plugin { "เปิดหรือปิดที่ปลั๊กอินทั้งตัว" } else { "Codex ปิด agent ทีละตัวไม่ได้ ถ้าไม่ใช้ให้ลบ" })); }
+    if !e.can_switch { return Err(user(if e.from == From::Plugin { tr("Switch the whole plugin on or off instead", "เปิดหรือปิดที่ปลั๊กอินทั้งตัว") } else { tr("Codex cannot switch off a single agent. Delete it if you do not use it", "Codex ปิด agent ทีละตัวไม่ได้ ถ้าไม่ใช้ให้ลบ") })); }
     match (kind, a.agent) {
         (_, Agent::Codex) => line::with(a, false, Duration::from_secs(25), async |l| l.ask("skills/config/write", json!({ "path": path, "enabled": on })).await).await.map(|_| ()),
         (Kind::Skills, _) => change_claude(a, |v| forget_skill(v, &e.name, !on)),
@@ -246,11 +248,11 @@ pub async fn remove(kind: Kind, a: &Account, path: &Path) -> Result<String> {
 /// Gives another account the same skill or agent. Both CLIs read the same kind of skill, but not the same kind of agent.
 pub async fn copy(kind: Kind, a: &Account, path: &Path, to: &Account) -> Result<()> {
     let e = find(kind, a, path).await?;
-    if kind == Kind::Agents && a.agent != to.agent { return Err(user("agent ของสองค่ายเขียนคนละแบบ ใช้บทบาทใน Playbook แทนถ้าอยากใช้ข้ามค่าย")); }
+    if kind == Kind::Agents && a.agent != to.agent { return Err(user(tr("The two CLIs write agents in different ways. Use a role in a playbook to work across them", "agent ของสองค่ายเขียนคนละแบบ ใช้บทบาทใน Playbook แทนถ้าอยากใช้ข้ามค่าย"))); }
     let thing = if kind == Kind::Skills { path.parent().unwrap_or(path) } else { path };
     let (dir, name) = (folder(kind, to), thing.file_name().unwrap_or_default());
     let there = dir.join(name);
-    if there.exists() || there.is_symlink() { return Err(user(format!("{} มี {} ชื่อ {} อยู่แล้ว", to.label, kind.word(), e.name))); }
+    if there.exists() || there.is_symlink() { return Err(user(say!("{} already has a {} named {}", "{} มี {} ชื่อ {} อยู่แล้ว", to.label, kind.word(), e.name))); }
     fs::create_dir_all(&dir)?;
     // What a link points at is copied, so the two do not change together by surprise.
     copy_tree(&thing.canonicalize()?, &there).await

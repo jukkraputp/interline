@@ -39,7 +39,10 @@ const api = async (method, path, body, at = port) => {
   if (!r.ok) throw new Error(j.error);
   return j;
 };
-async function start(more = {}) {
+/** Most tests go by the Thai texts, which only their own test needs to have the other way round. */
+const inThai = (at) => { mkdirSync(at, { recursive: true }); if (!existsSync(join(at, 'bridge.yaml'))) writeFileSync(join(at, 'bridge.yaml'), 'thai: true\n'); };
+async function start(more = {}, thai = true) {
+  if (thai) inThai(more.INTERLINE_HOME ?? home);
   const p = spawn(BIN, ['--no-open', '--port', '0'], { env: { ...env, ...more }, stdio: ['ignore', 'pipe', 'inherit'] });
   const at = await new Promise((ok, no) => { p.stdout.on('data', (d) => { const m = /127\.0\.0\.1:(\d+)/.exec(d); if (m) ok(Number(m[1])); }); p.once('exit', (c) => no(new Error(`interline exited ${c}`))); });
   return [p, at];
@@ -507,12 +510,12 @@ test('the map: a line with its stops, and names that do not run into each other'
   const stops = [at(50, 'ask'), at(40, 'edit', { names: ['a-very-long-file-name.ts'] }), at(30, 'helper', { agent: 'codex', end: now - 20 * M }), at(12, 'run', { names: ['cd x && pnpm test'] })];
   const d = line.draw({ stops, files: 1, add: 1, del: 1 }, now, 60 * M, 700, true, () => 'Codex ตรวจ');
   assert.equal(d.on.length, 2); assert.equal(d.wait.length, 1); assert.deepEqual([d.away.length, d.away[0].agent, d.away[0].live, d.cap], [1, 'codex', false, null]);
-  assert.deepEqual(d.names.map((n) => n.name).sort(), ['Codex ตรวจ', 'รัน test', 'สั่งงาน', 'แก้ 1 ไฟล์'].sort());
+  assert.deepEqual(d.names.map((n) => n.name).sort(), ['Codex ตรวจ', 'tests', 'Request', '1 file'].sort());
   const done = line.draw({ stops: [...stops, at(5, 'end')], files: 0, add: 0, del: 0 }, now, 60 * M, 700, false, () => '');
   assert.ok(done.cap > 0 && done.cap < 700);
   const busy = line.draw({ stops: [at(3, 'ask'), ...Array.from({ length: 30 }, (_, i) => at(3 - i / 10, i % 2 ? 'run' : 'edit', { names: [`f${i}.ts`] }))], files: 0, add: 0, del: 0 }, now, 60 * M, 700, false, () => '');
   assert.ok(busy.dots.length < 12 && busy.names.every((n, i) => busy.names.every((o, k) => i === k || Math.abs(n.x - o.x) >= (line.wide(n.name) + line.wide(o.name)) / 2 - 0.01)));
-  assert.deepEqual(['/a/b/c.ts', 'cargo test --all', 'rg foo src lib', 'ls'].map((s) => line.brief(s).text), ['c.ts', 'รัน test', 'rg foo src', 'ls']);
+  assert.deepEqual(['/a/b/c.ts', 'cargo test --all', 'rg foo src lib', 'ls'].map((s) => line.brief(s).text), ['c.ts', 'tests', 'rg foo src', 'ls']);
 });
 
 it('keeps the stops of a session for the map, over a restart as well', async () => {
@@ -674,10 +677,10 @@ it('playbooks tell the orchestrator who does what', async () => {
   assert.match((await c.tool('playbook', {})).text, /- feature:[\s\S]*- code-reviewer:/);
   // The race is there for the person to ask for, and is not a session's own choice.
   const { text: all } = await c.tool('playbook', {});
-  assert.match(all, /Do not pick or suggest these yourself:\n- race \(แข่ง\)/); assert.ok(!all.includes('ทำแยกกันคนละ branch'));
+  assert.match(all, /Do not pick or suggest these yourself:\n- race \(Race\)/); assert.ok(!all.includes('on a branch of their own'));
   const no = await c.tool('playbook', { name: 'race', folder: repo });
   assert.match(no.text, /asks for it by name/); assert.ok(!no.text.includes('isolated'));
-  assert.match((await c.tool('playbook', { name: 'แข่ง', asked_for: true, folder: repo })).text, /isolated/);
+  assert.match((await c.tool('playbook', { name: 'Race', asked_for: true, folder: repo })).text, /isolated/);
   const { text } = await c.tool('playbook', { name: 'Feature', folder: repo });
   assert.match(text, /You are the orchestrator[\s\S]*wait for their answer[\s\S]*agent "codex", access "write"[\s\S]*Run: npm test[\s\S]*role "code-reviewer"/);
   assert.match((await c.tool('playbook', { name: 'nope' })).text, /no playbook "nope"/);
@@ -727,9 +730,9 @@ it('sees sessions at work, with what they do themselves, and ties them to their 
   const c = client('claude'), job = c.tool('ask', { task: 'help', folder: repo });
   await eventually(async () => (await api('GET', 'state')).asks[0].session, 'the helper runs'); await wait(4500);
   assert.equal((await sessions()).length, b ? 2 : 1);
-  await api('PUT', 'settings', { accounts: {}, keepAwake: false, hideSessions: true });
+  await api('PUT', 'settings', { accounts: {}, keepAwake: false, hideSessions: true, thai: true });
   await eventually(async () => !(await sessions()).length, 'left alone when told to');
-  await api('PUT', 'settings', { accounts: {}, keepAwake: false, hideSessions: false });
+  await api('PUT', 'settings', { accounts: {}, keepAwake: false, hideSessions: false, thai: true });
   helped(); await job; c.close(); end(); await a; await b;
   await eventually(async () => !(await sessions()).length, 'gone when closed');
   await page.body.cancel();
@@ -1113,10 +1116,10 @@ it('sets how hard each CLI thinks, and changes it in a session', async () => {
 });
 
 it('brings a playbook that was never changed up to date, and leaves a changed one alone', async () => {
-  const mine = join(home, 'pipelines/build-review.yaml'), old = readFileSync(new URL('../defaults/old/build-review.yaml', import.meta.url), 'utf8');
+  const mine = join(home, 'pipelines/build-review.yaml'), old = readFileSync(new URL('../defaults/old/pipelines/build-review.yaml', import.meta.url), 'utf8'), old2 = readFileSync(new URL('../defaults/old/pipelines/build-review-2.yaml', import.meta.url), 'utf8');
   const steps = async () => (await api('GET', 'state')).pipelines.find((p) => p.id === 'build-review').steps.map((s) => `${s.title} ${s.agent}`);
-  assert.deepEqual(await steps(), ['เขียน claude', 'รีวิว codex']);
-  for (const [text, want] of [[old, 'เขียน claude'], [old.replace('max: 3', 'max: 2'), 'เขียน codex']]) {
+  assert.deepEqual(await steps(), ['Write claude', 'Review codex']);
+  for (const [text, want] of [[old, 'Write claude'], [old2, 'Write claude'], [old.replace('max: 3', 'max: 2'), 'เขียน codex']]) {
     await quit(app); writeFileSync(mine, text); [app, port] = await start();
     assert.equal((await steps())[0], want);
   }
@@ -1159,6 +1162,7 @@ it('finds a newer version, builds it with cargo and goes on as it', async () => 
   copyFileSync(BIN, mine);
   writeFileSync(join(tools, 'cargo'), `#!/bin/sh\necho "$@" > ${said}\necho "   Compiling interline v99.10.0" >&2\nsleep 1\nif [ -e ${root}/break ]; then echo "error: no linker" >&2; exit 101; fi\nprintf '#!/bin/sh\\n[ "$1" = --version ] && echo interline 99.10.0 && exit\\necho "$@" > ${root}/went-on\\n' > ${mine}.new\nchmod +x ${mine}.new\nmv ${mine}.new ${mine}\n`, { mode: 0o755 });
   const p = await new Promise((ok) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port: n } = s.address(); s.close(() => ok(n)); }); });
+  inThai(join(root, 'updated'));
   const other = spawn(mine, ['--no-open', '--port', String(p)], { env: { ...env, INTERLINE_HOME: join(root, 'updated'), INTERLINE_REPO: origin, CARGO_HOME: cargoHome, PATH: `${tools}:${env.PATH}` }, stdio: 'ignore' });
   try {
     const at = async (m, path) => { const r = await fetch(`http://127.0.0.1:${p}/api/${path}`, { method: m, headers: { 'content-type': 'application/json' }, ...(m === 'GET' ? {} : { body: '{}' }) }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
@@ -1201,6 +1205,7 @@ it('without Rust, an update is the ready-made program of the release', async () 
   // Only what is needed, so that no cargo is found.
   for (const t of ['git', 'curl', 'tar', 'shasum', 'gzip', 'perl']) writeFileSync(join(tools, t), `#!/bin/sh\nexec ${execFileSync('which', [t], { encoding: 'utf8' }).trim()} "$@"\n`, { mode: 0o755 });
   const p = await new Promise((ok) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port: n } = s.address(); s.close(() => ok(n)); }); });
+  inThai(join(root, 'updated'));
   const other = spawn(mine, ['--no-open', '--port', String(p)], { env: { ...env, HOME: user, INTERLINE_HOME: join(root, 'updated'), INTERLINE_REPO: origin, INTERLINE_DOWNLOADS: `file://${join(root, 'downloads')}`, CARGO_HOME: join(root, 'no-cargo'), PATH: tools }, stdio: 'ignore' });
   try {
     const at = async (m, path) => { const r = await fetch(`http://127.0.0.1:${p}/api/${path}`, { method: m, headers: { 'content-type': 'application/json' }, ...(m === 'GET' ? {} : { body: '{}' }) }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
@@ -1232,16 +1237,48 @@ it('install.sh: takes the ready-made program on a Mac, builds elsewhere, and tou
   const own = join(user, '.local/bin/interline'), cargos = join(user, '.cargo/bin/interline');
 
   release(root, '99.1.0', { broken: true });
-  let r = run(); assert.equal(r.status, 1); assert.match(r.stderr, /จึงไม่ได้ติดตั้ง/); assert.ok(!existsSync(own));
+  let r = run(); assert.equal(r.status, 1); assert.match(r.stderr, /it was not installed/); assert.ok(!existsSync(own));
   release(root, '99.1.0');
-  r = run(); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, new RegExp(`made the app with ${own}`)); assert.match(r.stdout, /ยังไม่พบ:\n +Claude Code +https/); assert.ok(!existsSync(join(root, 'cargo-said')));
+  r = run(); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, new RegExp(`made the app with ${own}`)); assert.match(r.stdout, /on this computer yet:\n +Claude Code +https/); assert.ok(!existsSync(join(root, 'cargo-said')));
   // A release without one, and an old cargo that nobody is there to say yes to replacing.
   r = run({ INTERLINE_VERSION: 'v99.0.0' }); assert.equal(r.status, 0, r.stderr); assert.match(readFileSync(join(root, 'cargo-said'), 'utf8'), /install --git https:\/\/example.invalid\/x --tag v99\.0\.0 --locked --force interline/); assert.match(r.stdout, /built, app/);
   tool('cargo', 'echo "cargo 1.80.1 (x)"');
-  r = run({ INTERLINE_VERSION: '99.0.0' }); assert.equal(r.status, 1); assert.match(r.stderr, /ยังไม่ได้ติดตั้ง/);
+  r = run({ INTERLINE_VERSION: '99.0.0' }); assert.equal(r.status, 1); assert.match(r.stderr, /Nothing was installed/);
   // One that cargo put there is replaced where it is.
   r = run(); assert.equal(r.status, 0, r.stderr); assert.equal(execFileSync(cargos, ['--version'], { encoding: 'utf8' }), 'interline 99.1.0\n');
   tool('uname', 'echo Linux'); r = run(); assert.equal(r.status, 1, 'the ready-made one is for Macs');
+});
+
+test('every text that is shown in Thai is there in English too', () => {
+  const lone = [];
+  for (const [dir, ends] of [['../src', '.rs'], ['../web/src', '.ts'], ['../web/src', '.tsx']]) for (const f of readdirSync(new URL(dir, import.meta.url), { recursive: true })) {
+    if (!f.endsWith(ends) || f === 'marks.rs') continue; // which knows a question by its words
+    const all = readFileSync(new URL(`${dir}/${f}`, import.meta.url), 'utf8').split('#[cfg(test)]')[0];
+    all.split('\n').forEach((l, n) => { if (/['"`>][^'"`<]*[\u0e00-\u0e7f]/.test(l) && !/\btr\(|\bsay!\(/.test(l) && !/^\s*(\/\/|\/?\*)/.test(l) && !l.includes("Bai Jamjuree")) lone.push(`${f}:${n + 1}`); });
+  }
+  assert.deepEqual(lone, []);
+  for (const f of ['install.sh', 'defaults/rules.md', 'defaults/pipelines/feature.yaml', 'defaults/pipelines/race.yaml', 'defaults/pipelines/build-review.yaml', 'defaults/roles/code-reviewer.md', 'defaults/roles/security-reviewer.md']) assert.ok(!/[\u0e00-\u0e7f]/.test(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')), f);
+});
+
+it('speaks English until told to speak Thai, and then all of it does', async () => {
+  const own = { INTERLINE_HOME: join(mkdtempSync(join(base, 'tongue-')), 'home') }, thai = /[\u0e00-\u0e7f]/;
+  let [p, at] = await start(own, false);
+  const page = async () => (await fetch(`http://127.0.0.1:${at}/`)).text(), state = () => api('GET', 'state', undefined, at), wrong = () => api('GET', 'sessions/nobody', undefined, at).then(() => '', (e) => e.message);
+  try {
+    assert.match(await page(), /<html lang="en">/); assert.ok(!thai.test(JSON.stringify(await state())));
+    assert.equal((await state()).accounts[0].label, 'Claude (default)'); assert.equal(await wrong(), 'This session is closed');
+    assert.match(execFileSync(BIN, ['accounts'], { env: { ...env, ...own }, encoding: 'utf8' }), /no bridge/);
+    await api('PUT', 'settings', { ...(await state()).settings, thai: true }, at);
+    await quit(p); [p, at] = await start(own, false);
+    for (const again of [true, false]) {
+      assert.match(await page(), /<html lang="th">/); assert.equal((await state()).accounts[0].label, 'Claude ในเครื่อง'); assert.equal(await wrong(), 'session นี้ปิดไปแล้ว');
+      assert.equal((await api('GET', 'glance', undefined, at)).thai, true);
+      if (again) { await api('PUT', 'settings', { ...(await state()).settings, thai: false }, at); assert.match(await page(), /<html lang="en">/); assert.equal(await wrong(), 'This session is closed'); await api('PUT', 'settings', { ...(await state()).settings, thai: true }, at); }
+    }
+    // A name that the person gave an account is theirs in any language.
+    writeFileSync(join(own.INTERLINE_HOME, 'accounts.yaml'), readFileSync(join(own.INTERLINE_HOME, 'accounts.yaml'), 'utf8').replace('Codex (default)', 'งานบริษัท')); await api('PUT', 'settings', { ...(await state()).settings, thai: false }, at);
+    assert.deepEqual((await state()).accounts.map((a) => a.label), ['Claude (default)', 'งานบริษัท']);
+  } finally { await quit(p); }
 });
 
 it('a second start points to the one that is already running', async () => {

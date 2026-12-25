@@ -1,5 +1,6 @@
 //! What can be called by name in a conversation: skills, the person's own commands, agents, and those of the
 //! CLI's own commands that make sense here. The CLI itself lists them, for the folder the session works in.
+use crate::lang::tr;
 use super::line;
 use crate::kit::files;
 use crate::paths::HOME;
@@ -46,7 +47,7 @@ pub async fn list(a: &Account, folder: &str) -> Result<Vec<Call>> {
         // Codex knows its agents by what their files say, and is asked for one in plain words.
         let theirs = files::codex_agents(a, place).into_iter().map(|(name, about)| Call { kind: CallKind::Agent, write: format!("Use the agent {name}:"), name, about, hint: String::new() });
         all.extend(theirs);
-        all.extend([("compact", "ย่อบทสนทนาเพื่อให้มีที่ทำงานต่อ", ""), ("review", "รีวิวสิ่งที่แก้และยังไม่ได้ commit", "สิ่งที่อยากให้ดูเป็นพิเศษ")].map(|(n, about, hint)| Call { kind: CallKind::Command, name: n.into(), about: about.into(), hint: hint.into(), write: format!("/{n}") }));
+        all.extend([("compact", tr("Shorten the conversation to make room for more work", "ย่อบทสนทนาเพื่อให้มีที่ทำงานต่อ"), ""), ("review", tr("Review the changes that are not committed", "รีวิวสิ่งที่แก้และยังไม่ได้ commit"), tr("what to look at most", "สิ่งที่อยากให้ดูเป็นพิเศษ"))].map(|(n, about, hint)| Call { kind: CallKind::Command, name: n.into(), about: about.into(), hint: hint.into(), write: format!("/{n}") }));
     }
     KNOWN.lock().unwrap().insert(key, (Instant::now(), all.clone()));
     Ok(all)

@@ -3,6 +3,8 @@
 //! The session belongs to the vendor's own app: that is where the person talks, approves and sees
 //! the work. A helper has nobody to ask, so it runs shut in: it reads, or it writes inside one
 //! folder without network. Whatever needs more than that is handed back to the session.
+use crate::lang::tr;
+use crate::say;
 use crate::marks::Marks;
 use crate::accounts;
 use crate::agents::{self, Turn, allowed_by_prefix};
@@ -160,7 +162,7 @@ impl Bridge {
         all.retain(|r| r.used || r.closed_at.is_none());
         all.truncate(RUNS_KEPT);
         let used: Vec<&Run> = all.iter().filter(|r| r.used).collect();
-        if let Err(e) = serde_json::to_string(&used).map_err(Into::into).and_then(|t| write_atomic(&at("sessions.json"), &t)) { eprintln!("บันทึกประวัติ session ไม่ได้: {e}"); }
+        if let Err(e) = serde_json::to_string(&used).map_err(Into::into).and_then(|t| write_atomic(&at("sessions.json"), &t)) { eprintln!("{}", say!("Could not save the session history: {e}", "บันทึกประวัติ session ไม่ได้: {e}")); }
     }
     pub fn opened(&self, from: &Account, c: &Caller) { self.here.lock().unwrap().insert(c.run.clone()); self.change_run(from, c, |r| r.closed_at = None); }
     pub fn closed(&self, from: &Account, c: &Caller) {
@@ -223,6 +225,7 @@ impl Bridge {
     pub fn set_settings(&self, s: Settings) -> Result<()> {
         for (agent, id) in &s.accounts { accounts::get_for(id, *agent)?; }
         write_atomic(&at("bridge.yaml"), &serde_yaml_ng::to_string(&s)?)?;
+        crate::lang::set(s.thai);
         *self.settings.lock().unwrap() = s;
         self.push(&Push::Library);
         Ok(())
@@ -243,7 +246,7 @@ impl Bridge {
     }
     fn keep(&self) {
         let all: Vec<Ask> = self.asks.lock().unwrap().iter().map(|a| Ask { output: clip(&a.output, 6000), ..a.clone() }).collect();
-        if let Err(e) = serde_json::to_string(&all).map_err(Into::into).and_then(|t| write_atomic(&at("history.json"), &t)) { eprintln!("บันทึกประวัติไม่ได้: {e}"); }
+        if let Err(e) = serde_json::to_string(&all).map_err(Into::into).and_then(|t| write_atomic(&at("history.json"), &t)) { eprintln!("{}", say!("Could not save the history: {e}", "บันทึกประวัติไม่ได้: {e}")); }
     }
 
     /// Every open session, on Interline's page and elsewhere, so that one can find another.
@@ -413,9 +416,9 @@ impl Bridge {
             let p = Project { path: j.repo.as_ref().context("repo")?.to_string_lossy().into_owned(), ..j.project.clone().unwrap_or_default() };
             let e = disk::estimate(&p).await?;
             let (need, v) = (if p.setup.is_empty() { e.files_mb } else { e.worktree_mb }, self.memory.volume());
-            if v.free_mb < v.reserve_mb + need { return Err(user(format!("ดิสก์อาจไม่พอสำหรับ worktree ใหม่ที่น่าจะใช้ {} ดิสก์เหลือ {} และกันไว้ {} (Not enough disk space for an isolated helper. Tell the person.)", gb(need), gb(v.free_mb), gb(v.reserve_mb)))); }
+            if v.free_mb < v.reserve_mb + need { return Err(user(say!("The disk may not have room for a new worktree, which would take about {}. {} is free and {} is reserved (Not enough disk space for an isolated helper. Tell the person.)", "ดิสก์อาจไม่พอสำหรับ worktree ใหม่ที่น่าจะใช้ {} ดิสก์เหลือ {} และกันไว้ {} (Not enough disk space for an isolated helper. Tell the person.)", gb(need), gb(v.free_mb), gb(v.reserve_mb)))); }
         }
-        let label = format!("{} ช่วยงานใน {}", agent.name(), library::base_name(&j.folder.to_string_lossy()));
+        let label = say!("{} helping in {}", "{} ช่วยงานใน {}", agent.name(), library::base_name(&j.folder.to_string_lossy()));
         let permit = {
             let wait = self.memory.admit(Request { key: j.id.into(), label, kind: agent.id() }, stop);
             tokio::pin!(wait);
@@ -429,7 +432,7 @@ impl Bridge {
                 }
             }
         };
-        self.change(j.id, |a| { a.status = AskStatus::Running; a.activity = "เริ่มทำงาน".into(); a.started_at = now(); });
+        self.change(j.id, |a| { a.status = AskStatus::Running; a.activity = tr("Starting work", "เริ่มทำงาน").into(); a.started_at = now(); });
 
         let tree = match (&j.repo, j.isolated) { (Some(repo), true) => Some(Worktree::add(repo, j.id).await?), _ => None };
         // An isolated helper works in the same subfolder of its own copy.
@@ -445,7 +448,7 @@ impl Bridge {
         if let Some(t) = tree {
             git::copy_extras(&t.repo, &t.path, copy)?;
             if let Some(line) = j.project.as_ref().map(|p| p.setup.trim()).filter(|s| !s.is_empty()) {
-                self.change(j.id, |a| a.activity = format!("เตรียมโปรเจกต์: {line}"));
+                self.change(j.id, |a| a.activity = say!("Setting up the project: {line}", "เตรียมโปรเจกต์: {line}"));
                 let d = proc::run_step(proc::shell(line, &t.path), stop, &self.memory, permit).await?;
                 if d.code != 0 { return Err(user(format!("The project's setup command failed ({line}):\n{}", proc::tail(&d.out, 3000)))); }
                 git::reset_hard(&t.path, copy).await?;

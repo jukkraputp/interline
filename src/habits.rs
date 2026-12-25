@@ -1,4 +1,5 @@
 //! Whose quota work in a folder used last, so that a session there starts on the same accounts.
+use crate::say;
 use crate::paths::{at, write_atomic};
 use crate::types::Agent;
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,7 @@ pub fn all() -> All { ALL.lock().unwrap().clone() }
 pub fn note(folder: &str, agent: Agent, account: &str, helpers: &Option<Vec<String>>) {
     let mut all = ALL.lock().unwrap();
     learn(&mut all, folder, agent, account, helpers, crate::bridge::now());
-    if let Err(e) = serde_json::to_string(&*all).map_err(Into::into).and_then(|t| write_atomic(&at("folders.json"), &t)) { eprintln!("จำบัญชีของโฟลเดอร์ไม่ได้: {e}"); }
+    if let Err(e) = serde_json::to_string(&*all).map_err(Into::into).and_then(|t| write_atomic(&at("folders.json"), &t)) { eprintln!("{}", say!("Could not remember the accounts of a folder: {e}", "จำบัญชีของโฟลเดอร์ไม่ได้: {e}")); }
 }
 fn learn(all: &mut All, folder: &str, agent: Agent, account: &str, helpers: &Option<Vec<String>>, now: u64) {
     let h = all.entry(folder.into()).or_default();

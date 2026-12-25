@@ -4,6 +4,7 @@ import type { Level, Model } from './types.ts';
 import { api, useApp } from './api.ts';
 import { Popover } from './bits.tsx';
 import { split } from './families.ts';
+import { tr } from './tr.ts';
 
 const known = new Map<string, Model[]>();
 /** The models of one account, as its own CLI lists them. */
@@ -20,9 +21,9 @@ export function useModels(account: string | undefined): { list: Model[] | null; 
 
 /** What the levels mean. A level that is not here is explained in the CLI's own words. */
 const HARD: Record<string, string> = {
-  low: 'ตอบเร็ว คิดน้อย เหมาะกับงานตรงไปตรงมา', medium: 'สมดุลระหว่างความเร็วกับความละเอียด', high: 'คิดละเอียดขึ้น เหมาะกับงานซับซ้อน',
-  xhigh: 'คิดนานกว่า high เหมาะกับงานยาวและยาก', max: 'คิดนานที่สุด ช้าและใช้โควตามากที่สุด',
-  ultra: 'คิดเต็มที่ และแบ่งงานให้ sub-agent เองด้วย จึงใช้โควตามาก', persistent: 'ทำงานยาวต่อเนื่อง จึงใช้โควตามาก',
+  low: tr('Fast and thinks little, for plain work', 'ตอบเร็ว คิดน้อย เหมาะกับงานตรงไปตรงมา'), medium: tr('A balance of speed and care', 'สมดุลระหว่างความเร็วกับความละเอียด'), high: tr('Thinks more, for complex work', 'คิดละเอียดขึ้น เหมาะกับงานซับซ้อน'),
+  xhigh: tr('Thinks longer than high, for long and hard work', 'คิดนานกว่า high เหมาะกับงานยาวและยาก'), max: tr('Thinks the longest. Slow, and uses the most quota', 'คิดนานที่สุด ช้าและใช้โควตามากที่สุด'),
+  ultra: tr('Thinks as much as it can and splits work among sub-agents by itself, so it uses a lot of quota', 'คิดเต็มที่ และแบ่งงานให้ sub-agent เองด้วย จึงใช้โควตามาก'), persistent: tr('Works on for a long time, so it uses a lot of quota', 'ทำงานยาวต่อเนื่อง จึงใช้โควตามาก'),
 };
 /** The levels of the model in use. While nobody knows which that is, only those that every model has. */
 function levels(list: Model[] | null, model: string | null | undefined): Level[] {
@@ -49,9 +50,9 @@ export function ModelPick(pick: Pick) {
   const { account, value, using, effort, usingEffort, up } = pick;
   const { list, error } = useModels(account);
   const model = list?.find((m) => m.id === (value ?? using) || m.full === (value ?? using));
-  const name = value ? model?.name ?? value : using ? model?.name ?? using : 'โมเดลตาม CLI', own = useApp().state.accounts.find((a) => a.id === account)?.local, now = own ? null : effort ?? usingEffort ?? model?.effort ?? null;
+  const name = value ? model?.name ?? value : using ? model?.name ?? using : tr('CLI\'s model', 'โมเดลตาม CLI'), own = useApp().state.accounts.find((a) => a.id === account)?.local, now = own ? null : effort ?? usingEffort ?? model?.effort ?? null;
   return (
-    <Popover label="โมเดลและ effort" up={up ?? false} title="เลือกโมเดลและ effort" button={<><span className="sr">โมเดล: </span><span>{name}</span>{now && <span className="level"><span className="sr">effort: </span>{level(now)}</span>}<ChevronDown aria-hidden="true" className="chev" /></>}>{(close) => <ModelMenu {...pick} list={list} error={error} model={model} now={now} close={close} />}</Popover>
+    <Popover label={tr('Model and effort', 'โมเดลและ effort')} up={up ?? false} title={tr('Pick model and effort', 'เลือกโมเดลและ effort')} button={<><span className="sr">{tr('Model: ', 'โมเดล: ')}</span><span>{name}</span>{now && <span className="level"><span className="sr">effort: </span>{level(now)}</span>}<ChevronDown aria-hidden="true" className="chev" /></>}>{(close) => <ModelMenu {...pick} list={list} error={error} model={model} now={now} close={close} />}</Popover>
   );
 }
 function ModelMenu({ value, using, effort, usingEffort, onPick, onEffort, list, error, model, now, close }: Pick & { list: Model[] | null; error: string; model: Model | undefined; now: string | null; close: () => void }) {
@@ -80,23 +81,23 @@ function ModelMenu({ value, using, effort, usingEffort, onPick, onEffort, list, 
   useEffect(() => () => clearTimeout(wait.current), []);
   // A mouse that only passes by on its way to the other panel does not switch it.
   const near = (to: typeof open) => ({ onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') { clearTimeout(wait.current); wait.current = window.setTimeout(() => setOpen(to), 160); } }, onPointerLeave: () => clearTimeout(wait.current) });
-  const row = (m: Model | null, n?: number) => { const on = m ? (value ? value === m.id : model === m) : !value; return <li key={m?.id ?? ''} {...(n ? near(null) : {})}><Row on={on} name={m?.name ?? 'ตามที่ตั้งใน CLI'} title={m?.about} tag={m && !value && on ? 'ตาม CLI' : ''} n={n} pick={() => take(m?.id ?? null)} /></li>; };
+  const row = (m: Model | null, n?: number) => { const on = m ? (value ? value === m.id : model === m) : !value; return <li key={m?.id ?? ''} {...(n ? near(null) : {})}><Row on={on} name={m?.name ?? tr('As set in the CLI', 'ตามที่ตั้งใน CLI')} title={m?.about} tag={m && !value && on ? tr('As the CLI', 'ตาม CLI') : ''} n={n} pick={() => take(m?.id ?? null)} /></li>; };
   const opens = (what: 'effort' | 'older', name: string, says: string) => <button type="button" data-opens={what} aria-expanded={open === what} aria-haspopup="true" {...near(what)} onClick={() => { clearTimeout(wait.current); setOpen(open === what && !matchMedia('(hover: hover)').matches ? null : what); }}><span>{name}</span><small>{says}</small><ChevronRight aria-hidden="true" className="chev" /></button>;
-  if (!list) return <p className={error ? 'bad' : 'muted'} role="status">{error || 'กำลังถามจาก CLI'}</p>;
+  if (!list) return <p className={error ? 'bad' : 'muted'} role="status">{error || tr('Asking the CLI', 'กำลังถามจาก CLI')}</p>;
   return (
     <div className="modelmenu" ref={box}>
       <ul>{top.map((m, i) => row(m, i + 1))}</ul>
-      {all.length > 0 && <><hr />{opens('effort', 'Effort', now ? level(now) : 'ตาม CLI')}</>}
-      {older.length > 0 && <><hr />{opens('older', 'รุ่นก่อนหน้า', '')}</>}
+      {all.length > 0 && <><hr />{opens('effort', 'Effort', now ? level(now) : tr('As the CLI', 'ตาม CLI'))}</>}
+      {older.length > 0 && <><hr />{opens('older', tr('Earlier models', 'รุ่นก่อนหน้า'), '')}</>}
       {open === 'effort' && <Fly key="effort" name="Effort" back={() => setOpen(null)}>
-        <p>ยิ่งสูงยิ่งละเอียด แต่ช้าลงและใช้โควตาเร็วขึ้น</p>
+        <p>{tr('Higher is more careful, but slower and uses the quota faster', 'ยิ่งสูงยิ่งละเอียด แต่ช้าลงและใช้โควตาเร็วขึ้น')}</p>
         <ul>
-          {ownEffort && !(now && !effort) && <li><Row on={!effort} name="ตามที่ตั้งใน CLI" pick={() => think(null)} /></li>}
-          {all.map((e) => <li key={e.id}><Row on={now === e.id} name={level(e.id)} title={HARD[e.id] ?? e.about} tag={now === e.id && !effort ? 'ตาม CLI' : ''} warn={COSTLY.includes(e.id) ? 'ใช้โควตามาก' : ''} pick={() => think(e.id)} /></li>)}
+          {ownEffort && !(now && !effort) && <li><Row on={!effort} name={tr('As set in the CLI', 'ตามที่ตั้งใน CLI')} pick={() => think(null)} /></li>}
+          {all.map((e) => <li key={e.id}><Row on={now === e.id} name={level(e.id)} title={HARD[e.id] ?? e.about} tag={now === e.id && !effort ? tr('As the CLI', 'ตาม CLI') : ''} warn={COSTLY.includes(e.id) ? tr('uses a lot of quota', 'ใช้โควตามาก') : ''} pick={() => think(e.id)} /></li>)}
         </ul>
-        {effort && usingEffort && usingEffort !== effort && <p className="bad">CLI ยังใช้ {level(usingEffort)} เพราะค่าที่ตั้งไว้ในเครื่องหรือโมเดลนี้ไม่ให้เปลี่ยน</p>}
+        {effort && usingEffort && usingEffort !== effort && <p className="bad">{tr('The CLI still uses ', 'CLI ยังใช้ ')}{level(usingEffort)}{tr(', because of a setting on this computer or because this model does not let it change', ' เพราะค่าที่ตั้งไว้ในเครื่องหรือโมเดลนี้ไม่ให้เปลี่ยน')}</p>}
       </Fly>}
-      {open === 'older' && <Fly key="older" name="รุ่นก่อนหน้า" back={() => setOpen(null)}><ul>{older.map((m) => row(m))}</ul></Fly>}
+      {open === 'older' && <Fly key="older" name={tr('Earlier models', 'รุ่นก่อนหน้า')} back={() => setOpen(null)}><ul>{older.map((m) => row(m))}</ul></Fly>}
     </div>
   );
 }

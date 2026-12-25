@@ -1,6 +1,8 @@
 //! Messages from one session to another. Each has an id and is a task of its own here, apart from the call that
 //! sent it. So when that call is cut off the message goes on, its sender can ask what became of it, and sending
 //! it again does not make a second one.
+use crate::lang::tr;
+use crate::say;
 use super::{AskArgs, Bridge, Caller, KEPT, new_id, now};
 use crate::accounts;
 use crate::error::{Stopped, user};
@@ -68,9 +70,9 @@ impl Bridge {
     /// What the person typed on Interline's page for a session that is open elsewhere. It stays on the page until that
     /// session has read it: one that asks permission or hangs takes a message in and does not look at it.
     pub async fn say(self: &Arc<Self>, to: &str, text: &str) -> Result<()> {
-        let n = self.sessions().into_iter().find(|n| n.id == to).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?;
+        let n = self.sessions().into_iter().find(|n| n.id == to).ok_or_else(|| user(tr("This session is closed", "session นี้ปิดไปแล้ว")))?;
         let text = text.trim();
-        if text.is_empty() { return Err(user("ยังไม่มีข้อความ")); }
+        if text.is_empty() { return Err(user(tr("There is no message yet", "ยังไม่มีข้อความ"))); }
         let (id, account) = (new_id(), accounts::full(&n.account)?);
         let (whole, mark) = if n.agent == Agent::Claude { (letters::own(&id, text), mark(&id)) } else { (text.into(), serde_json::to_string(text)?.trim_matches('"').to_string()) };
         let at = outside::end_of(&account, to, &n.folder);
@@ -123,7 +125,7 @@ impl Bridge {
         let mut all = self.unsent.lock().unwrap();
         let before = all.clone();
         f(&mut all);
-        if *all != before && let Err(e) = serde_json::to_string(&*all).map_err(Into::into).and_then(|t| write_atomic(&at("letters.json"), &t)) { eprintln!("บันทึกข้อความในคิวไม่ได้: {e}"); }
+        if *all != before && let Err(e) = serde_json::to_string(&*all).map_err(Into::into).and_then(|t| write_atomic(&at("letters.json"), &t)) { eprintln!("{}", say!("Could not save the messages in the queue: {e}", "บันทึกข้อความในคิวไม่ได้: {e}")); }
     }
     fn end(&self, id: &str, r: &Result<String>) {
         self.change(id, |x| {
@@ -246,9 +248,9 @@ impl Bridge {
     fn doing(&self, id: &str, s: &str) { if self.message(id).is_some_and(|a| a.activity != s) { self.change(id, |a| s.clone_into(&mut a.activity)); } }
     async fn hear(self: &Arc<Self>, id: &str, a: &Account, native: &str, folder: &str, at: u64) -> Result<String> {
         outside::listen(a, native, folder, &mark(id), at, |n| match n {
-            News::Lined => { self.arrived(id, Got::Handed); self.doing(id, "อยู่ในคิวของ session นั้น ยังไม่อ่าน"); }
-            News::Read => { self.arrived(id, Got::Yes); self.doing(id, "กำลังทำงานใน session นั้น"); }
-            News::Quiet(long) => self.doing(id, if long { "session นั้นยังไม่ว่าง หรือรอคุณอนุญาตให้รับข้อความ" } else { "ส่งแล้ว รอ session นั้นอ่าน" }),
+            News::Lined => { self.arrived(id, Got::Handed); self.doing(id, tr("In that session's queue, not read yet", "อยู่ในคิวของ session นั้น ยังไม่อ่าน")); }
+            News::Read => { self.arrived(id, Got::Yes); self.doing(id, tr("At work in that session", "กำลังทำงานใน session นั้น")); }
+            News::Quiet(long) => self.doing(id, if long { tr("That session is busy, or waits for you to let the message in", "session นั้นยังไม่ว่าง หรือรอคุณอนุญาตให้รับข้อความ") } else { tr("Sent. Waiting for that session to read it", "ส่งแล้ว รอ session นั้นอ่าน") }),
         }).await
     }
 

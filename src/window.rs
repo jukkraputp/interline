@@ -1,5 +1,7 @@
 //! The app's window, menu and place in the Dock. Closing the window lets go of the page, and with it
 //! most of the memory. Sessions and remotes go on until the app is quit, and the menu bar says how they are.
+use crate::lang::tr;
+use crate::say;
 use crate::glance::Glance;
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use std::process::Command;
@@ -18,7 +20,7 @@ use wry::{NewWindowResponse, WebView, WebViewBuilder};
 enum Ask { Menu(String), Title(String), Glance(Glance), EngineGone }
 
 /// A plain message, for when there is no window to put it in.
-pub fn say(title: &str, text: &str) { dialog(title, text, "ปิด", None); }
+pub fn say(title: &str, text: &str) { dialog(title, text, tr("Close", "ปิด"), None); }
 /// Whether the person pressed `yes`. The words go in as arguments, so nothing in them is run.
 fn dialog(title: &str, text: &str, yes: &str, no: Option<&str>) -> bool {
     let buttons = if no.is_some() { "{item 4 of argv, item 3 of argv}" } else { "{item 3 of argv}" };
@@ -48,17 +50,17 @@ fn menu() -> Result<Menu, Box<dyn std::error::Error>> {
     let menu = Menu::new();
     menu.append_items(&[
         &Submenu::with_items("Interline", true, &[
-            &MenuItem::with_id("app", "เกี่ยวกับและอัปเดต", true, None), &line(),
-            &MenuItem::with_id("projects", "ตั้งค่า…", true, key("CmdOrCtrl+,")), &line(),
-            &PredefinedMenuItem::hide(Some("ซ่อน Interline")), &PredefinedMenuItem::hide_others(Some("ซ่อนแอพอื่น")), &PredefinedMenuItem::show_all(Some("แสดงทั้งหมด")), &line(),
-            &MenuItem::with_id("quit", "ออกจาก Interline", true, key("CmdOrCtrl+Q")),
+            &MenuItem::with_id("app", tr("About and updates", "เกี่ยวกับและอัปเดต"), true, None), &line(),
+            &MenuItem::with_id("projects", tr("Settings…", "ตั้งค่า…"), true, key("CmdOrCtrl+,")), &line(),
+            &PredefinedMenuItem::hide(Some(tr("Hide Interline", "ซ่อน Interline"))), &PredefinedMenuItem::hide_others(Some(tr("Hide Others", "ซ่อนแอพอื่น"))), &PredefinedMenuItem::show_all(Some(tr("Show All", "แสดงทั้งหมด"))), &line(),
+            &MenuItem::with_id("quit", tr("Quit Interline", "ออกจาก Interline"), true, key("CmdOrCtrl+Q")),
         ])?,
-        &Submenu::with_items("ไฟล์", true, &[&MenuItem::with_id("home", "session ใหม่", true, key("CmdOrCtrl+N")), &line(), &PredefinedMenuItem::close_window(Some("ปิดหน้าต่าง"))])?,
-        &Submenu::with_items("แก้ไข", true, &[
-            &PredefinedMenuItem::undo(Some("เลิกทำ")), &PredefinedMenuItem::redo(Some("ทำซ้ำ")), &line(),
-            &PredefinedMenuItem::cut(Some("ตัด")), &PredefinedMenuItem::copy(Some("คัดลอก")), &PredefinedMenuItem::paste(Some("วาง")), &PredefinedMenuItem::select_all(Some("เลือกทั้งหมด")),
+        &Submenu::with_items(tr("File", "ไฟล์"), true, &[&MenuItem::with_id("home", tr("New Session", "session ใหม่"), true, key("CmdOrCtrl+N")), &line(), &PredefinedMenuItem::close_window(Some(tr("Close Window", "ปิดหน้าต่าง")))])?,
+        &Submenu::with_items(tr("Edit", "แก้ไข"), true, &[
+            &PredefinedMenuItem::undo(Some(tr("Undo", "เลิกทำ"))), &PredefinedMenuItem::redo(Some(tr("Redo", "ทำซ้ำ"))), &line(),
+            &PredefinedMenuItem::cut(Some(tr("Cut", "ตัด"))), &PredefinedMenuItem::copy(Some(tr("Copy", "คัดลอก"))), &PredefinedMenuItem::paste(Some(tr("Paste", "วาง"))), &PredefinedMenuItem::select_all(Some(tr("Select All", "เลือกทั้งหมด"))),
         ])?,
-        &Submenu::with_items("หน้าต่าง", true, &[&PredefinedMenuItem::minimize(Some("ย่อ")), &PredefinedMenuItem::fullscreen(Some("เต็มจอ"))])?,
+        &Submenu::with_items(tr("Window", "หน้าต่าง"), true, &[&PredefinedMenuItem::minimize(Some(tr("Minimize", "ย่อ"))), &PredefinedMenuItem::fullscreen(Some(tr("Enter Full Screen", "เต็มจอ")))])?,
     ])?;
     Ok(menu)
 }
@@ -74,10 +76,10 @@ fn bar_menu(g: &Glance) -> Result<Menu, Box<dyn std::error::Error>> {
     menu.append_items(&[&MenuItem::new(g.head(), false, None), &line()])?;
     // A single & would mark a shortcut key.
     for r in &g.rows { menu.append(&MenuItem::with_id(format!("s/{}", r.id), r.text.replace('&', "&&"), true, None))?; }
-    if g.more() > 0 { menu.append(&MenuItem::with_id("home", format!("อีก {} session", g.more()), true, None))?; }
+    if g.more() > 0 { menu.append(&MenuItem::with_id("home", say!("{} more sessions", "อีก {} session", g.more()), true, None))?; }
     if !g.rows.is_empty() { menu.append(&line())?; }
-    if let Some(v) = &g.newer { menu.append(&MenuItem::with_id("app", format!("มีเวอร์ชัน {v}"), true, None))?; }
-    menu.append_items(&[&MenuItem::with_id("show", "เปิด Interline", true, None), &MenuItem::with_id("home", "session ใหม่", true, None), &line(), &MenuItem::with_id("quit", "ออกจาก Interline", true, None)])?;
+    if let Some(v) = &g.newer { menu.append(&MenuItem::with_id("app", say!("Version {v} is out", "มีเวอร์ชัน {v}"), true, None))?; }
+    menu.append_items(&[&MenuItem::with_id("show", tr("Open Interline", "เปิด Interline"), true, None), &MenuItem::with_id("home", tr("New Session", "session ใหม่"), true, None), &line(), &MenuItem::with_id("quit", tr("Quit Interline", "ออกจาก Interline"), true, None)])?;
     Ok(menu)
 }
 /// The number beside the mark is how many wait for the person.
@@ -120,7 +122,7 @@ pub fn open(url: String, engine: Option<JoinHandle<anyhow::Result<()>>>, leave: 
             std::thread::sleep(Duration::from_secs(2));
         }
     });
-    let menu = menu().map_err(|e| eprintln!("{e}")).ok();
+    let (mut menu, mut spoken) = (menu().map_err(|e| eprintln!("{e}")).ok(), crate::lang::thai());
     let mut shown: Shown = None;
     let mut bar: Option<TrayIcon> = None;
     events.run(move |event, target, flow| {
@@ -129,9 +131,14 @@ pub fn open(url: String, engine: Option<JoinHandle<anyhow::Result<()>>>, leave: 
             Event::NewEvents(StartCause::Init) => { if let Some(m) = &menu { m.init_for_nsapp(); } shown = show(target, &url, &proxy); }
             Event::Reopen { .. } => match &shown { Some((w, _)) => { w.set_minimized(false); w.set_focus(); } None => shown = show(target, &url, &proxy) },
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => shown = None,
-            // The page's title starts with how many sessions wait: "(2) รอคุณ - Interline".
+            // The page's title starts with how many sessions wait: "(2) Waiting for you - Interline".
             Event::UserEvent(Ask::Title(t)) => target.set_badge_label(t.strip_prefix('(').and_then(|t| t.split_once(')')).map(|(n, _)| n.to_string())),
             Event::UserEvent(Ask::Glance(g)) => {
+                if g.thai != spoken {
+                    spoken = g.thai;
+                    crate::lang::set(spoken);
+                    if let Ok(m) = self::menu() { m.init_for_nsapp(); menu = Some(m); }
+                }
                 if let Err(e) = set_bar(&mut bar, &g) { eprintln!("menu bar: {e}"); }
                 // Without a window there is no title to go by.
                 if shown.is_none() { target.set_badge_label((g.waiting > 0).then(|| g.waiting.to_string())); }
@@ -139,7 +146,7 @@ pub fn open(url: String, engine: Option<JoinHandle<anyhow::Result<()>>>, leave: 
             Event::UserEvent(Ask::Menu(id)) if id == "show" => match &shown { Some((w, _)) => { w.set_minimized(false); w.set_focus(); } None => shown = show(target, &url, &proxy) },
             Event::UserEvent(Ask::Menu(id)) if id == "quit" => {
                 let busy = if mine { crate::app::busy(&url) } else { 0 };
-                if busy == 0 || dialog("ออกจาก Interline", &format!("มี {busy} งานกำลังทำอยู่ ถ้าออกตอนนี้งานจะหยุด บทสนทนายังอยู่และทำต่อได้"), "ออก", Some("ไม่ออก")) { *flow = ControlFlow::Exit; }
+                if busy == 0 || dialog(tr("Quit Interline", "ออกจาก Interline"), &say!("{busy} at work. Quitting now stops them. The conversations are kept and can go on", "มี {busy} งานกำลังทำอยู่ ถ้าออกตอนนี้งานจะหยุด บทสนทนายังอยู่และทำต่อได้"), tr("Quit", "ออก"), Some(tr("Do not quit", "ไม่ออก"))) { *flow = ControlFlow::Exit; }
             }
             Event::UserEvent(Ask::Menu(id)) => {
                 if shown.is_none() { shown = show(target, &url, &proxy); }

@@ -1,4 +1,6 @@
 //! A Codex session held through `codex app-server`.
+use crate::lang::tr;
+use crate::say;
 use super::{Answer, Change, Driver, history};
 use crate::accounts::{bin, env_for};
 use crate::agents::{Say, unwrap_shell};
@@ -106,7 +108,7 @@ impl Codex {
         self.last_error.clear();
         let fresh = self.fresh.clone();
         self.ask(say, Sent::Anew(items), "thread/start", &fresh);
-        vec![Change::Item(Item::note(&new_id(), "บัญชีที่ล็อกอินอยู่ตอนนี้เปิดบันทึกการคิดของบัญชีเดิมไม่ได้ จึงพาบทสนทนามาทำต่อใน session ใหม่ของ Codex"))]
+        vec![Change::Item(Item::note(&new_id(), tr("The account signed in now cannot open what the earlier account thought, so the conversation goes on in a new Codex session", "บัญชีที่ล็อกอินอยู่ตอนนี้เปิดบันทึกการคิดของบัญชีเดิมไม่ได้ จึงพาบทสนทนามาทำต่อใน session ใหม่ของ Codex")))]
     }
     /// Asks what the person may say next, once there is something to go on from.
     /// Asks for a name first where there is none, and then for what may come next.
@@ -138,7 +140,7 @@ impl Codex {
                 if let Some(e) = failed {
                     // The person put it away in Codex, and now goes on with it here.
                     if e.contains("is archived") && !std::mem::replace(&mut self.fetched, true) { let p = json!({ "threadId": self.open.1["threadId"] }); self.ask(say, Sent::Fetched, "thread/unarchive", &p); return vec![]; }
-                    return vec![Change::Done(Some(if e.contains("active writer") { "session นี้เปิดอยู่ใน Codex ที่อื่นด้วย ปิดตรงนั้นก่อน แล้วสั่งต่อที่นี่ได้เลย".into() } else { e }))];
+                    return vec![Change::Done(Some(if e.contains("active writer") { tr("This session is also open in Codex somewhere else. Close it there, then go on here", "session นี้เปิดอยู่ใน Codex ที่อื่นด้วย ปิดตรงนั้นก่อน แล้วสั่งต่อที่นี่ได้เลย").into() } else { e }))];
                 }
                 let t = text(&m["result"]["thread"]["id"]);
                 self.thread = Some(t.clone());
@@ -152,7 +154,7 @@ impl Codex {
                 if let Some(e) = failed { return vec![Change::Done(Some(e))]; }
                 let (method, p) = self.open.clone();
                 self.ask(say, Sent::Thread, method, &p);
-                vec![Change::Item(Item::note(&new_id(), "session นี้ถูก archive ไว้ใน Codex เอากลับมาแล้วเพราะคุณสั่งต่อ"))]
+                vec![Change::Item(Item::note(&new_id(), tr("This session was archived in Codex. It is back because you went on with it", "session นี้ถูก archive ไว้ใน Codex เอากลับมาแล้วเพราะคุณสั่งต่อ")))]
             }
             Some(Sent::Anew(items)) => {
                 if let Some(e) = failed { return vec![Change::Done(Some(e))]; }
@@ -163,7 +165,7 @@ impl Codex {
             Some(Sent::Carried(t)) => {
                 self.thread = Some(t);
                 self.go(say);
-                failed.map(|e| Change::Item(Item::note(&new_id(), &format!("พาบทสนทนาเดิมมาไม่ได้ Codex จึงจำเรื่องก่อนหน้านี้ไม่ได้: {e}")))).into_iter().collect()
+                failed.map(|e| Change::Item(Item::note(&new_id(), &say!("The earlier conversation could not be brought along, so Codex does not remember what came before: {e}", "พาบทสนทนาเดิมมาไม่ได้ Codex จึงจำเรื่องก่อนหน้านี้ไม่ได้: {e}")))).into_iter().collect()
             }
             Some(Sent::Name) => {
                 // One that was called off, because the person went on or gave a name, is of no use any more.
@@ -228,7 +230,7 @@ impl Codex {
             ("turn/completed", _) => { self.turns.remove(thread); j.end(match p["turn"]["status"].as_str() { Some("failed") => JobState::Failed, Some("interrupted") => JobState::Stopped, _ => JobState::Done }); }
             ("item/started", "commandExecution") => j.step(crate::proc::headline(&unwrap_shell(&text(&i["command"])), 160)),
             ("item/started", "mcpToolCall") => j.step(format!("{} {}", text(&i["server"]), text(&i["tool"]))),
-            ("item/completed", "fileChange") => j.step(format!("แก้ {}", paths(i, &self.folder))),
+            ("item/completed", "fileChange") => j.step(say!("Edit {}", "แก้ {}", paths(i, &self.folder))),
             ("item/completed", "agentMessage") => j.result = crate::proc::clip(&text(&i["text"]), 12_000),
             ("thread/tokenUsage/updated", _) => j.tokens = p["tokenUsage"]["total"]["totalTokens"].as_u64().unwrap_or(j.tokens),
             _ => return vec![],
@@ -239,7 +241,7 @@ impl Codex {
         let id = text(&i["id"]);
         let step = |tool: &str, title: String, detail: String| Item { detail, ..Item::step(&id, tool, &title) };
         let begun = match i["type"].as_str().unwrap_or_default() {
-            "enteredReviewMode" if !ended => { self.reviewing = true; return vec![Change::Item(Item::note(&id, "กำลังรีวิวสิ่งที่แก้"))]; }
+            "enteredReviewMode" if !ended => { self.reviewing = true; return vec![Change::Item(Item::note(&id, tr("Reviewing the changes", "กำลังรีวิวสิ่งที่แก้")))]; }
             "exitedReviewMode" if ended => { self.reviewing = false; return vec![]; }
             // The reviewer's instructions and its raw findings. The review itself comes once it is over.
             "userMessage" | "agentMessage" if self.reviewing => return vec![],
@@ -254,8 +256,8 @@ impl Codex {
             "mcpToolCall" => step("tool", format!("{} {}", text(&i["server"]), text(&i["tool"])), super::history::arguments(&i["arguments"])),
             "imageGeneration" => Item { media: i["savedPath"].as_str().map(String::from).into_iter().collect(), ..step("image", text(&i["revisedPrompt"]), String::new()) },
             "imageView" => { let p = text(&i["path"]); Item { media: vec![p.clone()], ..step("read", p, String::new()) } }
-            "webSearch" => step("tool", format!("ค้นเว็บ {}", text(&i["query"])), String::new()),
-            "contextCompaction" if ended => return vec![Change::Item(Item::note(&id, "ย่อบทสนทนาก่อนหน้าแล้ว เพื่อให้มีที่ทำงานต่อ"))],
+            "webSearch" => step("tool", say!("Searching the web for {}", "ค้นเว็บ {}", text(&i["query"])), String::new()),
+            "contextCompaction" if ended => return vec![Change::Item(Item::note(&id, tr("The earlier conversation was shortened to make room for more work", "ย่อบทสนทนาก่อนหน้าแล้ว เพื่อให้มีที่ทำงานต่อ")))],
             _ => return vec![],
         };
         if !ended { return vec![Change::Item(begun)]; }
@@ -271,11 +273,11 @@ impl Codex {
         let (method, p) = (text(&m["method"]), &m["params"]);
         let id = m["id"].to_string();
         let mut q = Pending { id: id.clone(), kind: PendingKind::Tool, title: String::new(), detail: String::new(), why: text(&p["reason"]), always: None, questions: vec![] };
-        if p["threadId"].as_str().is_some_and(|t| Some(t) != self.thread.as_deref()) { q.why = format!("sub-agent ขอ {}", q.why).trim().into(); }
+        if p["threadId"].as_str().is_some_and(|t| Some(t) != self.thread.as_deref()) { q.why = say!("A sub-agent asks {}", "sub-agent ขอ {}", q.why).trim().into(); }
         match method.as_str() {
-            "item/commandExecution/requestApproval" => { q.kind = PendingKind::Command; q.title = unwrap_shell(&text(&p["command"])); q.always = Some("คำสั่งแบบเดียวกัน".into()); }
-            "item/fileChange/requestApproval" => { q.kind = PendingKind::Edit; q.title = "แก้ไฟล์".into(); q.detail = p["itemId"].as_str().and_then(|i| self.asked.get(i)).map(|(_, _, d)| text(d)).unwrap_or_default(); q.always = Some("ไฟล์ชุดนี้".into()); }
-            "item/permissions/requestApproval" => { q.title = "ขอสิทธิ์เพิ่ม".into(); q.detail = super::history::arguments(&p["permissions"]); }
+            "item/commandExecution/requestApproval" => { q.kind = PendingKind::Command; q.title = unwrap_shell(&text(&p["command"])); q.always = Some(tr("commands like this one", "คำสั่งแบบเดียวกัน").into()); }
+            "item/fileChange/requestApproval" => { q.kind = PendingKind::Edit; q.title = tr("files", "แก้ไฟล์").into(); q.detail = p["itemId"].as_str().and_then(|i| self.asked.get(i)).map(|(_, _, d)| text(d)).unwrap_or_default(); q.always = Some(tr("these files", "ไฟล์ชุดนี้").into()); }
+            "item/permissions/requestApproval" => { q.title = tr("more access", "ขอสิทธิ์เพิ่ม").into(); q.detail = super::history::arguments(&p["permissions"]); }
             "item/tool/requestUserInput" => {
                 q.kind = PendingKind::Question;
                 q.questions = p["questions"].as_array().into_iter().flatten().map(|x| Question { id: text(&x["id"]), head: text(&x["header"]), text: text(&x["question"]), many: false, secret: x["isSecret"] == true, options: x["options"].as_array().into_iter().flatten().map(|o| Choice { label: text(&o["label"]), about: text(&o["description"]), preview: String::new() }).collect() }).collect();
@@ -338,7 +340,7 @@ impl Driver for Codex {
             (Some("item/completed"), _) => { self.asked.remove(p["item"]["id"].as_str().unwrap_or("")); let mut c = self.beside(&p["item"], true); c.extend(self.item(&p["item"], true)); c }
             (Some("item/agentMessage/delta"), _) => vec![Change::Words(text(&p["delta"]))],
             (Some("serverRequest/resolved"), _) => { let id = p["requestId"].to_string(); self.asked.remove(&id); vec![Change::Unask(id)] }
-            (Some("item/autoApprovalReview/completed"), _) if p["review"]["status"] != "approved" => vec![Change::Item(Item::note(&new_id(), &if p["review"]["status"] == "denied" { format!("ตัวตรวจของ Codex ไม่ให้ทำ {}", text(&p["review"]["rationale"])) } else { "ตัวตรวจของ Codex ไม่ตอบ จึงไม่ได้ทำ".into() }))],
+            (Some("item/autoApprovalReview/completed"), _) if p["review"]["status"] != "approved" => vec![Change::Item(Item::note(&new_id(), &if p["review"]["status"] == "denied" { say!("Codex's reviewer did not allow it. {}", "ตัวตรวจของ Codex ไม่ให้ทำ {}", text(&p["review"]["rationale"])) } else { tr("Codex's reviewer did not answer, so it was not done", "ตัวตรวจของ Codex ไม่ตอบ จึงไม่ได้ทำ").into() }))],
             (Some("thread/name/updated"), _) => p["threadName"].as_str().map(|n| Change::Title(n.into())).into_iter().collect(),
             (Some("guardianWarning"), _) => vec![Change::Item(Item::note(&new_id(), &text(&p["message"])))],
             (Some("error"), _) if p["willRetry"] == true => vec![Change::Snag(format!("{} {}", text(&p["error"]["message"]), text(&p["error"]["additionalDetails"])))],
@@ -354,7 +356,7 @@ impl Driver for Codex {
                 self.reviewing = false;
                 self.turn = None;
                 let t = &p["turn"];
-                let why = (t["status"] == "failed").then(|| [text(&t["error"]["message"]), std::mem::take(&mut self.last_error), "Codex หยุดกลางทาง".into()].into_iter().find(|s| !s.is_empty()).unwrap_or_default());
+                let why = (t["status"] == "failed").then(|| [text(&t["error"]["message"]), std::mem::take(&mut self.last_error), tr("Codex stopped midway", "Codex หยุดกลางทาง").into()].into_iter().find(|s| !s.is_empty()).unwrap_or_default());
                 if !self.carried && why.as_deref().is_some_and(sealed) { let mut c = self.left_running(); c.extend(self.carry_over(say)); return c; }
                 let more = !self.queue.is_empty();
                 self.go(say);

@@ -1,9 +1,9 @@
-name: แข่ง
-description: เริ่มจาก Claude ตีโจทย์ แล้วให้ Claude กับ Codex ทำแยกกันคนละ branch คุณเลือก
-manual: true                 # ใช้เมื่อคุณเรียกชื่อเท่านั้น session จะไม่เลือกเอง
+name: Race
+description: Claude frames the task, then Claude and Codex each do it on a branch of their own, and you pick
+manual: true                 # Only when you name it. Sessions do not pick it by themselves
 steps:
   - id: frame
-    title: ตีโจทย์
+    title: Frame the task
     kind: agent
     agent: claude
     access: read
@@ -11,7 +11,7 @@ steps:
       Read the code this task touches. State what a correct result must do and which constraints apply.
       Do not prescribe an approach: the workers compete on that.
   - id: code
-    title: แข่งกันเขียน
+    title: Race to write it
     kind: race
     inputs: [frame]
     prompt: Do the task.
@@ -19,6 +19,6 @@ steps:
       - agent: claude
       - agent: codex
   - id: test
-    title: เทสต์
+    title: Test
     kind: shell
     run: "{{project.test}}"

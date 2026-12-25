@@ -3,18 +3,19 @@ import { Folder, Inline, Mentioned, Place } from './Files.tsx';
 import { bare, likely } from './paths.ts';
 import { Suspense, lazy, useContext, useEffect, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import type { Agent } from './types.ts';
+import { LOCALE, tr } from './tr.ts';
 
 export function ago(t: number): string {
   const m = Math.floor((Date.now() - t) / 60000);
-  if (m < 1) return 'เมื่อกี้';
-  if (m < 60) return `${m} นาทีก่อน`;
-  if (m < 1440) return `${Math.floor(m / 60)} ชม.ก่อน`;
-  return new Date(t).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+  if (m < 1) return tr('just now', 'เมื่อกี้');
+  if (m < 60) return tr(`${m} min ago`, `${m} นาทีก่อน`);
+  if (m < 1440) return tr(`${Math.floor(m / 60)} h ago`, `${Math.floor(m / 60)} ชม.ก่อน`);
+  return new Date(t).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' });
 }
 export function took(from: number, to: number): string {
   const n = Math.round((to - from) / 1000);
-  if (n < 1) return 'ไม่ถึง 1 วิ';
-  return n < 60 ? `${n} วิ` : `${Math.floor(n / 60)} นาที ${n % 60} วิ`;
+  if (n < 1) return tr('under 1 s', 'ไม่ถึง 1 วิ');
+  return n < 60 ? tr(`${n} s`, `${n} วิ`) : tr(`${Math.floor(n / 60)} min ${n % 60} s`, `${Math.floor(n / 60)} นาที ${n % 60} วิ`);
 }
 export const cliName = (a: Agent) => ({ claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' })[a];
 /** Holds sessions of its own, and not only helps. */
@@ -128,7 +129,7 @@ export function Markdown({ text, files }: { text: string; /** It is finished, so
       const head = cells(l), end = cells(src[++i]!).map((c) => c.endsWith(':') && !c.startsWith(':')), rows: string[][] = [];
       while (src[i + 1]?.includes('|')) rows.push(cells(src[++i]!));
       const side = (k: number) => (end[k] ? { textAlign: 'end' as const } : undefined);
-      out.push(<div key={i} className="scroll" tabIndex={0} role="group" aria-label="ตาราง"><table><thead><tr>{head.map((c, k) => <th key={k} style={side(k)}>{inline(c)}</th>)}</tr></thead><tbody>{rows.map((r, n) => <tr key={n}>{head.map((_, k) => <td key={k} style={side(k)}>{inline(r[k] ?? '')}</td>)}</tr>)}</tbody></table></div>);
+      out.push(<div key={i} className="scroll" tabIndex={0} role="group" aria-label={tr('Table', 'ตาราง')}><table><thead><tr>{head.map((c, k) => <th key={k} style={side(k)}>{inline(c)}</th>)}</tr></thead><tbody>{rows.map((r, n) => <tr key={n}>{head.map((_, k) => <td key={k} style={side(k)}>{inline(r[k] ?? '')}</td>)}</tr>)}</tbody></table></div>);
     } else if (/^#{1,4}\s/.test(l)) out.push(<h4 key={i}>{inline(l.replace(/^#+\s/, ''))}</h4>);
     else if (/^\s*([-*]|\d+[.)])\s/.test(l)) {
       const m = /^(\s*)([-*]|\d+[.)])\s+(.*)$/.exec(l);

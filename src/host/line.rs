@@ -1,4 +1,5 @@
 //! Asks a CLI something over its own protocol, without a session coming of it.
+use crate::say;
 use crate::accounts::{bin, env_for};
 use crate::error::user;
 use crate::paths::HOME;
@@ -63,7 +64,7 @@ pub async fn within<T>(a: &Account, place: &Path, servers: bool, limit: Duration
         Agent::Codex => { c.arg("app-server"); }
         Agent::Agy => { c.arg("acp"); }
     }
-    let mut child = c.stderr(Stdio::null()).spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", a.agent.id())) } else { e.into() })?;
+    let mut child = c.stderr(Stdio::null()).spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {} ในเครื่อง", a.agent.id())) } else { e.into() })?;
     let (input, out) = (child.stdin.take().context("stdin")?, BufReader::new(child.stdout.take().context("stdout")?).lines());
     let mut line = Line { agent: a.agent, child, input, out, asked: 0, hello: Value::Null, heard: vec![] };
     let got = tokio::time::timeout(limit, async {
@@ -76,5 +77,5 @@ pub async fn within<T>(a: &Account, place: &Path, servers: bool, limit: Duration
         work(&mut line).await
     }).await;
     proc::stop(&mut line.child).await;
-    got.unwrap_or_else(|_| Err(user(format!("{} ไม่ตอบภายใน {} วินาที", a.agent.name(), limit.as_secs()))))
+    got.unwrap_or_else(|_| Err(user(say!("{} did not answer within {} seconds", "{} ไม่ตอบภายใน {} วินาที", a.agent.name(), limit.as_secs()))))
 }

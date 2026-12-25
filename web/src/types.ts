@@ -158,7 +158,7 @@ export interface Item { id: string; at: number; kind: 'user' | 'text' | 'step' |
 export interface Remote { agent: Agent; account: string; path?: string | null; spawn: 'same-dir' | 'worktree' }
 export interface RemoteStatus extends Remote { key: string; state: 'starting' | 'on' | 'you' | 'retrying'; detail: string; url: string | null; need: 'terminal' | 'account' | 'update' | null }
 export interface Habit { accounts: Partial<Record<Agent, string>>; helpers: string[] | null }
-export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean; hideSessions: boolean; skipUpdates: boolean; skipSuggestions: boolean; goOn: boolean; hideBar: boolean }
+export interface Settings { accounts: Partial<Record<Agent, string>>; keepAwake: boolean; hideSessions: boolean; skipUpdates: boolean; skipSuggestions: boolean; goOn: boolean; hideBar: boolean; thai: boolean }
 export interface Update { stage: 'idle' | 'checking' | 'building' | 'ready' | 'failed'; latest: string | null; tagged: string | null; checkedAt: number | null; detail: string; blocked: string | null }
 
 /** In MB. Zero means Interline works it out from this computer. */

@@ -1,4 +1,6 @@
 //! The local web server. It listens on this computer only and answers only its own page.
+use crate::lang::tr;
+use crate::say;
 use crate::limits::Limits;
 use crate::bridge::Bridge;
 use crate::errand::{Errands, What};
@@ -50,8 +52,8 @@ impl IntoResponse for Fail {
 type Reply = Result<Json<Value>, Fail>;
 fn ok(v: impl serde::Serialize) -> Reply { Ok(Json(serde_json::to_value(v)?)) }
 fn done() -> Reply { Ok(Json(json!({ "ok": true }))) }
-fn body<T: DeserializeOwned>(b: &Bytes) -> Result<T> { serde_json::from_slice(if b.is_empty() { b"{}" } else { b }).map_err(|e| user(format!("ข้อมูลที่ส่งมาไม่ครบหรือผิดรูปแบบ: {e}"))) }
-fn want<'a>(q: &'a HashMap<String, String>, k: &str) -> Result<&'a str> { q.get(k).map(String::as_str).filter(|s| !s.is_empty()).ok_or_else(|| user(format!("ขาด {k}"))) }
+fn body<T: DeserializeOwned>(b: &Bytes) -> Result<T> { serde_json::from_slice(if b.is_empty() { b"{}" } else { b }).map_err(|e| user(say!("What was sent is incomplete or not written correctly: {e}", "ข้อมูลที่ส่งมาไม่ครบหรือผิดรูปแบบ: {e}"))) }
+fn want<'a>(q: &'a HashMap<String, String>, k: &str) -> Result<&'a str> { q.get(k).map(String::as_str).filter(|s| !s.is_empty()).ok_or_else(|| user(say!("{k} is missing", "ขาด {k}"))) }
 fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 
 #[derive(Deserialize)] struct Text { source: String }
@@ -116,7 +118,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/update/check", post(|State(e): App| async move { e.updates.check().await?; done() }))
         .route("/api/update/install", post(|State(e): App| async move { e.updates.install()?; done() }))
         .route("/api/update/restart", post(|State(e): App| async move {
-            if e.updates.status().stage != Stage::Ready { return Err(user("ยังไม่มีเวอร์ชันใหม่ที่พร้อมใช้").into()); }
+            if e.updates.status().stage != Stage::Ready { return Err(user(tr("No new version is ready yet", "ยังไม่มีเวอร์ชันใหม่ที่พร้อมใช้")).into()); }
             app::start_again();
             done()
         }))
@@ -151,7 +153,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         // What the person types here for a session that is open elsewhere.
         .route("/api/sessions/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let w = body::<Words>(&b)?; e.bridge.say(&id, &named::with(&w.text, &w.files)?).await?; done() }))
         // Brings the window that it is open in to the front.
-        .route("/api/sessions/{id}/show", post(|State(e): App, Seg(id): Seg<String>| async move { let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?; ok(json!({ "exact": crate::front::show(&n).await? })) }))
+        .route("/api/sessions/{id}/show", post(|State(e): App, Seg(id): Seg<String>| async move { let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user(tr("This session is closed", "session นี้ปิดไปแล้ว")))?; ok(json!({ "exact": crate::front::show(&n).await? })) }))
         // Files that a conversation names.
         .route("/api/files/look", post(|State(e): App, b: Bytes| async move { let w: LookUp = body(&b)?; let all = at_work(&e); ok(tokio::task::spawn_blocking(move || w.names.into_iter().take(200).filter_map(|n| named::look(&w.folder, &n, &all).map(|f| (n, f))).collect::<HashMap<_, _>>()).await?) }))
         .route("/api/files/text", get(|State(e): App, Query(q): Q| async move { let (text, cut) = named::read(want(&q, "path")?, &at_work(&e))?; ok(json!({ "text": text, "cut": cut })) }))
@@ -163,7 +165,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/order", put(|State(e): App, b: Bytes| async move { let o = body::<Order>(&b)?; e.bridge.repin(|m| m.arrange(o.list == Where::Pins, &o.ids)); done() }))
         .route("/api/pins/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.pin(&id, body::<Pin>(&b)?.on); done() }))
         .route("/api/sessions/{id}", get(|State(e): App, Seg(id): Seg<String>| async move {
-            let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?;
+            let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user(tr("This session is closed", "session นี้ปิดไปแล้ว")))?;
             let a = accounts::full(&n.account)?;
             ok(json!({ "items": tokio::task::spawn_blocking(move || history::read(&a, &n.id, &n.folder)).await?.unwrap_or_default(), "words": "" }))
         }))
@@ -175,7 +177,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/remotes/retry", post(|State(e): App, b: Bytes| async move { e.remotes.retry(&body::<Key>(&b)?.key); done() }))
         .route("/api/remotes/first", post(|State(e): App, b: Bytes| async move {
             let key = body::<Key>(&b)?.key;
-            let r = e.remotes.list().into_iter().find(|r| r.key == key).ok_or_else(|| user("ไม่พบรีโมตนี้"))?;
+            let r = e.remotes.list().into_iter().find(|r| r.key == key).ok_or_else(|| user(tr("This remote was not found", "ไม่พบรีโมตนี้")))?;
             let line = accounts::own_command(&["remote", &r.remote.account, r.remote.path.as_deref().unwrap_or("")]);
             e.remotes.after_first(key);
             ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line }))
@@ -276,11 +278,11 @@ async fn attach(Query(q): Q, b: axum::body::Body) -> Reply {
         while let Some(p) = parts.next().await {
             let p = p?;
             size += p.len() as u64;
-            if size > named::MOST_ATTACHED { return Err(user("ไฟล์ใหญ่เกิน 500 MB ใส่ path ของไฟล์ในข้อความแทนได้")); }
+            if size > named::MOST_ATTACHED { return Err(user(tr("The file is over 500 MB. You can put its path in the message instead", "ไฟล์ใหญ่เกิน 500 MB ใส่ path ของไฟล์ในข้อความแทนได้"))); }
             f.write_all(&p).await?;
         }
         f.flush().await?;
-        if size == 0 { return Err(user("ไฟล์นี้ว่างเปล่า")); }
+        if size == 0 { return Err(user(tr("This file is empty", "ไฟล์นี้ว่างเปล่า"))); }
         Ok(())
     };
     let r: anyhow::Result<()> = write.await;
@@ -294,9 +296,9 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
     let h = req.headers();
     let get = |k| h.get(k).and_then(|v| v.to_str().ok());
     let ours = |host: &str| host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}");
-    if !get(header::HOST).is_some_and(ours) { return refuse(StatusCode::FORBIDDEN, "host ไม่ถูกต้อง"); }
-    if h.contains_key(header::ORIGIN) && !get(header::ORIGIN).and_then(|o| o.strip_prefix("http://")).is_some_and(ours) { return refuse(StatusCode::FORBIDDEN, "origin ไม่ถูกต้อง"); }
-    if req.method() != Method::GET && !get(header::CONTENT_TYPE).is_some_and(|c| c.starts_with("application/json") || c == "application/octet-stream" && req.uri().path() == ATTACH) { return refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "ต้องส่งเป็น JSON"); }
+    if !get(header::HOST).is_some_and(ours) { return refuse(StatusCode::FORBIDDEN, tr("wrong host", "host ไม่ถูกต้อง")); }
+    if h.contains_key(header::ORIGIN) && !get(header::ORIGIN).and_then(|o| o.strip_prefix("http://")).is_some_and(ours) { return refuse(StatusCode::FORBIDDEN, tr("wrong origin", "origin ไม่ถูกต้อง")); }
+    if req.method() != Method::GET && !get(header::CONTENT_TYPE).is_some_and(|c| c.starts_with("application/json") || c == "application/octet-stream" && req.uri().path() == ATTACH) { return refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, tr("JSON is needed", "ต้องส่งเป็น JSON")); }
     next.run(req).await
 }
 
@@ -336,18 +338,18 @@ fn from_home(p: &str) -> String { p.trim().strip_prefix("~/").map_or_else(|| p.t
 struct NewFolder { parent: String, name: String, #[serde(default)] git: bool }
 async fn new_folder(n: &NewFolder) -> Result<PathBuf> {
     let (parent, name) = (PathBuf::from(from_home(&n.parent)), n.name.trim());
-    if !parent.is_absolute() || !parent.is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", parent.display()))); }
-    if name.is_empty() || name.len() > 200 || name.starts_with('.') || name.contains(|c: char| c == '/' || c == '\\' || c == ':' || c.is_control()) { return Err(user("ชื่อโฟลเดอร์ต้องไม่ว่าง ไม่ขึ้นต้นด้วยจุด และไม่มี / \\ :")); }
+    if !parent.is_absolute() || !parent.is_dir() { return Err(user(say!("The folder {} was not found", "ไม่พบโฟลเดอร์ {}", parent.display()))); }
+    if name.is_empty() || name.len() > 200 || name.starts_with('.') || name.contains(|c: char| c == '/' || c == '\\' || c == ':' || c.is_control()) { return Err(user(tr("A folder's name cannot be empty, start with a dot, or have / \\ : in it", "ชื่อโฟลเดอร์ต้องไม่ว่าง ไม่ขึ้นต้นด้วยจุด และไม่มี / \\ :"))); }
     let path = parent.join(name);
-    if path.exists() { return Err(user(format!("มี {name} อยู่แล้ว เลือกจากรายการได้เลย หรือใช้ชื่ออื่น"))); }
-    std::fs::create_dir(&path).map_err(|e| user(format!("สร้าง {} ไม่ได้: {e}", path.display())))?;
-    if n.git && let Err(e) = git::init(&path).await { let _ = std::fs::remove_dir(&path); return Err(user(format!("เริ่ม git ไม่ได้ จึงยังไม่ได้สร้างโฟลเดอร์: {e}"))); }
+    if path.exists() { return Err(user(say!("{name} is already there. Pick it from the list, or use another name", "มี {name} อยู่แล้ว เลือกจากรายการได้เลย หรือใช้ชื่ออื่น"))); }
+    std::fs::create_dir(&path).map_err(|e| user(say!("Could not make {}: {e}", "สร้าง {} ไม่ได้: {e}", path.display())))?;
+    if n.git && let Err(e) = git::init(&path).await { let _ = std::fs::remove_dir(&path); return Err(user(say!("Could not start git, so the folder was not made: {e}", "เริ่ม git ไม่ได้ จึงยังไม่ได้สร้างโฟลเดอร์: {e}"))); }
     Ok(path)
 }
 async fn folders(Query(q): Q) -> Reply {
     let path = q.get("path").filter(|p| !p.is_empty()).map_or_else(user_home, Into::into);
-    if !path.is_absolute() || !path.is_dir() { return Err(user(format!("ไม่พบโฟลเดอร์ {}", path.display())).into()); }
-    let mut all: Vec<_> = std::fs::read_dir(&path).map_err(|_| user("ไม่มีสิทธิ์อ่านโฟลเดอร์นี้"))?.flatten()
+    if !path.is_absolute() || !path.is_dir() { return Err(user(say!("The folder {} was not found", "ไม่พบโฟลเดอร์ {}", path.display())).into()); }
+    let mut all: Vec<_> = std::fs::read_dir(&path).map_err(|_| user(tr("You are not allowed to read this folder", "ไม่มีสิทธิ์อ่านโฟลเดอร์นี้")))?.flatten()
         .filter(|d| d.path().is_dir()).filter_map(|d| d.file_name().into_string().ok()).filter(|n| !n.starts_with('.')).collect();
     all.sort_by_key(|n| n.to_lowercase());
     let is_repo = |p: &Path| p.join(".git").exists();
@@ -355,12 +357,14 @@ async fn folders(Query(q): Q) -> Reply {
 }
 
 async fn page(method: Method, uri: Uri) -> Response {
-    if uri.path().starts_with("/api/") || method != Method::GET { return (StatusCode::NOT_FOUND, Json(json!({ "error": "ไม่มีคำสั่งนี้" }))).into_response(); }
+    if uri.path().starts_with("/api/") || method != Method::GET { return (StatusCode::NOT_FOUND, Json(json!({ "error": tr("There is no such command", "ไม่มีคำสั่งนี้") }))).into_response(); }
     let name = uri.path().trim_start_matches('/');
     let Some(f) = WEB.get_file(name).or_else(|| WEB.get_file("index.html")) else { return StatusCode::NOT_FOUND.into_response() };
     let kind = match f.path().extension().and_then(|e| e.to_str()) { Some("html") => "text/html; charset=utf-8", Some("js") => "text/javascript", Some("css") => "text/css", Some("woff2") => "font/woff2", Some("svg") => "image/svg+xml", _ => "application/octet-stream" };
     let mut h = HeaderMap::new();
     for (k, v) in [(header::CONTENT_TYPE, kind), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"), (header::REFERRER_POLICY, "no-referrer"),
         (header::CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors 'none'")] { h.insert(k, header::HeaderValue::from_static(v)); }
+    // The page knows its language before it draws anything.
+    if kind.starts_with("text/html") && crate::lang::thai() { return (h, f.contents_utf8().unwrap_or_default().replace("lang=\"en\"", "lang=\"th\"")).into_response(); }
     (h, f.contents()).into_response()
 }

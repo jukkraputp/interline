@@ -1,4 +1,6 @@
 //! Plugins and the marketplaces they come from, through each CLI's own commands.
+use crate::lang::tr;
+use crate::say;
 use super::{change_codex, cli, codex_config, codex_table, plain};
 use crate::accounts::home;
 use crate::error::user;
@@ -138,7 +140,7 @@ pub async fn shop(a: &Account) -> Result<Shop> {
 #[serde(rename_all = "lowercase")]
 pub enum Do { Install, On, Off, Update, Remove }
 pub async fn act(a: &Account, id: &str, what: Do) -> Result<()> {
-    let id = plain(id, "ชื่อปลั๊กอิน")?;
+    let id = plain(id, tr("plugin name", "ชื่อปลั๊กอิน"))?;
     let args: &[&str] = match (a.agent, what) {
         (Agent::Agy, _) => return Err(crate::accounts::not_for_agy()),
         // Without -y: a plugin whose marketplace has a command run first is turned down here, and left to the person.
@@ -150,7 +152,7 @@ pub async fn act(a: &Account, id: &str, what: Do) -> Result<()> {
         (Agent::Codex, Do::Install | Do::Update) => &["plugin", "add", id],
         (Agent::Codex, Do::Remove) => &["plugin", "remove", id],
         (Agent::Codex, Do::On | Do::Off) => return change_codex(a, |d| {
-            if d.get("plugins").and_then(|p| p.get(id)).is_none() { return Err(user(format!("{id} ยังไม่ได้ติดตั้ง"))); }
+            if d.get("plugins").and_then(|p| p.get(id)).is_none() { return Err(user(say!("{id} is not installed", "{id} ยังไม่ได้ติดตั้ง"))); }
             codex_table(d, "plugins", id)?.insert("enabled", toml_edit::value(matches!(what, Do::On)));
             Ok(())
         }),
@@ -163,7 +165,7 @@ pub async fn act(a: &Account, id: &str, what: Do) -> Result<()> {
 pub enum DoMarket { Add, Update, Remove }
 /// `name` is a source when adding, and otherwise a marketplace's name.
 pub async fn market(a: &Account, name: &str, what: DoMarket) -> Result<()> {
-    let name = plain(name, "แหล่งปลั๊กอิน")?;
+    let name = plain(name, tr("plugin source", "แหล่งปลั๊กอิน"))?;
     let home = crate::paths::user_home();
     let full = name.strip_prefix("~/").map(|r| home.join(r).to_string_lossy().into_owned());
     let args: [&str; 4] = match (a.agent, what) {

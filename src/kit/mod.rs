@@ -4,6 +4,7 @@ pub mod connectors;
 pub mod files;
 pub mod plugins;
 
+use crate::say;
 use crate::accounts::{self, bin, env_for, home};
 use crate::error::user;
 use crate::paths::{HOME, write_atomic};
@@ -25,16 +26,16 @@ async fn cli(a: &Account, args: &[&str]) -> Result<String> {
     let mut c = proc::command(bin(a.agent), &HOME, &env_for(a));
     c.args(args);
     let run = tokio::time::timeout(std::time::Duration::from_secs(180), proc::run(c, Keep::Head(8_000_000))).await
-        .map_err(|_| user(format!("{} ใช้เวลาเกิน 3 นาที เลยหยุดไว้ เช็กอินเทอร์เน็ตแล้วลองใหม่", a.agent.name())))?;
-    let d = run.map_err(|e| if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", a.agent.id())) } else { e })?;
+        .map_err(|_| user(say!("{} took more than 3 minutes, so it was stopped. Check the internet and try again", "{} ใช้เวลาเกิน 3 นาที เลยหยุดไว้ เช็กอินเทอร์เน็ตแล้วลองใหม่", a.agent.name())))?;
+    let d = run.map_err(|e| if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) { user(say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {} ในเครื่อง", a.agent.id())) } else { e })?;
     if d.code == 0 { return Ok(d.out); }
-    Err(user(format!("{} ทำให้ไม่ได้\n{}", a.agent.name(), said(&d.out, &d.err))))
+    Err(user(say!("{} could not do it\n{}", "{} ทำให้ไม่ได้\n{}", a.agent.name(), said(&d.out, &d.err))))
 }
 /// The part of a failed command's words that says what went wrong.
 fn said(out: &str, err: &str) -> String {
     if let Some(v) = out.lines().rev().find_map(|l| serde_json::from_str::<Value>(l).ok()) {
         // Some marketplaces have a command of their own run before an install. That is for the person to read and allow.
-        if let Some(c) = v["shownCommand"]["command"].as_str() { return format!("แหล่งนี้ให้รันคำสั่งก่อนติดตั้ง อ่านและยืนยันเองใน Terminal ก่อน\n{c}"); }
+        if let Some(c) = v["shownCommand"]["command"].as_str() { return say!("This source wants to run a command before it installs. Read it and confirm it yourself in a terminal\n{c}", "แหล่งนี้ให้รันคำสั่งก่อนติดตั้ง อ่านและยืนยันเองใน Terminal ก่อน\n{c}"); }
         if let Some(m) = v["message"].as_str().or(v["error"].as_str()) { return m.into(); }
     }
     let words = |s: &str| s.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("WARNING:")).collect::<Vec<_>>().join("\n");
@@ -44,7 +45,7 @@ fn said(out: &str, err: &str) -> String {
 /// Never let something typed into the page be read as an option.
 fn plain<'a>(s: &'a str, what: &str) -> Result<&'a str> {
     let s = s.trim();
-    if s.is_empty() || s.starts_with('-') || s.chars().any(char::is_control) { return Err(user(format!("{what} \"{s}\" ใช้ไม่ได้"))); }
+    if s.is_empty() || s.starts_with('-') || s.chars().any(char::is_control) { return Err(user(say!("The {what} \"{s}\" cannot be used", "{what} \"{s}\" ใช้ไม่ได้"))); }
     Ok(s)
 }
 
@@ -54,9 +55,9 @@ fn claude_settings(a: &Account) -> Result<Value> {
     let f = settings_file(a);
     match fs::read_to_string(&f) {
         Ok(t) if t.trim().is_empty() => Ok(Value::Object(Map::new())),
-        Ok(t) => serde_json::from_str::<Value>(&t).ok().filter(Value::is_object).ok_or_else(|| user(format!("{} ผิดรูปแบบ แก้ให้ถูกก่อน", f.display()))),
+        Ok(t) => serde_json::from_str::<Value>(&t).ok().filter(Value::is_object).ok_or_else(|| user(say!("{} is not written correctly. Fix it first", "{} ผิดรูปแบบ แก้ให้ถูกก่อน", f.display()))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Object(Map::new())),
-        Err(e) => Err(user(format!("อ่าน {} ไม่ได้: {e}", f.display()))),
+        Err(e) => Err(user(say!("Could not read {}: {e}", "อ่าน {} ไม่ได้: {e}", f.display()))),
     }
 }
 fn change_claude(a: &Account, change: impl FnOnce(&mut Value)) -> Result<()> {
@@ -85,8 +86,8 @@ fn in_list(v: &mut Value, path: &[&str], item: Value, on: bool, is: impl Fn(&Val
 
 fn codex_config(a: &Account) -> Result<toml_edit::DocumentMut> {
     let f = accounts::codex_config(a);
-    let t = match fs::read_to_string(&f) { Ok(t) => t, Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(), Err(e) => return Err(user(format!("อ่าน {} ไม่ได้: {e}", f.display()))) };
-    t.parse().map_err(|e| user(format!("{} ผิดรูปแบบ แก้ให้ถูกก่อน\n{e}", f.display())))
+    let t = match fs::read_to_string(&f) { Ok(t) => t, Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(), Err(e) => return Err(user(say!("Could not read {}: {e}", "อ่าน {} ไม่ได้: {e}", f.display()))) };
+    t.parse().map_err(|e| user(say!("{} is not written correctly. Fix it first\n{e}", "{} ผิดรูปแบบ แก้ให้ถูกก่อน\n{e}", f.display())))
 }
 fn change_codex(a: &Account, change: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<()>) -> Result<()> {
     let mut d = codex_config(a)?;
@@ -101,9 +102,9 @@ fn change_codex(a: &Account, change: impl FnOnce(&mut toml_edit::DocumentMut) ->
 /// The table `[outer."name"]`, made when it is not there.
 fn codex_table<'a>(d: &'a mut toml_edit::DocumentMut, outer: &str, name: &str) -> Result<&'a mut dyn toml_edit::TableLike> {
     let all = d.entry(outer).or_insert_with(|| { let mut t = toml_edit::Table::new(); t.set_implicit(true); toml_edit::Item::Table(t) });
-    let all = all.as_table_like_mut().ok_or_else(|| user(format!("{outer} ใน config.toml ไม่ใช่ตาราง เลยไม่ได้แก้อะไร")))?;
+    let all = all.as_table_like_mut().ok_or_else(|| user(say!("{outer} in config.toml is not a table, so nothing was changed", "{outer} ใน config.toml ไม่ใช่ตาราง เลยไม่ได้แก้อะไร")))?;
     if all.get(name).is_none() { all.insert(name, toml_edit::table()); }
-    all.get_mut(name).and_then(|t| t.as_table_like_mut()).ok_or_else(|| user(format!("{outer}.{name} ใน config.toml ไม่ใช่ตาราง เลยไม่ได้แก้อะไร")))
+    all.get_mut(name).and_then(|t| t.as_table_like_mut()).ok_or_else(|| user(say!("{outer}.{name} in config.toml is not a table, so nothing was changed", "{outer}.{name} ใน config.toml ไม่ใช่ตาราง เลยไม่ได้แก้อะไร")))
 }
 
 #[cfg(test)]

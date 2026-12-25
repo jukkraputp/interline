@@ -5,6 +5,7 @@
 //! no such command, so its sessions are the record files its programs hold open. What a session is
 //! doing is read from the end of either CLI's record. Their form is not promised to stay the same, so
 //! anything that cannot be read is left out rather than guessed.
+use crate::lang::tr;
 use crate::accounts;
 use crate::bridge::Bridge;
 use crate::marks::{Needs, asks, trace};
@@ -209,7 +210,7 @@ pub fn called(s: &str) -> Option<String> {
 pub fn typed(s: &str) -> Option<String> {
     let (s, files) = crate::files::apart(s);
     let s = s.trim();
-    if s.is_empty() && !files.is_empty() { return Some("ไฟล์แนบ".into()); }
+    if s.is_empty() && !files.is_empty() { return Some(tr("Attachments", "ไฟล์แนบ").into()); }
     if let Some(c) = called(s).filter(|_| s.starts_with('<')) { return line(&c, 300); }
     if s.starts_with('<') || s.starts_with("Caveat:") || s.starts_with("[Request interrupted") { None } else { line(s, 300) } }
 

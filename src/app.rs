@@ -1,5 +1,7 @@
 //! Interline as a Mac app. The app is this same program in a bundle, put together on the person's own
 //! computer: nothing is downloaded, so macOS has no unknown developer to warn about.
+use crate::lang::tr;
+use crate::say;
 use crate::error::user;
 use crate::paths::user_home;
 use anyhow::{Context, Result};
@@ -26,6 +28,7 @@ pub fn bundle() -> Option<PathBuf> {
 }
 
 fn plist(version: &str) -> String {
+    let why = tr("Picks the tab of Terminal or iTerm that a session is open in, when you go to that session", "ใช้เลือกแท็บของ Terminal หรือ iTerm ที่ session เปิดอยู่ เมื่อคุณกดไปที่ session นั้น");
     format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\"><dict>
@@ -40,7 +43,7 @@ fn plist(version: &str) -> String {
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSAppleEventsUsageDescription</key><string>ใช้เลือกแท็บของ Terminal หรือ iTerm ที่ session เปิดอยู่ เมื่อคุณกดไปที่ session นั้น</string>
+<key>NSAppleEventsUsageDescription</key><string>{why}</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 ")
@@ -53,7 +56,7 @@ pub fn install(exe: &Path, to: &Path, version: &str) -> Result<()> {
     for d in [&new, &old] { let _ = fs::remove_dir_all(d); }
     fs::create_dir_all(new.join("Contents/MacOS"))?;
     fs::create_dir_all(new.join("Contents/Resources"))?;
-    fs::copy(exe, inside(&new)).with_context(|| format!("คัดลอก {} ไม่ได้", exe.display()))?;
+    fs::copy(exe, inside(&new)).with_context(|| say!("Could not copy {}", "คัดลอก {} ไม่ได้", exe.display()))?;
     fs::write(new.join("Contents/Info.plist"), plist(version))?;
     fs::write(new.join("Contents/Resources/Interline.icns"), ICON)?;
     // Seals the bundle for this computer only. Without it the program still runs, so a failure is no reason to stop.
@@ -65,11 +68,11 @@ pub fn install(exe: &Path, to: &Path, version: &str) -> Result<()> {
 }
 /// `interline app`: makes the app from this program and opens it.
 pub fn make() -> Result<String> {
-    if !cfg!(target_os = "macos") { return Err(user("แอพมีเฉพาะบน macOS ระบบอื่นใช้หน้าในเบราว์เซอร์ได้ตามเดิม")); }
+    if !cfg!(target_os = "macos") { return Err(user(tr("The app is for macOS only. On other systems use the page in your browser", "แอพมีเฉพาะบน macOS ระบบอื่นใช้หน้าในเบราว์เซอร์ได้ตามเดิม"))); }
     let to = place();
     install(&std::env::current_exe()?, &to, env!("CARGO_PKG_VERSION"))?;
     let _ = Command::new("open").arg(&to).status();
-    Ok(format!("สร้างแอพไว้ที่ {} แล้ว เปิดครั้งต่อไปจาก Dock, Launchpad หรือ Spotlight ได้เลย", to.display()))
+    Ok(say!("The app is at {}. From now on open it from the Dock, Launchpad or Spotlight", "สร้างแอพไว้ที่ {} แล้ว เปิดครั้งต่อไปจาก Dock, Launchpad หรือ Spotlight ได้เลย", to.display()))
 }
 
 /// Opens the bundle again once this process has gone.
@@ -165,12 +168,12 @@ pub fn run(bundle: &Path) -> Result<()> {
         if let Err(e) = &r { let _ = tell.send(Err(format!("{e:#}"))); }
         r
     });
-    let url = match told.recv() { Ok(Ok(url)) => url, Ok(Err(e)) => { window::say("Interline เปิดไม่ได้", &e); anyhow::bail!(e) } Err(e) => anyhow::bail!(e) };
+    let url = match told.recv() { Ok(Ok(url)) => url, Ok(Err(e)) => { window::say(tr("Interline could not open", "Interline เปิดไม่ได้"), &e); anyhow::bail!(e) } Err(e) => anyhow::bail!(e) };
     let bundle = bundle.to_path_buf();
     window::open(url, Some(engine), move || if AGAIN.load(Ordering::Relaxed) { reopen_after_exit(&bundle); })
 }
 #[cfg(not(target_os = "macos"))]
-pub fn run(_: &Path) -> Result<()> { Err(user("แอพมีเฉพาะบน macOS")) }
+pub fn run(_: &Path) -> Result<()> { Err(user(tr("The app is for macOS only", "แอพมีเฉพาะบน macOS"))) }
 
 #[cfg(test)]
 mod tests {

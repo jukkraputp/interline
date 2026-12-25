@@ -1,8 +1,8 @@
 name: Feature
-description: เริ่มจาก Claude วางแผน คุณอนุมัติ Codex เขียน แล้วเทสต์และรีวิว
+description: Claude plans, you approve, Codex writes, then it is tested and reviewed
 steps:
   - id: plan
-    title: วางแผน
+    title: Plan
     kind: agent
     agent: claude
     access: read
@@ -11,22 +11,22 @@ steps:
       Name the files to change, what changes in each, the edge cases, and how to verify the result.
       Keep it short enough to read in two minutes. Do not write the code.
   - id: approve-plan
-    title: อนุมัติแผน
+    title: Approve the plan
     kind: approve
   - id: code
-    title: เขียน
+    title: Write
     kind: agent
     agent: codex
     access: write
     inputs: [plan]
     prompt: Implement the approved plan. If the code contradicts the plan, follow the task and say what you changed.
   - id: test
-    title: เทสต์
+    title: Test
     kind: shell
     run: "{{project.test}}"
     onFail: { goto: code, max: 3 }
   - id: review
-    title: รีวิว
+    title: Review
     kind: agent
     agent: claude
     role: code-reviewer

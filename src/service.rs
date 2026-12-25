@@ -1,4 +1,6 @@
 //! Starts Interline when the person logs in to their Mac, so the remotes are there after a restart.
+use crate::lang::tr;
+use crate::say;
 use crate::error::user;
 use crate::paths::user_home;
 use anyhow::Result;
@@ -35,19 +37,19 @@ fn domain() -> String {
 }
 
 pub fn on(port: u16) -> Result<String> {
-    if !cfg!(target_os = "macos") { return Err(user("คำสั่งนี้ใช้ได้บน macOS เท่านั้น")); }
+    if !cfg!(target_os = "macos") { return Err(user(tr("This command works on macOS only", "คำสั่งนี้ใช้ได้บน macOS เท่านั้น"))); }
     let f = file();
     std::fs::create_dir_all(f.parent().expect("has a parent"))?;
     let home = std::env::var("INTERLINE_HOME").ok();
     std::fs::write(&f, plist(&std::env::current_exe()?.to_string_lossy(), port, home.as_deref(), &std::env::var("PATH").unwrap_or_default(), &crate::paths::at("interline.log").to_string_lossy()))?;
     launchctl(&["bootout", &format!("{}/{NAME}", domain())]);
-    if !launchctl(&["bootstrap", &domain(), &f.to_string_lossy()]) { return Err(user(format!("สร้าง {} แล้ว แต่ launchctl เปิดไม่สำเร็จ ลองล็อกเอาต์แล้วเข้าใหม่", f.display()))); }
-    Ok(format!("Interline เปิดอยู่เบื้องหลัง และจะเปิดเองทุกครั้งที่ล็อกอิน\nหน้าตั้งค่า http://127.0.0.1:{port}\nถ้าย้ายหรืออัปเดต claude, codex ไปที่ใหม่ ให้รันคำสั่งนี้อีกครั้ง"))
+    if !launchctl(&["bootstrap", &domain(), &f.to_string_lossy()]) { return Err(user(say!("{} was made, but launchctl could not start it. Try logging out and in again", "สร้าง {} แล้ว แต่ launchctl เปิดไม่สำเร็จ ลองล็อกเอาต์แล้วเข้าใหม่", f.display()))); }
+    Ok(say!("Interline runs in the background and starts whenever you log in\nSettings page: http://127.0.0.1:{port}\nIf claude or codex moves to another place, run this command again", "Interline เปิดอยู่เบื้องหลัง และจะเปิดเองทุกครั้งที่ล็อกอิน\nหน้าตั้งค่า http://127.0.0.1:{port}\nถ้าย้ายหรืออัปเดต claude, codex ไปที่ใหม่ ให้รันคำสั่งนี้อีกครั้ง"))
 }
 pub fn off() -> Result<String> {
-    if !cfg!(target_os = "macos") { return Err(user("คำสั่งนี้ใช้ได้บน macOS เท่านั้น")); }
+    if !cfg!(target_os = "macos") { return Err(user(tr("This command works on macOS only", "คำสั่งนี้ใช้ได้บน macOS เท่านั้น"))); }
     launchctl(&["bootout", &format!("{}/{NAME}", domain())]);
-    match std::fs::remove_file(file()) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()), _ => Ok("Interline จะไม่เปิดเองตอนล็อกอินแล้ว และตัวที่วิ่งเบื้องหลังปิดไปแล้ว".into()) }
+    match std::fs::remove_file(file()) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()), _ => Ok(tr("Interline no longer starts when you log in, and the one in the background is closed", "Interline จะไม่เปิดเองตอนล็อกอินแล้ว และตัวที่วิ่งเบื้องหลังปิดไปแล้ว").into()) }
 }
 
 #[cfg(test)]

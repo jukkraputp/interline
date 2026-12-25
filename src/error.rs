@@ -1,3 +1,4 @@
+use crate::lang::tr;
 use std::fmt;
 
 /// A problem the person can act on. Its message is shown as is.
@@ -15,6 +16,6 @@ pub fn user_as(status: u16, msg: impl Into<String>) -> anyhow::Error { UserError
 #[derive(Debug)]
 pub struct Stopped;
 impl fmt::Display for Stopped {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str("หยุดแล้ว") }
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str(tr("Stopped", "หยุดแล้ว")) }
 }
 impl std::error::Error for Stopped {}

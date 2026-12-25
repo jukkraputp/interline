@@ -1,5 +1,7 @@
 //! Models that run on the person's own computer or network. Both CLIs can talk to such a server directly, so it is an
 //! account like any other: Claude Code or Codex does the work, and only the model behind it is another.
+use crate::lang::tr;
+use crate::say;
 use crate::error::user;
 use crate::paths::{HOME, write_atomic};
 use crate::proc::{self, Keep};
@@ -26,7 +28,7 @@ pub fn address(url: &str) -> Result<String> {
     let u = if u.contains("://") { u.to_string() } else { format!("http://{u}") };
     let host = u.strip_prefix("http://").or_else(|| u.strip_prefix("https://")).unwrap_or_default();
     // A name or password in it would be kept in a file, and shown.
-    if host.is_empty() || host.starts_with([':', '/']) || host.ends_with(':') || u.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'\\@?#".contains(c)) { return Err(user("ที่อยู่ไม่ถูกต้อง ใส่แบบ http://127.0.0.1:11434")); }
+    if host.is_empty() || host.starts_with([':', '/']) || host.ends_with(':') || u.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'\\@?#".contains(c)) { return Err(user(tr("The address is not right. Write it like http://127.0.0.1:11434", "ที่อยู่ไม่ถูกต้อง ใส่แบบ http://127.0.0.1:11434"))); }
     Ok(u)
 }
 /// The models that a server has ready, or why it does not say.
@@ -34,8 +36,8 @@ pub async fn models(url: &str) -> Result<Vec<String>> {
     let mut c = proc::command("curl", &HOME, &vec![]);
     c.args(["-fsS", "--noproxy", "*", "--connect-timeout", "2", "-m", "6", "--proto", "=http,https", &format!("{url}/v1/models")]);
     let d = proc::run(c, Keep::Head(2_000_000)).await?;
-    if d.code != 0 { return Err(user(format!("ต่อ {url} ไม่ได้ เปิด server ของโมเดลก่อน เช่น Ollama หรือ LM Studio"))); }
-    let v: Value = serde_json::from_str(&d.out).map_err(|_| user(format!("{url} ตอบมาไม่ใช่รายการโมเดล")))?;
+    if d.code != 0 { return Err(user(say!("Could not reach {url}. Start the model server first, such as Ollama or LM Studio", "ต่อ {url} ไม่ได้ เปิด server ของโมเดลก่อน เช่น Ollama หรือ LM Studio"))); }
+    let v: Value = serde_json::from_str(&d.out).map_err(|_| user(say!("{url} did not answer with a list of models", "{url} ตอบมาไม่ใช่รายการโมเดล")))?;
     // Those only turn text into numbers.
     Ok(v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).filter(|m| !m.to_lowercase().contains("embed")).map(String::from).collect())
 }
@@ -51,7 +53,7 @@ pub async fn trouble(a: &Account) -> Option<String> {
     let l = a.local.as_ref()?;
     match models(&l.url).await {
         Err(e) => Some(format!("{e:#}")),
-        Ok(all) if !all.contains(&l.model) => Some(format!("ไม่พบโมเดล {} ที่ {} แล้ว เลือกโมเดลใหม่", l.model, l.url)),
+        Ok(all) if !all.contains(&l.model) => Some(say!("The model {} is no longer at {}. Pick another", "ไม่พบโมเดล {} ที่ {} แล้ว เลือกโมเดลใหม่", l.model, l.url)),
         Ok(_) => None,
     }
 }
@@ -69,7 +71,7 @@ pub fn env(l: &Local) -> Vec<(String, Option<String>)> {
 pub fn write(dir: &Path, l: &Local) -> Result<()> {
     use toml_edit::{DocumentMut, Item, Table, value};
     let f = dir.join("config.toml");
-    let mut d: DocumentMut = std::fs::read_to_string(&f).unwrap_or_default().parse().map_err(|_| user("config.toml ของบัญชีนี้ผิดรูปแบบ"))?;
+    let mut d: DocumentMut = std::fs::read_to_string(&f).unwrap_or_default().parse().map_err(|_| user(tr("config.toml of this account is not written correctly", "config.toml ของบัญชีนี้ผิดรูปแบบ")))?;
     d["cli_auth_credentials_store"] = value("file");
     d["model_provider"] = value(PROVIDER);
     d["model"] = value(&l.model);
@@ -80,12 +82,12 @@ pub fn write(dir: &Path, l: &Local) -> Result<()> {
     p["base_url"] = value(format!("{}/v1", l.url));
     p["wire_api"] = value("responses");
     let all = d.entry("model_providers").or_insert_with(|| { let mut t = Table::new(); t.set_implicit(true); Item::Table(t) });
-    all.as_table_like_mut().ok_or_else(|| user("model_providers ใน config.toml ไม่ใช่ตาราง"))?.insert(PROVIDER, Item::Table(p));
+    all.as_table_like_mut().ok_or_else(|| user(tr("model_providers in config.toml is not a table", "model_providers ใน config.toml ไม่ใช่ตาราง")))?.insert(PROVIDER, Item::Table(p));
     write_atomic(&f, &d.to_string())
 }
 /// The menu of models. How hard they think is not something a server says.
 pub async fn list(l: &Local) -> Result<Vec<Model>> {
-    Ok(models(&l.url).await?.into_iter().map(|m| Model { about: if m == l.model { "โมเดลหลักของบัญชีนี้".into() } else { String::new() }, full: m.clone(), name: m.clone(), id: m, efforts: vec![], effort: None }).collect())
+    Ok(models(&l.url).await?.into_iter().map(|m| Model { about: if m == l.model { tr("This account's main model", "โมเดลหลักของบัญชีนี้").into() } else { String::new() }, full: m.clone(), name: m.clone(), id: m, efforts: vec![], effort: None }).collect())
 }
 
 #[cfg(test)]

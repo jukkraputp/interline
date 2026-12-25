@@ -1,14 +1,14 @@
-name: ทำแล้วตรวจ
-description: เริ่มจาก Claude เขียนเอง แล้วให้ Codex รีวิว ไม่ผ่านก็แก้ใน session เดิม
+name: Build and review
+description: Claude writes it and Codex reviews it. What does not pass is fixed in the same session
 steps:
   - id: code
-    title: เขียน
+    title: Write
     kind: agent
     agent: claude
     access: write
     prompt: Do the task.
   - id: review
-    title: รีวิว
+    title: Review
     kind: agent
     agent: codex
     role: code-reviewer

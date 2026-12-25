@@ -39,9 +39,9 @@ latest() {
 ready_made() {
   [ "$(uname -s)" = Darwin ] && [ -z "${INTERLINE_FROM_SOURCE:-}" ] || return 1
   curl -fsSL -o "$work/$file.sha256" "$downloads/v$version/$file.sha256" 2>/dev/null || return 1
-  say "กำลังดาวน์โหลด Interline $version"
-  curl -fL --progress-bar -o "$work/$file" "$downloads/v$version/$file" || stop "ดาวน์โหลดไม่สำเร็จ เช็กอินเทอร์เน็ตแล้วรันคำสั่งเดิมอีกครั้ง"
-  (cd "$work" && shasum -a 256 -c "$file.sha256" >/dev/null 2>&1) || stop "ไฟล์ที่ดาวน์โหลดมาไม่ครบหรือไม่ตรงกับที่ประกาศไว้ จึงไม่ได้ติดตั้ง ลองรันคำสั่งเดิมอีกครั้ง"
+  say "Downloading Interline $version"
+  curl -fL --progress-bar -o "$work/$file" "$downloads/v$version/$file" || stop "The download failed. Check the internet and run the same command again"
+  (cd "$work" && shasum -a 256 -c "$file.sha256" >/dev/null 2>&1) || stop "The downloaded file is incomplete or not the one announced, so it was not installed. Try the same command again"
   tar -xzf "$work/$file" -C "$work" interline
 }
 
@@ -53,34 +53,34 @@ rust_is_new_enough() {
 from_source() {
   if [ "$(uname -s)" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then
     xcode-select --install >/dev/null 2>&1 || true
-    stop "ต้องมี Command Line Tools ของ Apple ก่อน กดติดตั้งในหน้าต่างที่เพิ่งเปิดขึ้น เสร็จแล้วรันคำสั่งเดิมอีกครั้ง"
+    stop "Apple's Command Line Tools are needed first. Install them in the window that just opened, then run the same command again"
   fi
-  have git || stop "ไม่พบ git ติดตั้งก่อนแล้วรันคำสั่งเดิมอีกครั้ง"
+  have git || stop "git was not found. Install it, then run the same command again"
   PATH="$cargo_home/bin:$PATH"; export PATH
   if ! rust_is_new_enough; then
     if have rustup; then
-      ask "ต้องใช้ Rust 1.95 ขึ้นไป ให้อัปเดต Rust ในเครื่องไหม" || stop "ยังไม่ได้ติดตั้ง อัปเดตเองได้ด้วย rustup update stable"
+      ask "Rust 1.95 or later is needed. Update the Rust on this computer?" || stop "Nothing was installed. You can update Rust yourself with rustup update stable"
       rustup update stable
     else
-      ask "ต้อง build จากโค้ด ซึ่งใช้ Rust ให้ติดตั้ง Rust จาก rustup.rs ใน $cargo_home ไหม (ลบภายหลังได้ด้วย rustup self uninstall)" || stop "ยังไม่ได้ติดตั้ง ติดตั้ง Rust 1.95 ขึ้นไปเอง แล้วรันคำสั่งเดิมอีกครั้ง"
-      curl -fsSL https://sh.rustup.rs -o "$work/rustup.sh" || stop "ดาวน์โหลด Rust ไม่ได้"
+      ask "Interline has to be built from source, which needs Rust. Install Rust from rustup.rs into $cargo_home? (rustup self uninstall removes it later)" || stop "Nothing was installed. Install Rust 1.95 or later yourself, then run the same command again"
+      curl -fsSL https://sh.rustup.rs -o "$work/rustup.sh" || stop "Could not download Rust"
       sh "$work/rustup.sh" -y --profile minimal --no-modify-path
     fi
-    hash -r; rust_is_new_enough || stop "Rust ที่เรียกใช้อยู่ยังเก่ากว่า 1.95 ถ้าติดตั้งด้วย Homebrew ให้รัน brew upgrade rust แล้วรันคำสั่งเดิมอีกครั้ง"
+    hash -r; rust_is_new_enough || stop "The Rust in use is still older than 1.95. If it came from Homebrew, run brew upgrade rust, then the same command again"
   fi
-  say "กำลัง build Interline $version จากโค้ด มักใช้เวลาไม่กี่นาที"
+  say "Building Interline $version from source. This usually takes a few minutes"
   CARGO_HOME="$cargo_home" cargo install --git "$repo" --tag "v$version" --locked --force interline
   program=$cargo_home/bin/interline
 }
 
 main() {
-  have curl || stop "ไม่พบ curl"
-  case $(uname -s) in Darwin | Linux) ;; *) stop "ตัวติดตั้งนี้ใช้ได้บน macOS และ Linux" ;; esac
-  version=$(latest) || stop "หาเวอร์ชันล่าสุดจาก GitHub ไม่ได้ เช็กอินเทอร์เน็ตแล้วรันคำสั่งเดิมอีกครั้ง"
+  have curl || stop "curl was not found"
+  case $(uname -s) in Darwin | Linux) ;; *) stop "This installer is for macOS and Linux" ;; esac
+  version=$(latest) || stop "Could not find the latest version on GitHub. Check the internet and run the same command again"
   work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
   if ready_made; then
-    [ "$("$work/interline" --version 2>/dev/null)" = "interline $version" ] || stop "ไฟล์ที่ดาวน์โหลดมาเปิดบนเครื่องนี้ไม่ได้ ลองใหม่ด้วย INTERLINE_FROM_SOURCE=1"
+    [ "$("$work/interline" --version 2>/dev/null)" = "interline $version" ] || stop "The downloaded file does not run on this computer. Try again with INTERLINE_FROM_SOURCE=1"
     # Next to the one that cargo put there, so that there are never two.
     dir=$HOME/.local/bin; [ ! -e "$cargo_home/bin/interline" ] || dir=$cargo_home/bin
     mkdir -p "$dir"; program=$dir/interline
@@ -91,10 +91,10 @@ main() {
   fi
 
   say ""
-  if [ "$(uname -s)" = Darwin ]; then "$program" app; else say "ติดตั้ง Interline $version แล้ว เปิดด้วยคำสั่ง $program"; fi
+  if [ "$(uname -s)" = Darwin ]; then "$program" app; else say "Interline $version is installed. Open it with $program"; fi
   missing=
   have claude || missing="$missing\n  Claude Code  https://code.claude.com/docs/en/setup"
   have codex || missing="$missing\n  Codex        https://developers.openai.com/codex/cli"
-  [ -z "$missing" ] || printf '\nInterline ใช้ CLI ของแต่ละเจ้า ในเครื่องนี้ยังไม่พบ:%b\n' "$missing"
+  [ -z "$missing" ] || printf '\nInterline runs the official CLIs. Not found on this computer yet:%b\n' "$missing"
 }
 main

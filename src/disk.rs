@@ -1,6 +1,7 @@
 //! Disk space. New worktrees are full checkouts, and both CLIs keep long histories, so Interline
 //! says what a worktree will take, keeps some space free for the rest of the computer, and shows
 //! where the space went.
+use crate::say;
 use crate::error::user;
 use crate::git;
 use crate::paths::{HOME, at, write_atomic};
@@ -42,7 +43,7 @@ impl Volume {
 pub fn load_settings() -> Settings { fs::read_to_string(at("disk.yaml")).ok().and_then(|t| serde_yaml_ng::from_str(&t).ok()).unwrap_or_default() }
 pub fn save_settings(s: Settings) -> Result<()> {
     let total = Volume::now(s).map_or(u64::MAX, |v| v.total_mb);
-    if s.reserve_mb != 0 && !(512..=total).contains(&s.reserve_mb) { return Err(user(format!("พื้นที่ที่กันไว้ต้องอยู่ระหว่าง 512 MB ถึง {} หรือปล่อยเป็นอัตโนมัติ", gb(total)))); }
+    if s.reserve_mb != 0 && !(512..=total).contains(&s.reserve_mb) { return Err(user(say!("The reserved space has to be between 512 MB and {}, or left automatic", "พื้นที่ที่กันไว้ต้องอยู่ระหว่าง 512 MB ถึง {} หรือปล่อยเป็นอัตโนมัติ", gb(total)))); }
     write_atomic(&at("disk.yaml"), &serde_yaml_ng::to_string(&s)?)
 }
 
