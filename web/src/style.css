@@ -82,8 +82,8 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .lines [aria-current], .lines [aria-current]:hover, .links [aria-current] { background: color-mix(in srgb, var(--ink) 9%, transparent); } .lines [aria-current] b { font-weight: 500; }
 .lines summary { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 10px; border-radius: 8px; list-style: none; font-size: .875rem; line-height: 1.25rem; font-weight: 500; } .lines summary::-webkit-details-marker { display: none; } .lines summary > span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .lines summary small { font-weight: 400; font-variant-numeric: tabular-nums; }
 .lines summary > svg { width: 14px; height: 14px; color: var(--soft); stroke-width: 2; transition: transform 140ms var(--ease); } .lines details[open] > summary > svg { transform: rotate(90deg); } .lines details > ul { padding: 0 0 6px 12px; }
-.links { display: flex; justify-content: space-between; gap: 4px; padding-top: 4px; }
-.links a { display: flex; align-items: center; min-height: 36px; padding: 0 10px; border-radius: 8px; color: var(--soft); text-decoration: none; font-size: .875rem; white-space: nowrap; transition: background-color 140ms var(--ease); }
+.links { display: flex; gap: 4px; padding-top: 4px; } .links li { flex: 1 1 0; }
+.links a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 52px; padding: 4px; border-radius: 8px; color: var(--soft); text-decoration: none; font-size: .75rem; line-height: 1rem; white-space: nowrap; transition: background-color 140ms var(--ease); }
 .links :is(a:hover, [aria-current]) { color: var(--ink); }
 .newer { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 10px; margin-bottom: 8px; border-radius: 8px; background: var(--tint); color: var(--ink); text-decoration: none; font-size: .875rem; }
 .tabs { display: flex; gap: 24px; padding: 16px 32px 0; border-bottom: 1px solid var(--rule); overflow-x: auto; scrollbar-width: none; }
@@ -390,7 +390,7 @@ section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.q
   .side .brand { padding: 0 8px; min-height: 44px; } .side .menu { display: inline-flex; }
   .side > :not(.brand, .menu) { display: none; } .side.open { position: fixed; inset: 0; z-index: 8; height: 100dvh; display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto minmax(0, 1fr); grid-auto-rows: auto; align-items: start; }
   .side.open > :not(.brand, .menu) { grid-column: 1 / -1; } .side.open > :is(.lines, section) { display: block; } .side.open > :is(.quotas, .meter) { display: grid; } .side.open > :is(.start, .newer, .links) { display: flex; } .side .start { width: 100%; margin-top: 8px; } .start .narrow { display: inline; } .limits li { grid-template-columns: 6rem minmax(0, 1fr); } .limits li > :last-child { grid-column: 1 / -1; }
-  button, .button, .links a, .tabs a, .fit, .pair label { min-height: 44px; } .tools .pair label { padding: 0 8px; gap: 6px; white-space: nowrap; } .composer .send { width: 44px; } .tabs a { padding-block: 10px; }
+  button, .button, .tabs a, .fit, .pair label { min-height: 44px; } .tools .pair label { padding: 0 8px; gap: 6px; white-space: nowrap; } .composer .send { width: 44px; } .tabs a { padding-block: 10px; }
   .does summary, .switch, .jobs > summary { min-height: 44px; } .place > .picker > button { width: 44px; }
   /* The panel takes the width of the message box, wherever its button is. */
   .acct.pick { min-height: 44px; }

@@ -1,4 +1,4 @@
-import { ChevronRight, Download, ExternalLink, Menu, Pin, PinOff, Plus, X } from 'lucide-react';
+import { ChevronRight, Download, ExternalLink, Menu, Pin, PinOff, Plus, Route, Settings, Wrench, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { AccountStatus, Agent, Trail } from './types.ts';
 import { api, useApp, usePlace } from './api.ts';
@@ -106,9 +106,9 @@ export function Shell({ error }: { error: string }) {
         <LimitMeter model={page === 's' ? app.state.talks.find((t) => t.id === id)?.using : null} accounts={spent} />
         <Meter />
         <ul className="links">
-          <li><a href="#/pipelines" aria-current={book ? 'page' : undefined}>Playbook</a></li>
-          <li><a href="#/skills" aria-current={kit ? 'page' : undefined}>เครื่องมือ</a></li>
-          <li><a href="#/projects" aria-current={setup ? 'page' : undefined}>ตั้งค่า</a></li>
+          <li><a href="#/pipelines" aria-current={book ? 'page' : undefined}><Route aria-hidden="true" />Playbook</a></li>
+          <li><a href="#/skills" aria-current={kit ? 'page' : undefined}><Wrench aria-hidden="true" />เครื่องมือ</a></li>
+          <li><a href="#/projects" aria-current={setup ? 'page' : undefined}><Settings aria-hidden="true" />ตั้งค่า</a></li>
         </ul>
       </nav>
       <div className="content">
