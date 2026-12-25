@@ -80,6 +80,7 @@ function AccountRow({ account: a, s, check }: { account: Account; s: AccountStat
       {s?.problem && <p className="queued pre">{s.problem}</p>}
       {remote && remote.state !== 'starting' && remote.detail && <p className={remote.state === 'on' ? 'hint' : 'queued pre'}>{remote.detail}</p>}
       <div className="row">
+        {s?.old && <Action className="primary" run={() => api('POST', `accounts/${a.id}/update`, {}).then(async () => { for (const e of state.errands) if (e.what === 'login' && e.account === a.id) await api('DELETE', `errands/${e.id}`, {}); await check(); toast('อัปเดต agy แล้ว ล็อกอินต่อได้เลย'); }).catch(fail)}>อัปเดต agy</Action>}
         {s?.installed && !a.local && !signing && (!s.loggedIn || remote?.need === 'account') && (a.agent === 'codex' || a.billing === 'subscription' && !s.problem || a.billing === 'api' && a.dir) && <Action className="primary" run={() => startErrand(what).catch(fail)}>{a.agent === 'claude' && a.billing === 'api' ? 'ล็อกอินผ่าน Console แทน' : s.loggedIn ? 'ล็อกอินใหม่' : 'ล็อกอิน'}</Action>}
         {s?.loggedIn && !s.problem && isFull(a) && a.billing === 'subscription' && !signing && remote?.need !== 'account' && <button type="button" aria-expanded={other} onClick={() => setOther(!other)}>เปลี่ยนบัญชี</button>}
         {s?.installed && isFull(a) && <Action {...(s.loggedIn && !s.bridge ? { className: 'primary' } : {})} run={() => api('PUT', `accounts/${a.id}/bridge`, { on: !s.bridge }).then(() => { toast(s.bridge ? 'ถอดสะพานแล้ว' : 'ติดสะพานแล้ว session ที่เปิดอยู่ต้องเปิดใหม่ถึงจะเห็น'); return check(); }, fail)}>{s.bridge ? 'ถอดสะพาน' : 'ติดสะพาน'}</Action>}
@@ -92,7 +93,7 @@ function AccountRow({ account: a, s, check }: { account: Account; s: AccountStat
       </div>
       {other && !signing && s?.loggedIn && <Other a={a} cli={cli} close={() => setOther(false)} />}
       {code && <p className="code">ในแอพ ChatGPT เปิดหน้า Remote แล้วใส่รหัสนี้ <b>{code}</b> รหัสใช้ได้ไม่นาน และให้สิทธิ์สั่ง Codex บนเครื่องนี้ อย่าส่งต่อ</p>}
-      <ErrandBox what={what} claude={a.agent === 'claude'} onDone={async () => { const now = await check(); if (now?.loggedIn && now.detail && now.detail === before.current) fail(new Error(`${a.label} ยังเป็น ${now.detail} เบราว์เซอร์เลือกบัญชีเดิมให้ สลับบัญชีในเว็บก่อน แล้วกดเปลี่ยนบัญชีอีกครั้ง`)); else toast(`ล็อกอิน ${a.label} แล้ว`); }} terminal={() => api('POST', `accounts/${a.id}/login`, {})} />
+      {!s?.old && <ErrandBox what={what} claude={a.agent === 'claude'} onDone={async () => { const now = await check(); if (now?.loggedIn && now.detail && now.detail === before.current) fail(new Error(`${a.label} ยังเป็น ${now.detail} เบราว์เซอร์เลือกบัญชีเดิมให้ สลับบัญชีในเว็บก่อน แล้วกดเปลี่ยนบัญชีอีกครั้ง`)); else toast(`ล็อกอิน ${a.label} แล้ว`); }} terminal={() => api('POST', `accounts/${a.id}/login`, {})} />}
     </section>
   );
 }

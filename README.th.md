@@ -286,7 +286,7 @@ session หนึ่งเป็นส่วนย่อยของอีก se
 
 ### AGY (Antigravity ของ Google)
 
-ติดตั้ง [agy](https://antigravity.google/docs/cli/install) รุ่น 1.5.0 ขึ้นไป ล็อกอินด้วย `agy login` แล้วเพิ่ม Antigravity ในหน้าบัญชี จากนั้นเปิด session ของมันในนี้ได้ และ session ไหนก็เรียกมันมาช่วยได้ เช่น "ให้ AGY รีวิวที่แก้ไป" ส่วน playbook ใส่ `agent: agy` ได้
+ติดตั้ง [agy](https://antigravity.google/docs/cli/install) รุ่น 1.5.28 ขึ้นไป ล็อกอินด้วย `agy login` แล้วเพิ่ม Antigravity ในหน้าบัญชี จากนั้นเปิด session ของมันในนี้ได้ และ session ไหนก็เรียกมันมาช่วยได้ เช่น "ให้ AGY รีวิวที่แก้ไป" ส่วน playbook ใส่ `agent: agy` ได้
 
 Interline รัน `agy acp` ตัวทางการผ่าน [Agent Client Protocol](https://agentclientprotocol.com) และไม่แตะล็อกอินของมัน ถ้าตั้ง `toolPermission: always-proceed` ไว้ใน agy Interline จะไม่เปิดมัน เพราะแบบนั้นมันจะไม่ถามเลย ใช้ได้บัญชีเดียวต่อเครื่อง
 

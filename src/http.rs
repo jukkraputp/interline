@@ -204,6 +204,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/accounts/{id}/limits", post(|State(e): App, Seg(id): Seg<String>| async move { e.limits.read(&accounts::get(&id)?).await?; done() }))
         .route("/api/accounts/{id}/status", get(|Seg(id): Seg<String>| async move { ok(accounts::status(&accounts::get(&id)?).await) }))
         .route("/api/accounts/{id}/login", post(|Seg(id): Seg<String>| async move { let line = accounts::own_command(&["login", &accounts::get(&id)?.id]); ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
+        .route("/api/accounts/{id}/update", post(|Seg(id): Seg<String>| async move { let a = accounts::get(&id)?; accounts::update_agy(&a).await?; models::forget(&id); done() }))
         .route("/api/accounts/{id}/bridge", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { accounts::set_bridge(&accounts::full(&id)?, body::<On>(&b)?.on).await?; changed(&e) }))
         .route("/api/accounts/{id}/kit/plugins", get(|Seg(id): Seg<String>| async move { ok(plugins::shop(&accounts::full(&id)?).await?) }).post(|Seg(id): Seg<String>, b: Bytes| async move { let d: Deed<plugins::Do> = body(&b)?; plugins::act(&accounts::full(&id)?, &d.id, d.what).await?; done() }))
         .route("/api/accounts/{id}/kit/markets", post(|Seg(id): Seg<String>, b: Bytes| async move { let d: Deed<plugins::DoMarket> = body(&b)?; plugins::market(&accounts::full(&id)?, &d.id, d.what).await?; done() }))

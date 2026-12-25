@@ -145,6 +145,11 @@ it('AGY helps once it is added: reviews, edits in the folder, and nothing else',
   assert.equal((await api('GET', 'state', undefined, at)).accounts.at(-1).id, 'agy', JSON.stringify(a));
   await assert.rejects(api('POST', 'accounts', { agent: 'agy', label: 'Two', billing: 'subscription' }, at), /บัญชีเดียว/);
   assert.deepEqual(await names(), ['claude', 'codex', 'agy']);
+  // One from before 1.5.28 cannot sign in from a command. That is said, and can be put right from the page.
+  const st = () => api('GET', 'accounts/agy/status', undefined, at), up = () => api('POST', 'accounts/agy/update', {}, at); writeFileSync(join(own, 'older'), ''); writeFileSync(join(own, 'stuck'), '');
+  let now = await st(); assert.deepEqual([now.old, now.loggedIn, now.installed], [true, false, true]); assert.match(now.problem, /1\.5\.28/);
+  await assert.rejects(up(), /no network/); rmSync(join(own, 'stuck')); await up(); now = await st(); assert.deepEqual([now.old, now.loggedIn, now.problem], [false, true, '']);
+  await assert.rejects(api('POST', 'accounts/claude/update', {}, at), /เฉพาะ AGY/); rmSync(join(own, 'log'));
   for (const [method, path, body] of [['PUT', 'accounts/agy/bridge', { on: true }], ['GET', 'accounts/agy/kit/skills'], ['GET', 'accounts/agy/kit/plugins'], ['GET', 'accounts/agy/kit/connectors'], ['PUT', 'remotes', { agent: 'agy', account: 'agy' }]]) await assert.rejects(api(method, path, body, at), /ยังไม่รองรับ AGY/, path);
   assert.ok(!(await api('GET', 'instructions', undefined, at)).places?.some((x) => x.account === 'agy'));
 

@@ -290,7 +290,7 @@ Titles are the CLIs' own. Claude Code finds one for its sessions, and Codex is a
 
 ### AGY (Google's Antigravity)
 
-Install [agy](https://antigravity.google/docs/cli/install) 1.5.0 or later, sign in with `agy login`, then add Antigravity on the accounts page. After that you can open sessions of it here, and any session can call it in: "ask AGY to review this". Playbooks can name it with `agent: agy`.
+Install [agy](https://antigravity.google/docs/cli/install) 1.5.28 or later, sign in with `agy login`, then add Antigravity on the accounts page. After that you can open sessions of it here, and any session can call it in: "ask AGY to review this". Playbooks can name it with `agent: agy`.
 
 Interline runs the official `agy acp` over the [Agent Client Protocol](https://agentclientprotocol.com) and never touches its login. With `toolPermission: always-proceed` in agy's own settings Interline will not start it, because then it would never ask. There is one AGY account per computer.
 

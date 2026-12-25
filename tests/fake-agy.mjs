@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 /** Stands in for Antigravity's CLI, which cannot be had without a Google account. It speaks what `agy acp` is
  *  documented to speak (Agent Client Protocol 1) and does what the words in the request tell it to.
- *  $FAKE_AGY is a folder: `usage` there is what `agy usage` says is left, `out` means signed out, `old` a version without ACP, `log` gets every line it is sent. */
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+ *  $FAKE_AGY is a folder: `usage` there is what `agy usage` says is left, `out` means signed out, `old` a version without ACP, `older` one that cannot sign in from a command until `update`, `log` gets every line it is sent. */
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 
 const at = process.env.FAKE_AGY, args = process.argv.slice(2);
 const log = (o) => appendFileSync(join(at, 'log'), JSON.stringify(o) + '\n');
+if (args[0] === 'update') { log({ args }); if (existsSync(join(at, 'stuck'))) { console.error('no network'); process.exit(1); } rmSync(join(at, 'older'), { force: true }); process.exit(0); }
+if (args[0] === 'login' && existsSync(join(at, 'older'))) { console.error('Error: unexpected argument "login".\nPrompts are read only from -p/--print, -i/--prompt-interactive, or stdin, so this argument would have been ignored.'); process.exit(2); }
 if (args[0] === 'login') process.exit(existsSync(join(at, 'out')) ? 1 : 0);
 if (args[0] === 'usage' && !existsSync(join(at, 'old'))) {
   const rows = existsSync(join(at, 'usage')) ? readFileSync(join(at, 'usage'), 'utf8') : 'Gemini Models\tWeekly Limit Remaining\t44%\t2036-12-08T07:58:22Z\nGemini Models\tFive Hour Limit Remaining\t93%\t2036-12-03T01:37:47Z\nClaude and GPT models\tWeekly Limit Remaining\t0%\t2036-12-06T17:04:14Z\nClaude and GPT models\tFive Hour Limit Remaining\tdisabled\t\n';

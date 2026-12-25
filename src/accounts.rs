@@ -179,6 +179,8 @@ pub fn bin(agent: Agent) -> String {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status { pub id: String, pub installed: bool, pub logged_in: bool, pub detail: String, pub bridge: bool,
+    /// The CLI is from before it could sign in from a command.
+    pub old: bool,
     /// The folder the login is read from.
     pub home: String,
     /// What stops this account from being used as it was set up.
@@ -189,7 +191,7 @@ pub struct Status { pub id: String, pub installed: bool, pub logged_in: bool, pu
 pub async fn status(a: &Account) -> Status {
     let var = var_of(a);
     if var.is_some() { read_shell(std::slice::from_ref(a)).await; }
-    let mut s = Status { id: a.id.clone(), installed: true, logged_in: false, detail: String::new(), bridge: bridge_installed(a), home: home(a).to_string_lossy().into_owned(), problem: String::new(), key_found: var.map(|v| secret(v).is_some()) };
+    let mut s = Status { id: a.id.clone(), installed: true, logged_in: false, detail: String::new(), bridge: bridge_installed(a), home: home(a).to_string_lossy().into_owned(), old: false, problem: String::new(), key_found: var.map(|v| secret(v).is_some()) };
     if let Some(l) = &a.local {
         // There is no login. It works when the CLI is here and the server answers with the model.
         s.installed = which::which(bin(a.agent)).is_ok();
@@ -211,7 +213,9 @@ pub async fn status(a: &Account) -> Status {
             if s.logged_in { s.detail = format!("{}\n{}", d.out, d.err).lines().map(str::trim).find(|l| l.to_lowercase().contains("logged in")).unwrap_or("").into(); }
         }
         Ok(Ok(d)) if a.agent == Agent::Agy => {
-            s.problem = agy_problem(a).unwrap_or_default();
+            let said = format!("{}\n{}", d.out, d.err).to_lowercase();
+            s.old = d.code != 0 && ["unexpected argument", "unknown command", "unknown flag"].iter().any(|w| said.contains(w));
+            s.problem = if s.old { "agy ในเครื่องนี้เก่าเกินไป ยังไม่มีคำสั่งล็อกอินที่ Interline ใช้ ต้องเป็นรุ่น 1.5.28 ขึ้นไป".into() } else { agy_problem(a).unwrap_or_default() };
             s.logged_in = d.code == 0 && s.problem.is_empty();
         }
         Ok(Ok(d)) => {
@@ -225,6 +229,17 @@ pub async fn status(a: &Account) -> Status {
     s
 }
 
+/// Has AGY bring itself up to date, as its own command does.
+pub async fn update_agy(a: &Account) -> Result<()> {
+    if a.agent != Agent::Agy { return Err(user("อัปเดตจากที่นี่ได้เฉพาะ AGY")); }
+    let mut c = proc::command(bin(a.agent), &HOME, &env_for(a));
+    c.arg("update");
+    let d = tokio::time::timeout(Duration::from_secs(300), proc::run(c, Keep::Tail(4000))).await.map_err(|_| user("agy อัปเดตไม่เสร็จใน 5 นาที ลองรัน agy update ใน terminal"))??;
+    recheck(&a.id);
+    if d.code != 0 { return Err(user(format!("อัปเดต agy ไม่ได้ ลองรัน agy update ใน terminal\n{}", proc::tail(format!("{}{}", d.out, d.err).trim(), 600)))); }
+    if status(a).await.old { return Err(user("agy update เสร็จแล้วแต่ยังเป็นรุ่นเก่าอยู่ ในเครื่องอาจมี agy มากกว่าหนึ่งตัว ลองติดตั้งใหม่จากหน้าเว็บของ Antigravity")); }
+    Ok(())
+}
 /// A setting that takes away the one thing that keeps a helper in its folder: that AGY asks before it runs a command.
 fn agy_problem(a: &Account) -> Option<String> { agy_asks(&fs::read_to_string(home(a).join("settings.json")).unwrap_or_default()) }
 fn agy_asks(settings: &str) -> Option<String> {
