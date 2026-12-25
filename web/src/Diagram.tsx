@@ -11,7 +11,7 @@ function theme() {
   const s = getComputedStyle(document.documentElement), v = (n: string) => s.getPropertyValue(n).trim();
   const bg = v('--bg'), card = v('--card'), sunk = v('--sunk'), ink = v('--ink'), soft = v('--soft'), edge = v('--edge'), tint = v('--tint'), you = v('--you-bg');
   return {
-    darkMode: dark().matches, background: bg, fontFamily: "'Anuphan Variable', 'Noto Sans Thai', system-ui, sans-serif", fontSize: '15px',
+    darkMode: dark().matches, background: bg, fontFamily: "'Bai Jamjuree', 'Noto Sans Thai', system-ui, sans-serif", fontSize: '15px',
     primaryColor: card, primaryTextColor: ink, primaryBorderColor: edge, secondaryColor: sunk, secondaryTextColor: ink, secondaryBorderColor: edge, tertiaryColor: tint, tertiaryTextColor: ink, tertiaryBorderColor: edge,
     lineColor: soft, textColor: ink, mainBkg: card, nodeBorder: edge, clusterBkg: sunk, clusterBorder: edge, titleColor: ink, edgeLabelBackground: bg,
     noteBkgColor: you, noteTextColor: ink, noteBorderColor: edge, actorBkg: card, actorBorder: edge, actorTextColor: ink, signalColor: soft, signalTextColor: ink, labelBoxBkgColor: sunk, labelTextColor: ink, activationBkgColor: tint, activationBorderColor: edge,
@@ -27,7 +27,7 @@ function named(name: string): Rgba | null {
 /** The library is large, so it is fetched only when there is something to draw. */
 async function draw(code: string): Promise<string> {
   const { default: mermaid } = await import('mermaid');
-  await document.fonts.load("15px 'Anuphan Variable'", 'กa').catch(() => {}); // boxes are sized by the letters in them
+  await document.fonts.load("15px 'Bai Jamjuree'", 'กa').catch(() => {}); // boxes are sized by the letters in them
   // What an agent wrote is not trusted: at this level there are no links, clicks or HTML from it, and it cannot change these settings itself.
   mermaid.initialize({ startOnLoad: false, securityLevel: 'stricter', theme: 'base', themeVariables: theme() });
   const t = theme(), ink = parse(t.textColor), back = parse(t.secondaryColor);

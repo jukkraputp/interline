@@ -329,6 +329,8 @@ pub struct Talk {
     /// The session it stands under, and the one that opened it when that was not the person.
     #[serde(default)] pub parent: Option<String>,
     #[serde(default)] pub opened_by: Option<String>,
+    /// What it went through so far, for the map on the first page.
+    #[serde(default)] pub trail: crate::host::trail::Trail,
     pub created_at: u64,
     pub last_at: u64,
 }

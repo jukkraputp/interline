@@ -24,15 +24,16 @@ export function Jobs({ jobs, helpers, talk, agent }: { jobs: Job[]; helpers: Ask
   return (
     <details className="jobs">
       <summary><Layers aria-hidden="true" /><span className={n ? 'status s-running' : 'status s-stopped'}>{n ? `เบื้องหลัง ${n} งาน` : `งานเบื้องหลังจบแล้ว ${over.length} งาน`}</span><span className="names">{[...live.map((j) => j.name), ...helpers.map((a) => a.task.split('\n')[0])].join(', ')}</span></summary>
-      <ul>
-        {live.map((j) => <Row key={j.id} j={j} talk={talk} />)}
-        {helpers.map((a) => <Helper key={a.id} a={a} />)}
-        {over.map((j) => <Row key={j.id} j={j} talk={talk} />)}
-      </ul>
+      <JobList jobs={jobs} helpers={helpers} talk={talk} />
       {!talk && n > 0 && <p className="hint">อ่านจากบันทึกของ {cliName(agent)} ถ้าจะหยุดงานไหน ให้หยุดจากหน้าต่างที่เปิด session นี้</p>}
     </details>
   );
 }
+export const JobList = ({ jobs, helpers, talk }: { jobs: Job[]; helpers: Ask[]; talk?: string | undefined }) => <ul>
+  {jobs.filter((j) => j.state === 'running').map((j) => <Row key={j.id} j={j} talk={talk} />)}
+  {helpers.map((a) => <Helper key={a.id} a={a} />)}
+  {jobs.filter((j) => j.state !== 'running').reverse().map((j) => <Row key={j.id} j={j} talk={talk} />)}
+</ul>;
 function Row({ j, talk }: { j: Job; talk: string | undefined }) {
   const { fail } = useApp();
   const [open, setOpen] = useState(false), [text, setText] = useState<string | null>(null);

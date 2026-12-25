@@ -10,6 +10,7 @@ pub mod directory;
 pub mod letters;
 pub mod line;
 pub mod models;
+pub mod trail;
 
 use crate::marks::{Needs, asks};
 use crate::accounts;
@@ -123,7 +124,7 @@ impl Hosts {
     pub fn new(bridge: Arc<Bridge>) -> Arc<Hosts> {
         let old: Vec<Talk> = std::fs::read_to_string(at("talks.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         // One that was at work had no chance to say how it ended.
-        let all = old.into_iter().map(|mut t| { if t.state != TalkState::Idle && !t.away { t.needs = Some(Needs::Cut); } (t.id.clone(), Live::new(Talk { state: TalkState::Idle, pending: vec![], ..t }, None)) }).collect();
+        let all = old.into_iter().map(|mut t| { if t.state != TalkState::Idle && !t.away { t.needs = Some(Needs::Cut); t.trail.end(t.last_at); } (t.id.clone(), Live::new(Talk { state: TalkState::Idle, pending: vec![], ..t }, None)) }).collect();
         let h = Arc::new(Hosts { bridge, all: Mutex::new(all) });
         h.tell_natives();
         let _ = h.bridge.hosts.set(Arc::downgrade(&h));
@@ -199,7 +200,7 @@ impl Hosts {
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, letters: false, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), created_at: now(), last_at: now() };
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, letters: false, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), trail: Default::default(), created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
         self.all.lock().unwrap().insert(id.clone(), Live::new(talk, items));
@@ -432,9 +433,11 @@ impl Hosts {
         if item.kind == ItemKind::Text { l.words.clear(); }
         l.talk.last_at = now();
         let doing = match item.kind { ItemKind::Step if item.state == StepState::Running => Some(headline(&item.text, 120)), ItemKind::User => l.talk.doing.clone(), _ => None };
-        if doing != l.talk.doing { l.talk.doing = doing; self.bridge.push(&Push::Talk { talk: &l.talk }); }
-        self.bridge.push(&Push::Item { talk: id, item: &item });
         let items = l.items.get_or_insert_default();
+        let was = items.iter().rev().find(|i| i.id == item.id).map(|i| i.state);
+        let new = l.talk.trail.hear(&item, was, items.iter());
+        if doing != l.talk.doing || new { l.talk.doing = doing; self.bridge.push(&Push::Talk { talk: &l.talk }); }
+        self.bridge.push(&Push::Item { talk: id, item: &item });
         match items.iter_mut().find(|i| i.id == item.id) { Some(i) => *i = item, None => items.push_back(item) }
         while items.len() > ITEMS_KEPT { items.pop_front(); }
     }
@@ -493,6 +496,7 @@ impl Hosts {
                 else if t.mode == Mode::Plan && t.agent != Agent::Claude { Some(Needs::Plan) }
                 // With something still running beside it, it comes back by itself.
                 else if t.jobs.iter().any(Job::running) { None } else { Some(Needs::Look) };
+            t.trail.end(now());
             t.state = TalkState::Idle; t.doing = None; t.pending.clear(); t.error = why; t.last_at = now();
             if !recent.is_empty() { t.recent = recent; }
         });

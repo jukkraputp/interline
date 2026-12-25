@@ -6,7 +6,7 @@ A meta-harness that bridges Claude Code and Codex on your own computer: it has n
 
 The name comes from airline interline agreements: you keep one carrier's ticket and still connect onto another's flight.
 
-![A Claude Code session in Interline: its line runs beside the conversation, and leaves for a Codex helper](docs/overview.png)
+![The first page of Interline: each session is a line up to now, which leaves for a Codex helper and comes back](docs/overview.png)
 
 It does five things:
 
@@ -123,9 +123,17 @@ The session you opened is the orchestrator, with all of its own skills, MCP serv
 
 Helpers have no network and cannot commit. They report anything beyond that back to your session, which asks for your approval in its app as usual. A helper can also work in its own worktree and leave the result on a branch.
 
+### The first page
+
+Each session is a line that ends now: clay for Claude Code, green for Codex, blue for AGY. It leaves for a helper and comes back, and is dotted while it waits for one. The stops are what you asked for, the files it changed and the commands it ran. Recent time gets more room than old time. On the right is what it does, what its edits came to, and what it asks. A short command can be allowed right there, and anything longer is opened first, so that you see all of it.
+
+The page shows as many sessions as fit without scrolling. Those that wait for you come first, then those at work, then those that are done and not looked at. They keep their places while the page is open, but one that starts to wait for you comes in at the top at once. All others are in the sidebar, the quiet ones by project. A project can be folded, and stays so.
+
+Beside a conversation is a panel with the files it changed, its helpers and its work in the background. The files are those it changed with its own edit tools. What a command changed is not among them.
+
 ### Whose turn it is, and pins
 
-The sidebar puts sessions that wait for you in a group of their own, รอคุณ, apart from the quiet ones, ว่าง. Each says why: it asks permission, it ended with a question, it has a plan to show, it stopped on an error or because Interline closed, or it is done and you have not looked yet. Looking is enough for the last one. The others leave when you answer or press ไม่ต้องทำต่อแล้ว. Whether an answer ends with a question is told from its last lines, so it can be wrong. For sessions open elsewhere only questions and errors are told apart.
+The sidebar puts sessions that wait for you in a group of their own, รอคุณ, apart from the quiet ones. Each says why: it asks permission, it ended with a question, it has a plan to show, it stopped on an error or because Interline closed, or it is done and you have not looked yet. Looking is enough for the last one. The others leave when you answer or press ไม่ต้องทำต่อแล้ว. Whether an answer ends with a question is told from its last lines, so it can be wrong. For sessions open elsewhere only questions and errors are told apart.
 
 Pin a session from its row or its page to keep it at the top, whatever it is doing. Pins stay after a restart.
 
@@ -153,7 +161,7 @@ When a session runs out of quota it stops, and the bar over the message box says
 
 ### Work in the background
 
-Above the message box is a panel with what the session does beside the conversation: its own subagents, the commands it left running, such as a dev server, and helpers it called through Interline. Each says what it is doing now, for how long, and what it has printed or found. Each can be stopped by itself. While one runs, the session stays open, and closing it or quitting asks first. For sessions open elsewhere, such as in VS Code or a terminal, the panel is read from the CLI's own record, and nothing can be stopped from here. Of Codex sessions open elsewhere it shows subagents only.
+Beside the conversation, or above the message box where there is no room for that, is a panel with what the session does beside the conversation: its own subagents, the commands it left running, such as a dev server, and helpers it called through Interline. Each says what it is doing now, for how long, and what it has printed or found. Each can be stopped by itself. While one runs, the session stays open, and closing it or quitting asks first. For sessions open elsewhere, such as in VS Code or a terminal, the panel is read from the CLI's own record, and nothing can be stopped from here. Of Codex sessions open elsewhere it shows subagents only.
 
 ### Tables and diagrams
 

@@ -1,0 +1,123 @@
+/**
+ * The first page: what goes on, each session with its line up to now. As many stand here as fit without scrolling,
+ * and the rest are in the sidebar.
+ */
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { api, useApp } from './api.ts';
+import { Action, ago, cliName, took } from './bits.tsx';
+import type { Row } from './Shell.tsx';
+import { family } from './Shell.tsx';
+import { DAY, HOUR, MINUTE, began, brief, draw, marks, pick, type Drawn } from './trail.ts';
+import type { Agent, Stop, Trail } from './types.ts';
+
+/** The height of a row, the same as in the styles. */
+const TALL = 104, NARROW = 860, SIDES = 200 + 296;
+const NONE: Trail = { stops: [], files: 0, add: 0, del: 0 };
+const RANK = { waiting: 0, working: 1, done: 2, idle: 3 } as const;
+
+/** `still` holds the rows where they are while a message is being written, which makes the box under them grow. */
+export function Board({ rows, still, onShown }: { rows: Row[]; still: boolean; onShown: (ids: string[]) => void }) {
+  const box = useRef<HTMLDivElement>(null), [size, setSize] = useState<{ w: number; n: number } | null>(null), quiet = useRef(still);
+  quiet.current = still;
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const fit = (force: boolean) => setSize((was) => { const n = { w: el.clientWidth, n: was && quiet.current && !force ? was.n : Math.max(1, Math.floor(el.clientHeight / TALL)) }; return was && was.w === n.w && was.n === n.n ? was : n; });
+    fit(true);
+    const o = new ResizeObserver(() => fit(false)), all = () => fit(true);
+    o.observe(el); addEventListener('resize', all);
+    return () => { o.disconnect(); removeEventListener('resize', all); };
+  }, []);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 5000); return () => clearInterval(t); }, []);
+  // Something may just have happened.
+  const time = Math.max(now, Date.now());
+
+  const ranked = [...rows].sort((a, b) => RANK[a.group] - RANK[b.group] || (b.at ?? 0) - (a.at ?? 0)), held = useRef<string[]>([]);
+  const ids = size ? pick(held.current, ranked.map((r) => ({ id: r.id, urgent: r.group === 'waiting' })), size.n) : [];
+  held.current = ids;
+  const key = ids.join();
+  useEffect(() => { onShown(key ? key.split(',') : []); }, [key]);
+  const shown = ids.map((id) => rows.find((r) => r.id === id)!);
+
+  const wide = !!size && size.w >= NARROW, width = wide ? size.w - SIDES : 0;
+  const span = Math.min(7 * DAY, Math.max(4 * MINUTE, ...shown.map((r) => (time - began(r.trail ?? NONE, r.at ?? time)) * 1.08)));
+  return (
+    <div className="board">
+      {wide && <div className="times" aria-hidden="true"><span /><div>{marks(span, width).map((m) => <small key={m.name} style={{ left: m.x }}>{m.name}</small>)}<small className="now-mark" style={{ left: width }}>ตอนนี้</small></div><span /></div>}
+      <div className="rows" ref={box}><ul>{shown.map((r) => <li key={r.id} className={wide ? 'wide' : ''}>
+        <div className="title"><a href={r.href}>{r.title}</a><small>{!wide && <i className={`bead c-${r.agent}${r.group === 'working' ? ' live' : ''}`} />}{r.parent && 'ย่อย, '}{r.short}{!r.here && ', เปิดอยู่ที่อื่น'}</small></div>
+        {wide && <Track r={r} now={time} span={span} width={width} />}
+        <Say r={r} now={time} />
+      </li>)}</ul></div>
+    </div>
+  );
+}
+
+/** What a helper was called for, as far as its role says so. */
+function useWhy(): (s: Stop) => string {
+  const { asks, roles } = useApp().state;
+  return (s) => {
+    const a = asks.find((a) => a.agent === s.agent && Math.abs(a.startedAt - s.at) < 20_000), role = a?.role ? `${a.role} ${roles.find((r) => r.id === a.role)?.name ?? ''}` : '';
+    return `${{ claude: 'Claude', codex: 'Codex', agy: 'AGY' }[s.agent ?? 'codex']} ${a?.to ? 'ตอบ' : /review|ตรวจ/i.test(role) || a?.access === 'read' ? 'ตรวจ' : 'ช่วย'}`;
+  };
+}
+const Y = 44, LOW = 72;
+/** Down to the helper's line and back up, as wide as there is time for. */
+function bend(a: number, b: number, live: boolean): string {
+  const c = Math.min(24, Math.max(0, (b - a) / (live ? 1 : 2)));
+  return `M${a} ${Y}C${a + c * 0.75} ${Y} ${a + c * 0.4} ${LOW} ${a + c} ${LOW}H${live ? b : b - c}${live ? '' : `C${b - c * 0.4} ${LOW} ${b - c * 0.75} ${Y} ${b} ${Y}`}`;
+}
+const run = (all: [number, number][]) => all.filter(([a, b]) => b > a).map(([a, b]) => `M${a} ${Y}H${b}`).join('');
+function Track({ r, now, span, width }: { r: Row; now: number; span: number; width: number }) {
+  const why = useWhy(), t = r.trail ?? NONE, waits = r.group === 'waiting', live = r.group === 'working';
+  const d: Drawn = draw(t, now, span, width, waits, why), helped = d.away.some((a) => a.live);
+  // One that is open elsewhere has no record here. Its line only says since when it is there, and whether it is at work.
+  const bare = !t.stops.length;
+  return (
+    <div className={`track-row c-${r.agent}`} style={{ width }}>
+      <svg width={width} height={TALL} aria-hidden="true">
+        <path className="edge" d={`M${width} 0V${TALL}`} />
+        {bare && <path className="off" d={`M${Math.max(0, width - 96)} ${Y}H${width}`} />}
+        <path className="off" d={run(d.off)} />
+        {d.away.map((a, i) => <path key={i} className={`on c-${a.agent}`} d={bend(a.from, Math.max(a.to, a.from + 12), a.live)} />)}
+        <path className="on" d={run(d.on)} /><path className="wait" d={d.wait.filter(([a, b]) => b - a > 20).map(([a, b]) => `M${a + 14} ${Y}H${b - 8}`).join('')} />
+        {d.cap !== null && <path className="on" d={`M${d.cap} ${Y - 9}V${Y + 9}`} />}
+      </svg>
+      {d.dots.map((o, i) => <i key={i} className="dot" style={{ left: o.x, top: o.agent ? LOW : Y }} />)}
+      {waits ? <i className="dot you" style={{ left: width, top: Y }} /> : live && <i className={`dot beat c-${helped ? d.away.findLast((a) => a.live)!.agent : r.agent}`} style={{ left: width, top: helped ? LOW : Y }} />}
+      {d.names.map((n, i) => <small key={i} className={n.agent ? `low c-${n.agent}` : ''} style={{ left: n.x }}>{n.name}</small>)}
+    </div>
+  );
+}
+
+/** Seconds only count in the first minutes. */
+const long = (from: number, to: number) => { const m = Math.floor((to - from) / MINUTE); return m < 3 ? took(from, to) : m < 60 ? `${m} นาที` : `${Math.floor(m / 60)} ชม.${m % 60 ? ` ${m % 60} นาที` : ''}`; };
+const doing = (s: string) => { const b = brief(s); return b.known ? `กำลัง${b.text}` : <>กำลังทำ <code>{b.text}</code></>; };
+/** What it does, what it wants, and what its edits came to. */
+function Say({ r, now }: { r: Row; now: number }) {
+  const { state, fail } = useApp(), talk = state.talks.find((t) => t.id === r.id), p = talk?.pending[0], t = r.trail ?? NONE;
+  const helper = r.group === 'working' ? t.stops.findLast((s) => s.kind === 'helper' && s.end === null && s.agent) : undefined, since = began(t, r.at ?? now);
+  // Only a command that can be read here whole is decided on here. Anything else is opened first.
+  const whole = p?.kind === 'command' && !p.title.trim().includes('\n') && p.title.length <= 72 && p.why.length <= 72;
+  const answer = (yes: boolean) => api('POST', `talks/${r.id}/answer`, { id: p!.id, yes }).catch(fail);
+  const files = t.files > 0 && <span>{t.files} ไฟล์ <span className="plus">+{t.add}</span> <span className="minus">−{t.del}</span></span>;
+  const asks = p && ({ command: 'ขอรัน', edit: 'ขอแก้ไฟล์', helper: 'ขอเรียกผู้ช่วย', plan: 'เสนอแผนให้ดู', question: 'มีคำถามถึงคุณ', tool: 'ขอใช้เครื่องมือ' })[p.kind];
+  return (
+    <div className="say">
+      <p>{r.group === 'waiting' ? <><b className="you">รอคุณ</b> {asks ?? r.now}{whole && <> <code>{p.title.trim()}</code></>}</>
+        : helper ? <>{cliName(helper.agent as Agent)} กำลังช่วย</> : r.group === 'working' ? <span title={r.now ?? undefined}>{r.now ? doing(r.now) : 'กำลังทำ'}</span>
+        : r.group === 'done' ? <b>เสร็จแล้ว ยังไม่ได้ดู</b> : r.jobs > 0 ? <>เบื้องหลัง {r.jobs} งาน</> : 'ว่าง'}</p>
+      <small>{r.group === 'working' ? <span>{helper ? `${cliName(r.agent)} รอผล ${long(helper.at, now)}` : r.trail ? long(since, now) : ''}</span> : whole && p.why && p.why !== p.title ? <span>{p.why}</span> : r.at ? <span>{ago(r.at)}</span> : null}{files}</small>
+      {r.group === 'waiting' && (p && whole ? <div className="row"><Action className="ask" run={() => answer(true)}>อนุญาต</Action><Action run={() => answer(false)}>ไม่อนุญาต</Action></div> : <div className="row"><a className="button ask" href={r.href}>เปิดดู</a></div>)}
+    </div>
+  );
+}
+/** The rows of a list by the folder they work in, the one used last first. */
+export function byFolder(rows: Row[]): { folder: string; rows: ReturnType<typeof family> }[] {
+  const all = new Map<string, Row[]>();
+  for (const r of [...rows].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))) all.set(r.folder, [...(all.get(r.folder) ?? []), r]);
+  return [...all].map(([folder, list]) => ({ folder, rows: family(list) }));
+}
+/** How long ago, in as little room as there is in the sidebar. */
+export const since = (t: number) => { const a = Date.now() - t; return a < HOUR ? `${Math.max(1, Math.floor(a / MINUTE))} นาที` : a < DAY ? `${Math.floor(a / HOUR)} ชม.` : a < 2 * DAY ? 'เมื่อวาน' : `${Math.floor(a / DAY)} วัน`; };

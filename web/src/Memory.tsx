@@ -20,6 +20,8 @@ export function Meter() {
   const { memory: m } = useApp().state;
   const agents = m.items.reduce((n, i) => n + i.currentMb, 0);
   const low = m.disk.freeMb < m.disk.reserveMb;
+  // It is only in the way while there is room for everything.
+  if (!low && !m.queue.length) return null;
   return (
     <a className="meter" href="#/memory">
       <Bar />

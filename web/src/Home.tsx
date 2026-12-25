@@ -6,7 +6,8 @@ import { Action, Field, Popover, base, cliName, homeless } from './bits.tsx';
 import { AccountPick } from './AccountPick.tsx';
 import { ModelPick, kept, useModels } from './Models.tsx';
 import { ModePick, Words } from './Session.tsx';
-import { useSessions } from './Shell.tsx';
+import type { Row } from './Shell.tsx';
+import { Board } from './Board.tsx';
 import { useDraft } from './draft.ts';
 import { LimitWarning } from './Limits.tsx';
 import { outgoing } from './list.ts';
@@ -18,7 +19,21 @@ const KEY = 'interline.last';
 const NONE = '-';
 const last = (): Partial<Last> => { try { return JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Last>; } catch { return {}; } };
 
-export function Home({ statuses, under }: { statuses: Record<string, AccountStatus>; /** The session that the new one is to be a part of. */ under: string }) {
+/** The map with the box for something new under it. Without a session to show, or for a part of another one, the box stands alone. */
+export function Home({ statuses, under, rows, onShown }: { statuses: Record<string, AccountStatus>; under: string; rows: Row[]; onShown: (ids: string[]) => void }) {
+  const alone = !rows.length || !!under, [writing, setWriting] = useState(false);
+  useEffect(() => { if (alone) onShown([]); }, [alone]);
+  if (alone) return <main className="page home"><Start key={under} statuses={statuses} under={under} /></main>;
+  const waits = rows.filter((r) => r.group === 'waiting').length, busy = rows.filter((r) => r.group === 'working').length, done = rows.filter((r) => r.group === 'done').length;
+  return (
+    <main className="first">
+      <header><h1>งาน</h1><p>{waits > 0 && <b className="you">{waits} งานรอคุณ</b>}{busy > 0 && <span>กำลังทำอยู่ {busy} งาน</span>}{done > 0 && <span>เสร็จแล้ว ยังไม่ได้ดู {done} งาน</span>}{!waits && !busy && !done && <span>ไม่มีงานที่กำลังทำ</span>}</p><a href="#/routes">ดูเส้นทางแบบละเอียด</a></header>
+      <Board rows={rows} still={writing} onShown={onShown} />
+      <Start docked statuses={statuses} under="" onWriting={setWriting} />
+    </main>
+  );
+}
+function Start({ statuses, under, docked, onWriting }: { statuses: Record<string, AccountStatus>; /** The session that the new one is to be a part of. */ under: string; /** At the foot of the page, under the map. */ docked?: boolean; onWriting?: (on: boolean) => void }) {
   const { state, fail } = useApp(), parent = state.talks.find((t) => t.id === under);
   // A part of another one begins where that one works, and in the same way.
   const was = useRef<Partial<Last>>(parent ? { ...last(), agent: parent.agent, folder: homeless(parent.folder) ? NONE : parent.folder, how: parent.mode } : last()).current;
@@ -44,44 +59,45 @@ export function Home({ statuses, under }: { statuses: Record<string, AccountStat
     if (!parent) try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, how: mode, models, efforts, accounts: { ...was.accounts, ...(used ? { [agent]: used.id } : {}) } })); } catch { /* the choice is only a convenience */ }
     try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder: folder === NONE ? '' : folder, text: outgoing(text), mode, model, effort, helpers, parent: parent?.id ?? null }); setText(''); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
   };
-  const open = useSessions().filter((x) => x.state !== 'idle').sort((a, b) => Number(b.state === 'waiting') - Number(a.state === 'waiting'));
+  const writing = !!text.trim();
+  useEffect(() => onWriting?.(writing), [writing]);
   const bare = (['claude', 'codex'] as Agent[]).filter((g) => { const all = state.accounts.filter((a) => a.agent === g && statuses[a.id]); return all.length > 0 && !all.some((a) => statuses[a.id]!.bridge); });
+  const hints = <>
+      {mode === 'auto' && used?.local && <p className="hint">บัญชีนี้ใช้โมเดลในเครื่อง ตัวตรวจของ Auto จึงเป็นโมเดลเดียวกันด้วย และอาจกันสิ่งที่เสี่ยงได้ไม่ดีเท่า ถ้าไม่แน่ใจให้ใช้แก้ไฟล์ได้เลยหรือถามก่อน</p>}
+      {mode === 'auto' && !used?.local && <p className="hint">Auto ทำต่อเองโดยไม่ถาม {agent === 'agy' ? 'AGY ตัดสินเองว่าอะไรปลอดภัย และอ่านเขียนนอกโฟลเดอร์ได้ด้วย' : <>และให้ตัวตรวจของ {cliName(agent)} กันสิ่งที่เสี่ยง ตัวตรวจพลาดได้</>}{folder !== NONE && ' ใช้กับโปรเจกต์ที่ย้อนกลับด้วย git ได้'}</p>}
+      {folder === NONE && <p className="hint">session นี้ได้โฟลเดอร์ว่างของตัวเองใน ~/.interline/no-folder ปิด session แล้วโฟลเดอร์ที่ยังว่างจะถูกลบ ถ้ามีไฟล์จะเก็บไว้</p>}
+  </>;
   return (
-    <main className="page home">
-      <h1>{parent ? 'session ย่อยใหม่' : 'session ใหม่'}</h1>
+    <div className={docked ? 'start-box docked' : 'start-box'}>
+      {!docked && <h1>{parent ? 'session ย่อยใหม่' : 'session ใหม่'}</h1>}
       {parent && <p className="under">อยู่ใต้ <a href={`#/s/${parent.id}`}>{parent.title}</a> <a className="button quiet" href="#/home">ไม่เอาไว้ใต้ session นี้</a></p>}
       <form className="composer" onSubmit={(e) => { e.preventDefault(); void go(); }}>
         <div className="row where">
-          <Picker folder={folder} onPick={(f) => { setFolder(f); if (state.habits[f]) { setAccount(''); setHelpers(undefined); } }} />
-          <AccountPick agent={agent} own={used?.id} helpers={helpers} onOwn={setAccount} onHelpers={setHelpers} note={habit && !account && chosen === undefined && habit.accounts[agent] === used?.id ? 'ตามที่ใช้กับโฟลเดอร์นี้ครั้งก่อน' : ''} />
+          <Picker up={!!docked} folder={folder} onPick={(f) => { setFolder(f); if (state.habits[f]) { setAccount(''); setHelpers(undefined); } }} />
+          <AccountPick up={!!docked} agent={agent} own={used?.id} helpers={helpers} onOwn={setAccount} onHelpers={setHelpers} note={habit && !account && chosen === undefined && habit.accounts[agent] === used?.id ? 'ตามที่ใช้กับโฟลเดอร์นี้ครั้งก่อน' : ''} />
         </div>
-        <Words agent={agent} account={used?.id} folder={folder === NONE ? '' : folder} value={text} onChange={setText} onSend={() => void go()} rows={3} label="งานที่จะให้ทำ" placeholder={`ให้ ${cliName(agent)} ทำอะไร`} />
+        <Words up={!!docked} agent={agent} account={used?.id} folder={folder === NONE ? '' : folder} value={text} onChange={setText} onSend={() => void go()} rows={docked ? 1 : 3} label="งานที่จะให้ทำ" placeholder={`ให้ ${cliName(agent)} ทำอะไร`} />
         <div className="row">
           <div className="row tools">
           <span className="pair" role="radiogroup" aria-label="ใช้อะไร">{(['claude', 'codex', ...(state.accounts.some((a) => a.agent === 'agy') ? ['agy'] : [])] as Agent[]).map((a) => <label key={a}><input type="radio" name="agent" checked={agent === a} onChange={() => { setAgent(a); setAccount(''); }} /><i className={`bead c-${a}`} />{cliName(a)}</label>)}</span>
-          <ModelPick key={used?.id} account={used?.id} value={model} effort={effort} onPick={(m, e) => { setModels({ ...models, [agent]: m }); setEfforts({ ...efforts, [agent]: e }); }} onEffort={(e) => setEfforts({ ...efforts, [agent]: e })} />
+          <ModelPick up={!!docked} key={used?.id} account={used?.id} value={model} effort={effort} onPick={(m, e) => { setModels({ ...models, [agent]: m }); setEfforts({ ...efforts, [agent]: e }); }} onEffort={(e) => setEfforts({ ...efforts, [agent]: e })} />
           <ModePick value={mode} onPick={setMode} />
           </div>
           <button className="primary send" disabled={!text.trim() || busy} aria-label="เริ่ม session"><ArrowUp aria-hidden="true" /></button>
         </div>
       </form>
+      {!docked ? hints : writing && (mode === 'auto' || folder === NONE) && <div className="hints">{hints}</div>}
       {used && <LimitWarning id={used.id} model={model} />}
-      {mode === 'auto' && used?.local && <p className="hint">บัญชีนี้ใช้โมเดลในเครื่อง ตัวตรวจของ Auto จึงเป็นโมเดลเดียวกันด้วย และอาจกันสิ่งที่เสี่ยงได้ไม่ดีเท่า ถ้าไม่แน่ใจให้ใช้แก้ไฟล์ได้เลยหรือถามก่อน</p>}
-      {mode === 'auto' && !used?.local && <p className="hint">Auto ทำต่อเองโดยไม่ถาม {agent === 'agy' ? 'AGY ตัดสินเองว่าอะไรปลอดภัย และอ่านเขียนนอกโฟลเดอร์ได้ด้วย' : <>และให้ตัวตรวจของ {cliName(agent)} กันสิ่งที่เสี่ยง ตัวตรวจพลาดได้</>}{folder !== NONE && ' ใช้กับโปรเจกต์ที่ย้อนกลับด้วย git ได้'}</p>}
-      {folder === NONE && <p className="hint">session นี้ได้โฟลเดอร์ว่างของตัวเองใน ~/.interline/no-folder ปิด session แล้วโฟลเดอร์ที่ยังว่างจะถูกลบ ถ้ามีไฟล์จะเก็บไว้</p>}
       {out && <p className="queued"><span>{used.label} {used.local && s.problem ? `ยังใช้ไม่ได้ ${s.problem}` : s.installed ? 'ยังใช้ไม่ได้ เพราะยังไม่ได้ล็อกอิน' : `ยังใช้ไม่ได้ เพราะไม่พบ ${cliName(agent)} ในเครื่อง`}</span><a className="button" href="#/accounts">ไปที่บัญชี</a></p>}
       {bare.length > 0 && !out && <p className="queued"><span>{bare.map(cliName).join(' กับ ')} ยังไม่ติดสะพาน จึงเรียกอีกฝั่งมาช่วยไม่ได้</span><a className="button" href="#/accounts">ไปติดสะพาน</a></p>}
-      {open.length > 0 && <section><ul className="now">{open.map((x) => (
-        <li key={x.id}><a href={x.href}><i className={`bead c-${x.agent}`} /><span className="what"><b>{x.title}</b><small>{x.now ?? x.place}</small></span><span className={`status s-${x.state === 'waiting' ? 'waiting' : 'running'}`}>{x.state === 'waiting' ? 'รอคุณ' : 'กำลังทำ'}</span></a></li>
-      ))}</ul></section>}
-    </main>
+    </div>
   );
 }
 
 const Place = ({ folder }: { folder: string }) => <>{folder === NONE ? <MessageSquare aria-hidden="true" /> : <Folder aria-hidden="true" />}<span>{folder === NONE ? 'ไม่ใช้โฟลเดอร์' : base(folder)}</span></>;
 /** Projects first, then other git folders on this computer. A path can be pasted, a new folder made, or none used. */
-function Picker({ folder, onPick }: { folder: string; onPick: (p: string) => void }) {
-  return <Popover label="เลือกโฟลเดอร์" title={folder === NONE ? 'เลือกโฟลเดอร์' : folder} button={<><Place folder={folder} /><ChevronDown aria-hidden="true" className="chev" /></>}>{(close) => <Folders folder={folder} onPick={(p) => { onPick(p); close(); }} />}</Popover>;
+function Picker({ folder, onPick, up }: { up: boolean; folder: string; onPick: (p: string) => void }) {
+  return <Popover up={up} label="เลือกโฟลเดอร์" title={folder === NONE ? 'เลือกโฟลเดอร์' : folder} button={<><Place folder={folder} /><ChevronDown aria-hidden="true" className="chev" /></>}>{(close) => <Folders folder={folder} onPick={(p) => { onPick(p); close(); }} />}</Popover>;
 }
 const above = (p: string) => p.replace(/[\\/][^\\/]+[\\/]?$/, '') || '/';
 function Folders({ folder, onPick }: { folder: string; onPick: (p: string) => void }) {

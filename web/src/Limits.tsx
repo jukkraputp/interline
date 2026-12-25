@@ -38,27 +38,27 @@ export function LimitNote({ id }: { id: string }) {
   if (!w.length) return null;
   return <small className={w.some((x) => used(x) >= NEAR) ? 'bad' : ''}>ใช้ไป {w.map((x) => `${span(x.minutes)} ${Math.round(used(x))}%`).join(', ')}</small>;
 }
-/** The two columns that every account is shown in: what fills up within a day or so, and what takes longer. */
+/** The two rows that every account is shown in: what fills up within a day or so, and what takes longer. */
 const SPLIT = 2880;
-const COLUMNS = [[300, (w: Limit) => w.minutes < SPLIT], [10080, (w: Limit) => w.minutes >= SPLIT]] as const;
+const KINDS = [[300, (w: Limit) => w.minutes < SPLIT], [10080, (w: Limit) => w.minutes >= SPLIT]] as const;
 /** At the foot of the sidebar: how much is used, in the same form for every CLI. It is of the account whose session is open, or else of each one that new work would go to. */
 export function LimitMeter({ account, model }: { account: string | undefined; model?: string | null | undefined }) {
   const { state } = useApp();
   const ids = account ? [account] : (['claude', 'codex'] as const).map((g) => state.settings.accounts[g] ?? g);
   const rows = ids.flatMap((id) => { const a = state.accounts.find((x) => x.id === id), w = main(state.limits[id], model); return a && w.length ? [{ a, w }] : []; });
   if (!rows.length) return null;
-  return <a className="meter quotas" href="#/accounts" title={rows.map(({ a, w }) => [a.label, ...w.map(say)].join('\n')).join('\n\n')}>
-    <small aria-hidden="true">ใช้ไป</small>{COLUMNS.map(([m]) => <small key={m} aria-hidden="true">{span(m)}</small>)}
-    {rows.map(({ a, w }) => <Fragment key={a.id}>
-      <span className="who"><i className={`bead c-${a.agent}`} /><span className="sr">โควตาที่ใช้ไปของ {a.label}</span></span>
-      {COLUMNS.map(([m, fits]) => {
+  return <a className="quotas" href="#/accounts" title={rows.map(({ a, w }) => [a.label, ...w.map(say)].join('\n')).join('\n\n')}>{rows.map(({ a, w }) => {
+    // The one that fills up first is the one to know the end of.
+    const next = [...w].filter((x) => x.resetsAt && used(x) > 0).sort((p, q) => p.minutes - q.minutes)[0], alone = state.accounts.filter((x) => x.agent === a.agent).length < 2;
+    return <span key={a.id} className={`quota c-${a.agent}`}>
+      <span className="who"><b><span className="sr">โควตาที่ใช้ไปของ </span>{alone ? { claude: 'Claude', codex: 'Codex', agy: 'AGY' }[a.agent] : a.label}</b>{next && <small>รีเซ็ต{until(next.resetsAt!)}</small>}</span>
+      {KINDS.map(([m, fits]) => {
         const x = w.filter(fits).sort((p, q) => used(q) - used(p))[0];
         // Not every plan has both. An empty bar would say that nothing was used.
-        if (!x) return <small key={m} className="none">ไม่มี<span className="sr">โควตาแบบ {span(m)}</span></small>;
-        return <span key={m} className={`quota c-${a.agent}`}><Bar w={x} /><small className={used(x) >= NEAR ? 'bad' : ''}><span className="sr">{span(x.minutes)} </span>{Math.round(used(x))}%</small></span>;
+        return <Fragment key={m}><small>{x ? span(x.minutes) : span(m)}</small>{x ? <><Bar w={x} /><b className={used(x) >= NEAR ? 'bad' : ''}>{Math.round(used(x))}%</b></> : <small className="none">ไม่มี</small>}</Fragment>;
       })}
-    </Fragment>)}
-  </a>;
+    </span>;
+  })}</a>;
 }
 /** Over the message box, only when a limit is near. */
 export function LimitWarning({ id, model, children }: { id: string; model?: string | null | undefined; children?: ReactNode }) {

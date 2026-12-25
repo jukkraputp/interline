@@ -18,6 +18,7 @@ import { split } from '../web/src/families.ts';
 import { pieces } from '../web/src/links.ts';
 import * as paths from '../web/src/paths.ts';
 import { contrast, parse, readable } from '../web/src/tones.ts';
+import * as line from '../web/src/trail.ts';
 import { back, level, newLine, outgoing, shown, space, toggle } from '../web/src/list.ts';
 
 const CLAUDE = process.env.INTERLINE_CLAUDE_BIN ?? 'claude', CODEX = process.env.INTERLINE_CODEX_BIN ?? 'codex';
@@ -474,6 +475,46 @@ it('files, pictures and videos that a session names can be opened, and nothing b
   assert.equal((await fetch(media(there), { headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
   assert.deepEqual(await api('POST', 'files/open', { path: there, with: 'app' }), { opened: false }); // no windows in the tests
   await api('DELETE', `talks/${open}`, {});
+});
+
+test('the map: who stands on it, and who gives way', () => {
+  const r = (...ids) => ids.map((id) => ({ id: id.replace('!', ''), urgent: id.endsWith('!') }));
+  assert.deepEqual(line.pick([], r('w!', 'a', 'b', 'c'), 3), ['w', 'a', 'b'], 'the most pressing ones first');
+  assert.deepEqual(line.pick(['w', 'a', 'b'], r('b', 'c', 'a', 'w'), 3), ['w', 'a', 'b'], 'nobody moves while the page is open');
+  assert.deepEqual(line.pick(['w', 'a', 'b'], r('n!', 'w', 'a', 'b'), 3), ['n', 'w', 'a'], 'one that waits for the person comes in at once');
+  assert.deepEqual(line.pick(['a', 'b'], r('a!', 'b', 'c', 'd'), 3), ['a', 'b', 'c'], 'more room is filled up');
+  assert.deepEqual(line.pick(['a', 'b', 'c'], r('c!', 'a', 'b'), 1), ['c'], 'and with less, the one that waits stays');
+  assert.deepEqual(line.pick(['gone', 'a'], r('a', 'b'), 2), ['a', 'b']);
+});
+
+test('the map: a line with its stops, and names that do not run into each other', () => {
+  const M = line.MINUTE, now = 1e12, at = (min, kind, more = {}) => ({ at: now - min * M, kind, names: [], agent: null, end: null, ...more });
+  const x = line.place(60 * M, 600);
+  assert.deepEqual([x(0), Math.round(x(60 * M)), x(90 * M)].map(Math.round), [600, 0, 0]);
+  assert.ok(x(10 * M) - x(30 * M) < 600 - x(10 * M) + 1 && x(5 * M) > x(20 * M), 'recent time has the most room');
+  const ticks = line.marks(3 * line.DAY, 600); assert.ok(ticks.length > 3 && ticks.every((t, i) => !i || ticks[i - 1].x - t.x >= 60));
+  const stops = [at(50, 'ask'), at(40, 'edit', { names: ['a-very-long-file-name.ts'] }), at(30, 'helper', { agent: 'codex', end: now - 20 * M }), at(12, 'run', { names: ['cd x && pnpm test'] })];
+  const d = line.draw({ stops, files: 1, add: 1, del: 1 }, now, 60 * M, 700, true, () => 'Codex ตรวจ');
+  assert.equal(d.on.length, 2); assert.equal(d.wait.length, 1); assert.deepEqual([d.away.length, d.away[0].agent, d.away[0].live, d.cap], [1, 'codex', false, null]);
+  assert.deepEqual(d.names.map((n) => n.name).sort(), ['Codex ตรวจ', 'รัน test', 'สั่งงาน', 'แก้ 1 ไฟล์'].sort());
+  const done = line.draw({ stops: [...stops, at(5, 'end')], files: 0, add: 0, del: 0 }, now, 60 * M, 700, false, () => '');
+  assert.ok(done.cap > 0 && done.cap < 700);
+  const busy = line.draw({ stops: [at(3, 'ask'), ...Array.from({ length: 30 }, (_, i) => at(3 - i / 10, i % 2 ? 'run' : 'edit', { names: [`f${i}.ts`] }))], files: 0, add: 0, del: 0 }, now, 60 * M, 700, false, () => '');
+  assert.ok(busy.dots.length < 12 && busy.names.every((n, i) => busy.names.every((o, k) => i === k || Math.abs(n.x - o.x) >= (line.wide(n.name) + line.wide(o.name)) / 2 - 0.01)));
+  assert.deepEqual(['/a/b/c.ts', 'cargo test --all', 'rg foo src lib', 'ls'].map((s) => line.brief(s).text), ['c.ts', 'รัน test', 'rg foo src', 'ls']);
+});
+
+it('keeps the stops of a session for the map, over a restart as well', async () => {
+  models.brain = (c) => (c.step === 0 ? { call: ['Write', { file_path: join(repo, 'new.txt'), content: 'one\ntwo\n' }] } : c.step === 1 ? { call: ['Bash', { command: 'echo stop-here' }] } : { text: 'done' });
+  const { id } = await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'make a file', mode: 'edit' });
+  await eventually(async () => { const t = await talk(id); if (t.pending[0]) await api('POST', `talks/${id}/answer`, { id: t.pending[0].id, yes: true }).catch(() => {}); return t.state === 'idle'; }, 'the turn ends');
+  const kinds = async () => (await talk(id)).trail.stops.map((s) => `${s.kind} ${s.names.join()}`.trim());
+  assert.deepEqual(await kinds(), ['ask make a file', 'edit new.txt', 'run echo stop-here', 'end']);
+  const { files, add, del } = (await talk(id)).trail; assert.deepEqual([files, add, del], [1, 2, 0]);
+  await quit(app); [app, port] = await start();
+  await api('POST', `talks/${id}/send`, { text: 'second' }); await settled(id);
+  assert.deepEqual((await kinds()).slice(3), ['end', 'ask second', 'end']);
+  await api('DELETE', `talks/${id}`, {});
 });
 
 test('paths: what may be a file in the words of an agent', () => {

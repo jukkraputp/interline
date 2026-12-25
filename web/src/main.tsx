@@ -1,5 +1,10 @@
 import { createRoot } from 'react-dom/client';
-import '@fontsource-variable/anuphan';
+import '@fontsource/bai-jamjuree/latin-400.css';
+import '@fontsource/bai-jamjuree/latin-500.css';
+import '@fontsource/bai-jamjuree/latin-600.css';
+import '@fontsource/bai-jamjuree/thai-400.css';
+import '@fontsource/bai-jamjuree/thai-500.css';
+import '@fontsource/bai-jamjuree/thai-600.css';
 import '@fontsource/jetbrains-mono/latin-400.css';
 import './style.css';
 import { AppContext, useAppState } from './api.ts';

@@ -7,7 +7,7 @@
     "dev": "vite build --watch"
   },
   "dependencies": {
-    "@fontsource-variable/anuphan": "^5.3.1",
+    "@fontsource/bai-jamjuree": "^5.3.1",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "lucide-react": "^1.96.0",
     "mermaid": "^13.0.0",
