@@ -643,3 +643,6 @@ pub fn resume_command(a: &Account, native: &str, folder: &str) -> std::process::
     match a.agent { Agent::Claude => c.args(["--resume", native]), Agent::Codex => c.args(["resume", native]), Agent::Agy => c.args(["--conversation", native]) };
     c.into_std()
 }
+/// What a session cannot know by itself: where its words are read, and what can be seen there.
+const PAGE: &str = "The person reads this conversation on the page of Interline, which is an app and not a terminal. The page shows pictures (png, jpg, gif, webp, svg) and plays videos (mp4, mov, webm) in place. To show one, write its full path in your answer between backticks, such as `/path/to/clip.mp4`. So never say that you cannot show a picture or play a video here, and do not open another app for it unless the person asks for that. Convert a video in any other format first. A file inside a hidden folder may not be shown: put a copy in the temporary folder. Other files that you name by their path become links, and Mermaid code blocks become diagrams.";
+

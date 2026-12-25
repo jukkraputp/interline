@@ -64,6 +64,8 @@ pub fn look(folder: &str, name: &str, folders: &[PathBuf]) -> Option<Found> {
     if name.is_empty() || name.len() > 1000 { return None; }
     let p = match name.strip_prefix("~/") { Some(r) => user_home().join(r), None => Path::new(folder).join(name) };
     if !p.is_absolute() { return None; }
+    // macOS puts a narrow space before AM and PM in the names of its recordings, which comes back as a plain one.
+    let p = if p.exists() { p } else { PathBuf::from(p.to_string_lossy().replace(" AM", "\u{202f}AM").replace(" PM", "\u{202f}PM")) };
     let p = open_to(&p, folders)?;
     let (kind, size) = kind(&p)?;
     Some(Found { path: p.to_string_lossy().into_owned(), kind, size })

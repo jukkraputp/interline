@@ -13,7 +13,7 @@ export function spot(raw: string): Spot {
 /** Whether it is worth asking for. A name needs a folder or an ending, and is no address, option or call. */
 export function likely(s: string): boolean {
   const { name } = spot(s);
-  return name.length > 2 && name.length < 400 && !/[\n*?|<>"`]|:\/\/|^-|\(\)|^\/\/|\s-|&&/.test(name) && (/[^\s/]\.[a-z][a-z0-9]{0,9}$/i.test(name) || /^(?:~|\.{1,2})?\/[^/\s]/.test(name) || /^[\w@.-]+(?:\/[\w@.-]+)+\/?$/.test(name));
+  return name.length > 2 && name.length < 400 && !/[\n*?|<>"`]|:\/\/|^-|\(\)|^\/\/|&&/.test(name) && (!/\s-/.test(name) || MEDIA.test(name)) && (/[^\s/]\.[a-z][a-z0-9]{0,9}$/i.test(name) || /^(?:~|\.{1,2})?\/[^/\s]/.test(name) || /^[\w@.-]+(?:\/[\w@.-]+)+\/?$/.test(name));
 }
 // In plain words only what holds a folder or a known ending counts, and Thai right behind it does not belong to it.
 const BARE = /(?:(?:~|\.{1,2})?\/)?(?:[\w@+-][\w@.+-]*\/)*[\w@+-][\w@.+-]*\.[a-z][a-z0-9]{0,9}(?::\d+(?::\d+)?)?(?![\w/])/gi;
@@ -37,7 +37,7 @@ export function mediaIn(text: string): string[] {
   const own = new Set<string>(), found = new Set<string>();
   const rest = text.replace(/^\s*```[\s\S]*?^\s*```/gm, '').replace(/!\[[^\]]*\]\(([^)]+)\)/g, (_, p: string) => { own.add(spot(p).name); return ' '; });
   const see = (s: string) => { const { name } = spot(s); if (MEDIA.test(name) && likely(s) && !own.has(name)) found.add(name); };
-  const left = rest.replace(/`([^`\n]+)`/g, (_, c: string) => { see(c); return ' '; }).replace(/\[[^\]\n]+\]\(([^)\s]+)\)/g, (_, p: string) => { if (!/^https?:/i.test(p)) see(p); return ' '; });
+  const left = rest.replace(/`([^`\n]+)`/g, (_, c: string) => { see(c); return ' '; }).replace(/\[[^\]\n]+\]\(<([^>\n]+)>\)/g, (_, p: string) => { see(p); return ' '; }).replace(/\[[^\]\n]+\]\(([^)\s]+)\)/g, (_, p: string) => { if (!/^https?:/i.test(p)) see(p); return ' '; });
   for (const p of pieces(left)) if (typeof p === 'string') for (const b of bare(p)) if (typeof b !== 'string') see(b.file);
   return [...found];
 }

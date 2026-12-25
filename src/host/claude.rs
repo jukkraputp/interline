@@ -41,6 +41,7 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
     }
     if let Some(m) = &t.model { c.args(["--model", m]); }
     if let Some(e) = &t.effort { c.args(["--effort", e]); }
+    c.args(["--append-system-prompt", super::PAGE]);
     c.args(["--prompt-suggestions", if suggest { "true" } else { "false" }]);
     (c, Box::new(Claude { full: None, asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), asked_effort: String::new(), mode: t.mode, asked_mode: None, nameless: t.naming == Some(Naming::Open), about: String::new(), naming: None, jobs: HashMap::new(), waited: HashMap::new(), calls: HashMap::new(), commands: Default::default() }))
 }

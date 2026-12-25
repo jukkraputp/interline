@@ -460,7 +460,13 @@ it('files, pictures and videos that a session names can be opened, and nothing b
     assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/png'); assert.match(r.headers.get('content-security-policy'), /sandbox/);
     await api('DELETE', `talks/${id}`, {});
   }
-  models.brain = () => ({ text: 'ok' }); const { id: open } = await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'hi', mode: 'edit' });
+  // A session knows that it is read on a page that plays them. What the person has told Codex in its settings stays.
+  const own = join(env.CODEX_HOME ?? join(env.HOME, '.codex'), 'config.toml'), was = existsSync(own) ? readFileSync(own, 'utf8') : ''; writeFileSync(own, `developer_instructions = "Speak like a sailor"\n${was}`);
+  models.brain = () => ({ text: 'ok' }); const { id: open } = await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'hi', mode: 'edit' }); await settled(open); writeFileSync(own, was);
+  for (const cli of ['claude', 'codex']) assert.match(models.calls.findLast((c) => c.cli === cli).system, /plays videos \(mp4, mov, webm\) in place/, cli);
+  assert.match(models.calls.findLast((c) => c.cli === 'codex').system, /Speak like a sailor/);
+  // The name that macOS gives a recording holds a space of its own kind, which nobody types.
+  writeFileSync(join(repo, 'Screen Recording 2026-12-25 at 3.01.02\u202fPM.mov'), 'x'); assert.equal((await api('POST', 'files/look', { folder: repo, names: ['Screen Recording 2026-12-25 at 3.01.02 PM.mov'] }))['Screen Recording 2026-12-25 at 3.01.02 PM.mov']?.kind, 'video');
   const look = (names) => api('POST', 'files/look', { folder: repo, names });
   const found = await look(['shot.png', './clip.mp4', there, 'ห้อง คิว.md', 'nothing.rs', '/etc/passwd']);
   assert.deepEqual(Object.fromEntries(Object.entries(found).map(([k, v]) => [k, v.kind])), { 'shot.png': 'image', './clip.mp4': 'video', [there]: 'image', 'ห้อง คิว.md': 'text' });
@@ -518,6 +524,7 @@ test('paths: what may be a file in the words of an agent', () => {
   for (const s of ['src/main.rs', 'README.md', '~/x', './run', '/tmp/a b.png', 'src/host/']) assert.ok(paths.likely(s), s);
   for (const s of ['npm run build', '--flag', 'foo()', 'https://a.b/c.png', 'a && b.sh', 'true', 'x.y()']) assert.ok(!paths.likely(s), s);
   assert.deepEqual(paths.bare('แก้ src/a.ts:4แล้ว ดู README.md. e.g. v1.2.3 and/or example.com'), ['แก้ ', { file: 'src/a.ts:4' }, 'แล้ว ดู ', { file: 'README.md' }, '. e.g. v1.2.3 and/or example.com']);
+  assert.deepEqual(paths.mediaIn('`~/Movies/Play test - 2026-12-25 at 10.00.00.mov` and [this](</tmp/my clip.mp4>)'), ['~/Movies/Play test - 2026-12-25 at 10.00.00.mov', '/tmp/my clip.mp4']);
   assert.deepEqual(paths.mediaIn('`a.png` [clip](out/b.mp4) ![x](c.png) c.png /tmp/d.webp https://x.y/e.png a.png\n```\nf.png\n```'), ['a.png', 'out/b.mp4', '/tmp/d.webp']);
 });
 
