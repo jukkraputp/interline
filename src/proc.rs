@@ -51,9 +51,13 @@ pub fn processes() -> System {
     s
 }
 
-fn signal_tree(root: u32, hard: bool) {
+/// A program and all it started, each with the time it began. The number of one that has ended may come to stand for another.
+pub fn whole(root: u32) -> Vec<(Pid, u64)> { let sys = processes(); tree(&sys, root).into_iter().filter_map(|p| Some((p, sys.process(p)?.start_time()))).collect() }
+/// Signals those that are still there, and what they have started since.
+pub fn signal(of: &[(Pid, u64)], hard: bool) {
     let sys = processes();
-    for pid in tree(&sys, root) {
+    let all: HashSet<Pid> = of.iter().filter(|(p, at)| sys.process(*p).is_some_and(|x| x.start_time() == *at)).flat_map(|(p, _)| tree(&sys, p.as_u32())).collect();
+    for pid in all {
         #[cfg(unix)]
         // SAFETY: plain kill(2) on processes Interline started.
         unsafe { libc::kill(pid.as_u32() as i32, if hard { libc::SIGKILL } else { libc::SIGTERM }); }
@@ -64,11 +68,12 @@ fn signal_tree(root: u32, hard: bool) {
 /// Asks nicely, then insists after two seconds. Returns once the program is gone.
 pub async fn stop(child: &mut Child) {
     let Some(pid) = child.id() else { return };
-    signal_tree(pid, false);
-    if tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await.is_err() {
-        signal_tree(pid, true);
-        let _ = child.wait().await;
-    }
+    let all = whole(pid);
+    signal(&all, false);
+    let slow = tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await.is_err();
+    // What it started may take no notice and stay when the program itself has gone.
+    signal(&all, true);
+    if slow { let _ = child.wait().await; }
 }
 
 #[derive(Clone, Copy)]

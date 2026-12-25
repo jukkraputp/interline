@@ -111,6 +111,7 @@ impl Remotes {
         let (a, path) = (accounts::get_for(&r.account, Agent::Claude)?, r.path.as_deref().context("ไม่มีโฟลเดอร์")?);
         let mut child = claude_command(&a, r).stdin(Stdio::null()).spawn().map_err(|e| missing(e, Agent::Claude))?;
         self.bridge.memory.host(key, &format!("รีโมต Claude: {}", base_name(path)), child.id());
+        let watched = crate::guard::watch(child.id());
         let (out, err) = (child.stdout.take().context("stdout")?, child.stderr.take().context("stderr")?);
         let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(32);
         for r in [Box::pin(out) as std::pin::Pin<Box<dyn tokio::io::AsyncRead + Send>>, Box::pin(err)] {
@@ -124,14 +125,14 @@ impl Remotes {
         let mut up = false;
         loop {
             tokio::select! {
-                () = stop.cancelled() => { proc::stop_gently(&mut child).await; return Ok(said); }
+                () = stop.cancelled() => { proc::stop_gently(&mut child).await; watched.gone(); return Ok(said); }
                 () = &mut settled, if !up => { up = true; self.set(key, RemoteState::On, "เปิดอยู่", url.clone()); }
                 got = rx.recv() => match got {
                     Some(s) => {
                         proc::push_tail(&mut said, &plain(&s), 4000);
                         if let Some(u) = find_url(&said) && url.as_ref() != Some(&u) { url = Some(u); up = true; self.set(key, RemoteState::On, "เปิดอยู่", url.clone()); }
                     }
-                    None => { let _ = child.wait().await; return Ok(said); }
+                    None => { let _ = child.wait().await; watched.gone(); return Ok(said); }
                 }
             }
         }

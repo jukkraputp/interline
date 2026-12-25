@@ -10,6 +10,7 @@ mod found;
 mod git;
 mod habits;
 mod glance;
+mod guard;
 mod host;
 mod improve;
 mod instructions;
@@ -84,6 +85,7 @@ async fn start() -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        ["guard"] => { guard::run(); Ok(ExitCode::SUCCESS) }
         ["mcp", from] => { mcp::serve(from.into()).await?; Ok(ExitCode::SUCCESS) }
         ["autostart", "on"] => { println!("{}", service::on(port)?); Ok(ExitCode::SUCCESS) }
         ["autostart", "off"] => { println!("{}", service::off()?); Ok(ExitCode::SUCCESS) }
@@ -162,6 +164,7 @@ async fn serve_on(listener: tokio::net::TcpListener, up: impl FnOnce(&str)) -> R
     tokio::spawn(bridge.memory.clone().watch(move |memory| b.push(&Push::Memory { memory })));
     tokio::spawn(sessions::watch(bridge.clone()));
     accounts::read_shell(&accounts::load()?).await; // before the remotes and helpers that need it
+    guard::start();
     let remotes = remote::Remotes::new(bridge.clone());
     let all = Arc::new(http::All { errands: errand::Errands::new(bridge.clone(), remotes.clone()), remotes, hosts: host::Hosts::new(bridge.clone()), updates: update::Updates::new(bridge.clone()), limits: limits::Limits::new(bridge.clone()), improve: improve::Improve::new(bridge.clone()), bridge });
     tokio::task::spawn_blocking(files::tidy);

@@ -87,6 +87,7 @@ async fn drive(mut cmd: Command, talk: &mut dyn Talk, agent: Agent, memory: &Mem
     });
     let mut out = BufReader::new(child.stdout.take().context("stdout")?);
     let say = Say(tx);
+    let watched = crate::guard::watch(child.id());
     talk.begin(&say);
 
     let mut buf = Vec::new();
@@ -104,7 +105,7 @@ async fn drive(mut cmd: Command, talk: &mut dyn Talk, agent: Agent, memory: &Mem
             }
         }
     };
-    match turn {
+    let done = match turn {
         Ok(Some(r)) => {
             // Its session is written on the way out, so give it a moment to leave by itself.
             say.end();
@@ -116,10 +117,12 @@ async fn drive(mut cmd: Command, talk: &mut dyn Talk, agent: Agent, memory: &Mem
             proc::stop(&mut child).await;
             let code = child.wait().await.ok().and_then(|s| s.code());
             let err = tokio::time::timeout(std::time::Duration::from_secs(1), errors).await.ok().and_then(Result::ok).unwrap_or_default();
-            bail!("{} ปิดตัวก่อนทำเสร็จ (exit {})\n{}{}", agent.name(), code.map_or("?".into(), |c| c.to_string()), talk.unheard().map(|s| format!("{s}\n")).unwrap_or_default(), err.trim())
+            Err(anyhow::anyhow!("{} ปิดตัวก่อนทำเสร็จ (exit {})\n{}{}", agent.name(), code.map_or("?".into(), |c| c.to_string()), talk.unheard().map(|s| format!("{s}\n")).unwrap_or_default(), err.trim()))
         }
         Err(e) => { proc::stop(&mut child).await; Err(e) }
-    }
+    };
+    watched.gone();
+    done
 }
 async fn read_line(r: &mut BufReader<tokio::process::ChildStdout>, buf: &mut Vec<u8>) -> std::io::Result<usize> { r.read_until(b'\n', buf).await }
 

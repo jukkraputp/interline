@@ -122,7 +122,8 @@ const NO_FOLDER: &str = "no-folder";
 impl Hosts {
     pub fn new(bridge: Arc<Bridge>) -> Arc<Hosts> {
         let old: Vec<Talk> = std::fs::read_to_string(at("talks.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let all = old.into_iter().map(|t| (t.id.clone(), Live::new(Talk { state: TalkState::Idle, pending: vec![], ..t }, None))).collect();
+        // One that was at work had no chance to say how it ended.
+        let all = old.into_iter().map(|mut t| { if t.state != TalkState::Idle && !t.away { t.needs = Some(Needs::Cut); } (t.id.clone(), Live::new(Talk { state: TalkState::Idle, pending: vec![], ..t }, None)) }).collect();
         let h = Arc::new(Hosts { bridge, all: Mutex::new(all) });
         h.tell_natives();
         let _ = h.bridge.hosts.set(Arc::downgrade(&h));
@@ -166,7 +167,9 @@ impl Hosts {
         Ok(())
     }
     fn recall(&self, t: &Talk) -> Vec<Item> {
-        t.fork_from.as_ref().or(t.native.as_ref()).and_then(|n| history::read(&accounts::get(&t.account).ok()?, n, &t.folder)).unwrap_or_default()
+        t.fork_from.as_ref().or(t.native.as_ref()).and_then(|n| history::read(&accounts::get(&t.account).ok()?, n, &t.folder)).unwrap_or_default().into_iter()
+            // Nothing runs it any more, so a step without an end never got to one. One that moved to its own app may well be at it.
+            .map(|mut i| { if i.state == StepState::Running && !t.away { i.state = StepState::Failed; } i }).collect()
     }
 
     pub async fn start(self: &Arc<Self>, n: NewTalk) -> Result<String> {
@@ -228,6 +231,7 @@ impl Hosts {
         self.item(id, Item::user(&text));
         self.change(id, |t| { t.state = TalkState::Working; t.error = None; t.needs = None; t.suggestion = None; t.full = None; });
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { (l.halted, l.guest) = (false, false); }
+        self.save();
         self.hand(id, Do::Send(text))
     }
     /// Whether a session goes on by itself when its quota is back. It stays on the same account.
@@ -414,7 +418,8 @@ impl Hosts {
     }
     pub async fn shutdown(&self) {
         let any = { let all = self.all.lock().unwrap(); let live: Vec<_> = all.values().filter_map(|l| l.tx.clone()).filter(|t| !t.is_closed()).collect(); for t in &live { let _ = t.send(Do::Close); } live };
-        for _ in 0..60 { if any.iter().all(mpsc::UnboundedSender::is_closed) { return; } tokio::time::sleep(Duration::from_millis(50)).await; }
+        // A program has two seconds to leave and two more to be stopped. The app waits ten in all.
+        for _ in 0..140 { if any.iter().all(mpsc::UnboundedSender::is_closed) { return; } tokio::time::sleep(Duration::from_millis(50)).await; }
     }
 
     fn change(&self, id: &str, f: impl FnOnce(&mut Talk)) {
@@ -440,7 +445,7 @@ impl Hosts {
     fn apply(&self, id: &str, c: Change) {
         match c {
             // Also heard as a turn begins, which it does by itself for a message that came late in the last one.
-            Change::Native(n) => { if self.get(id).is_ok_and(|t| t.state == TalkState::Idle) { self.change(id, |t| { t.state = TalkState::Working; t.needs = None; t.suggestion = None; }); }
+            Change::Native(n) => { if self.get(id).is_ok_and(|t| t.state == TalkState::Idle) { self.change(id, |t| { t.state = TalkState::Working; t.needs = None; t.suggestion = None; }); self.save(); }
                 let new = self.get(id).is_ok_and(|t| t.native.as_ref() != Some(&n) || t.fork_from.is_some()); if new { self.change(id, |t| { t.native = Some(n); t.fork_from = None; }); self.save(); } }
             Change::Item(i) => self.item(id, i),
             Change::Ended(tool, out, ok) => self.ended(id, &tool, &out, ok),
@@ -530,10 +535,12 @@ impl Hosts {
         // On the person's own computer a guess would only keep the next message waiting.
         let suggest = !self.bridge.settings().skip_suggestions && account.local.is_none();
         let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest), Agent::Agy => acp::open(&account, talk) };
-        cmd.env("INTERLINE_TALK", id);
+        // The guard ends it together with what it started. Dropping it would end it alone.
+        cmd.env("INTERLINE_TALK", id).kill_on_drop(false);
         let who = accounts::signed_in(&account);
         let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(format!("ไม่พบคำสั่ง {} ในเครื่อง", talk.agent.id())) } else { e.into() })?;
         self.bridge.memory.host(id, &format!("{} ใน {}", talk.agent.name(), crate::library::base_name(&talk.folder)), child.id());
+        let watched = crate::guard::watch(child.id());
         self.change(id, |t| t.pid = child.id());
         self.tell_natives();
         let (tx, lines) = mpsc::unbounded_channel();
@@ -608,9 +615,12 @@ impl Hosts {
                 () = tokio::time::sleep(QUIET), if self.get(id).is_ok_and(|t| t.state == TalkState::Idle && !t.jobs.iter().any(Job::running)) => break Ok(None),
             }
         };
+        // In the middle of a turn it would work on to the end before it left, so it is told to stop first.
+        if self.get(id).is_ok_and(|t| t.state != TalkState::Idle) { driver.stop(&say); }
         say.end();
         tokio::select! { _ = child.wait() => {}, () = tokio::time::sleep(Duration::from_secs(2)) => {} }
         proc::stop(&mut child).await;
+        watched.gone();
         r
     }
 }

@@ -558,6 +558,39 @@ it('a Claude helper runs commands shut in, and hands back what needs a person', 
   c.close();
 });
 
+// A command that takes no notice of being asked to stop, which is what makes closing slow.
+const stubborn = (n) => `trap '' TERM INT HUP; sleep 48.${process.pid}${n}; sleep 48.${process.pid}${n}`;
+const alive = (n) => { try { return execFileSync('pgrep', ['-f', `48.${process.pid}${n}`], { encoding: 'utf8' }).trim(); } catch { return ''; } };
+// One that has ended may still be listed until its parent takes note.
+const there = (pid) => { try { return !/^Z?$/.test(execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim().slice(0, 1)); } catch { return false; } };
+const lost = (p) => new Promise((ok) => { p.once('exit', ok); p.kill('SIGKILL'); });
+for (const [agent, name] of [['claude', 'Claude'], ['codex', 'Codex']]) for (const [how, end, n] of [['closed', quit, 1], ['killed', lost, 2]])
+  it(`${how} while ${name} works: nothing goes on alone, and the session says it was cut off`, async () => {
+    models.brain = (c) => (c.after ? { text: 'x' } : { call: agent === 'claude' ? ['Bash', { command: stubborn(n) }] : ['exec_command', { cmd: stubborn(n) }] });
+    const { id } = await api('POST', 'talks', { agent, folder: repo, text: 'long work', mode: 'edit' });
+    await eventually(async () => { const q = (await talk(id)).pending[0]; if (q) await api('POST', `talks/${id}/answer`, { id: q.id, yes: true }).catch(() => {}); return alive(n); }, 'the command runs');
+    const { pid } = await talk(id);
+    await end(app); [app, port] = await start();
+    let t = await talk(id); assert.deepEqual([t.state, t.needs, t.pid], ['idle', 'cut', null]);
+    assert.ok(!(await items(id)).some((i) => i.state === 'running'), 'no step is shown as still going');
+    await eventually(() => !alive(n), 'its command is gone');
+    await eventually(() => !there(pid), 'and so is the CLI');
+    models.brain = () => ({ text: 'going on' });
+    await api('POST', `talks/${id}/send`, { text: 'and now' }); t = await settled(id);
+    assert.deepEqual([t.needs, (await items(id)).at(-1).text], ['look', 'going on']);
+    await api('DELETE', `talks/${id}`, {});
+  });
+
+it('killed while a helper works: the helper ends too', async () => {
+  models.brain = (c) => (c.after ? { text: 'late' } : { call: ['exec_command', { cmd: stubborn(3) }] });
+  const c = client('claude');
+  void c.tool('ask', { task: 'slow', folder: repo, access: 'write' }).catch(() => {});
+  await eventually(() => alive(3), 'helper is running');
+  await lost(app); [app, port] = await start();
+  await eventually(() => !alive(3), 'its command is gone');
+  c.close();
+});
+
 it('hanging up stops the helper', async () => {
   models.brain = async (c) => (c.after ? { text: 'late' } : { call: ['exec_command', { cmd: `sleep 47.${process.pid}` }] });
   const c = client('claude');

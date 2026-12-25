@@ -294,7 +294,8 @@ pub struct Talk {
     /// How hard it thinks, and what the CLI says about that. None leaves it to what is set in the CLI.
     #[serde(default)] pub effort: Option<String>,
     #[serde(default)] pub using_effort: Option<String>,
-    #[serde(skip_deserializing)] pub state: TalkState,
+    /// Kept, so that one that was at work when Interline ended can be told from one that was done.
+    #[serde(default)] pub state: TalkState,
     /// The accounts it may call helpers on. None leaves that to the settings.
     #[serde(default)] pub helpers: Option<Vec<String>>,
     /// The CLI's own name for it, once it has one.
