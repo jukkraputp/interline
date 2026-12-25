@@ -194,7 +194,7 @@ pub fn find_record(a: &Account, id: &str, folder: &str) -> Option<PathBuf> {
             let slug: String = folder.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
             Some(projects.join(slug).join(format!("{id}.jsonl"))).filter(|f| f.exists()).or_else(|| find(&projects, 1, &|n| n == format!("{id}.jsonl")))
         }
-        Agent::Codex => find(&accounts::home(a).join("sessions"), 3, &|n| n.starts_with("rollout-") && n.ends_with(&format!("{id}.jsonl"))),
+        Agent::Codex => { let name = |n: &str| n.starts_with("rollout-") && n.ends_with(&format!("{id}.jsonl")); find(&accounts::home(a).join("sessions"), 3, &name).or_else(|| find(&accounts::home(a).join("archived_sessions"), 3, &name)) }
         Agent::Agy => None,
     }
 }

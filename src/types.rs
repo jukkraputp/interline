@@ -333,6 +333,10 @@ pub struct Talk {
     /// The step it is on, and its program while one is running.
     #[serde(skip_deserializing)] pub doing: Option<String>,
     #[serde(skip_deserializing)] pub pid: Option<u32>,
+    /// Since when nothing has come from the CLI in the middle of a turn, once that is long enough to wonder.
+    #[serde(skip_deserializing)] pub quiet: Option<u64>,
+    /// What keeps the CLI from its model, while it tries again.
+    #[serde(skip_deserializing)] pub snag: Option<String>,
     #[serde(skip_deserializing)] pub jobs: Vec<Job>,
     /// It was handed to the CLI maker's own app, and goes on there until it is taken back.
     #[serde(default)] pub away: bool,

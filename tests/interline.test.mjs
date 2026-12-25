@@ -1826,6 +1826,38 @@ it('keeps pinned sessions, in order, for as long as they are here', async () => 
   await api('DELETE', `talks/${ids[0]}`, {}); await api('PUT', `pins/${native}`, { on: false }); assert.deepEqual(await pins(), []);
 });
 
+it('a session that hangs is told of, stops for certain, and goes on from there', async (t) => {
+  const own = { INTERLINE_HOME: join(mkdtempSync(join(base, 'hang-')), 'home'), INTERLINE_STOP_MS: '1500', INTERLINE_SILENT_MS: '1500' }, [p, at] = await start(own); t.after(() => quit(p));
+  const see = async (id) => (await api('GET', 'state', null, at)).talks.find((x) => x.id === id), items = async (id) => (await api('GET', `talks/${id}`, null, at)).items, idle = (id) => eventually(async () => (await see(id)).state === 'idle', 'it is done');
+  const kin = (pid) => { const all = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)), out = [pid]; for (let i = 0; i < out.length; i++) out.push(...all.filter(([, up]) => up === out[i]).map(([x]) => x)); return out; };
+  await api('PUT', 'accounts/claude', { billing: 'api' }, at); await api('PUT', 'settings', { ...(await api('GET', 'state', null, at)).settings, skipSuggestions: true }, at);
+  for (const agent of ['codex', 'claude']) {
+    let free; const quiet = new Promise((ok) => { free = ok; }); models.brain = async (c) => { if (/THINK/.test(c.prompt ?? '') && !/ทำต่อจากที่ค้างไว้/.test(c.prompt)) await quiet; return { text: 'here again' }; };
+    const { id } = await api('POST', 'talks', { agent, folder: repo, text: 'hello', mode: 'edit' }, at); await idle(id);
+    await api('POST', `talks/${id}/send`, { text: 'THINK hard' }, at); const since = (await eventually(async () => (await see(id)).quiet && see(id), `${agent} has gone silent`)).quiet; assert.ok(Date.now() - since < 20_000);
+    // One press stops it and has it go on.
+    await api('POST', `talks/${id}/again`, {}, at); await idle(id); assert.equal((await items(id)).at(-1).text, 'here again', agent); assert.equal((await see(id)).quiet, null); free();
+    // A program that hears nothing any more is ended, and the next message goes to a new one.
+    models.brain = async (c) => { if (/FREEZE/.test(c.prompt ?? '') && !/are you back/.test(c.prompt)) await new Promise(() => {}); return { text: 'back' }; };
+    await api('POST', `talks/${id}/send`, { text: 'FREEZE now' }, at); await wait(1200); const { pid } = await see(id), all = kin(pid); for (const x of all) process.kill(x, 'SIGSTOP');
+    await api('POST', `talks/${id}/stop`, {}, at); await idle(id); assert.ok((await items(id)).some((i) => i.kind === 'note' && /ไม่ตอบคำสั่งหยุด/.test(i.text)), agent);
+    await api('POST', `talks/${id}/send`, { text: 'are you back' }, at); await idle(id); assert.equal((await items(id)).at(-1).text, 'back', agent); assert.notEqual((await see(id)).pid, pid);
+    const left = spawnSync('ps', ['-o', 'pid=,stat=,args=', '-p', all.join()], { encoding: 'utf8' }).stdout.split('\n').filter((l) => l.trim() && !/^\s*\d+\s+Z/.test(l)); assert.deepEqual(left, [], `${agent} leaves nothing behind`);
+  }
+});
+
+it('a session of Codex that was archived comes back when the person goes on with it', async () => {
+  const own = { INTERLINE_HOME: join(mkdtempSync(join(base, 'arch-')), 'home') }; let [p, at] = await start(own);
+  try {
+    models.brain = (c) => ({ text: `turn ${c.turns}` }); const one = async (id) => (await api('GET', 'state', null, at)).talks.find((x) => x.id === id), idle = (id) => eventually(async () => (await one(id)).state === 'idle', 'done');
+    const { id } = await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'put me away', mode: 'edit' }, at); await idle(id); const { native } = await one(id); await quit(p);
+    execFileSync(CODEX, ['archive', native], { env, stdio: 'ignore' }); [p, at] = await start(own);
+    assert.ok((await api('GET', `talks/${id}`, null, at)).items.some((i) => i.text === 'put me away'), 'it can be read all the same');
+    await api('POST', `talks/${id}/send`, { text: 'come back' }, at); await idle(id); const { items } = await api('GET', `talks/${id}`, null, at);
+    assert.equal((await one(id)).error, null); assert.match(items.at(-1).text, /^turn/); assert.ok(items.some((i) => i.kind === 'note' && /archive/.test(i.text)));
+  } finally { await quit(p); }
+});
+
 it('keeps the order the person gives sessions and folders', async () => {
   const get = async () => { const { pins, order } = await api('GET', 'state'); return { pins, order }; }, put = (list, ids) => api('PUT', 'order', { list, ids }), ids = [];
   for (const text of ['one', 'two', 'three']) { const { id } = await api('POST', 'talks', { agent: 'claude', folder: repo, text }); await settled(id); ids.push(id); }

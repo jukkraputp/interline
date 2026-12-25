@@ -95,7 +95,7 @@ export function TalkPage({ id }: { id: string }) {
         <Elsewhere talk={talk} busy={busy} onTerminal={setLine} />
         {sure ? <Action className="danger" run={close}><X aria-hidden="true" /><span className="button-text">หยุดงานแล้วปิด</span></Action> : <button className="quiet" onClick={() => (busy ? setSure(true) : void close())}><X aria-hidden="true" /><span className="button-text">ปิด</span></button>}
       </Head>
-      <Conversation live native={talk.native} agent={talk.agent} account={talk.account} folder={talk.folder} items={items} words={words} error={error} busy={talk.state === 'working'} waits={talk.state === 'waiting'} trouble={talk.full ? null : talk.error} mark={talk.pending[0]?.id} dock={<><Jobs jobs={talk.jobs} helpers={helpers} talk={id} agent={talk.agent} />{away ? <Away talk={talk} /> : <Dock key={id} talk={talk} />}</>} />
+      <Conversation live held={{ snag: talk.snag, quiet: talk.quiet, again: () => api('POST', `talks/${id}/again`, {}).catch(fail) }} native={talk.native} agent={talk.agent} account={talk.account} folder={talk.folder} items={items} words={words} error={error} busy={talk.state === 'working'} waits={talk.state === 'waiting'} trouble={talk.full ? null : talk.error} mark={talk.pending[0]?.id} dock={<><Jobs jobs={talk.jobs} helpers={helpers} talk={id} agent={talk.agent} />{away ? <Away talk={talk} /> : <Dock key={id} talk={talk} />}</>} />
       {side && <Side side={sides} items={items} folder={talk.folder} jobs={talk.jobs} talk={id} account={talk.account} native={talk.native} agent={talk.agent} />}
     </main>
   );
@@ -190,7 +190,7 @@ function Unread({ m, s, open, again }: { m: Said; s: Native; open: boolean; agai
   return <li className="mine"><i className="node" /><p className="said unread"><span className="sr">คุณ: </span><Linked text={points(m.text)} /></p>
     <p className="fate" role="status"><small className={lost ? 'bad' : ''}>{say}{long && !lost && `, ส่งมาแล้ว ${took(m.at, Date.now())}`}</small>{(lost || long) && <><Action className="quiet" run={again}>แยกไปทำต่อที่นี่พร้อมข้อความนี้</Action><Action className="quiet" run={() => api('DELETE', `said/${m.id}`, {}).catch(fail)}>ซ่อน</Action></>}</p></li>;
 }
-function Conversation({ unread, agent, account, folder, items, words, error, busy, waits, trouble, mark, dock, live, native }: { unread?: ReactNode[]; live?: boolean; /** The id its CLI knows it by. */ native?: string | null; agent: Agent; account: string; folder: string; items: Item[] | null; words: string; error: string; busy: boolean; waits: boolean; trouble: string | null; mark: string | undefined; dock: ReactNode }) {
+function Conversation({ held, unread, agent, account, folder, items, words, error, busy, waits, trouble, mark, dock, live, native }: { /** What keeps it, when something does, and the way out. */ held?: { snag: string | null; quiet: number | null; again: () => Promise<unknown> } | undefined; unread?: ReactNode[]; live?: boolean; /** The id its CLI knows it by. */ native?: string | null; agent: Agent; account: string; folder: string; items: Item[] | null; words: string; error: string; busy: boolean; waits: boolean; trouble: string | null; mark: string | undefined; dock: ReactNode }) {
   const { state } = useApp();
   const view = useRef<HTMLDivElement>(null), stuck = useRef(true);
   const [away, setAway] = useState(false);
@@ -211,9 +211,9 @@ function Conversation({ unread, agent, account, folder, items, words, error, bus
     } else if (item.kind === 'step') { if (last?.kind === 'steps') last.items.push(item); else blocks.push({ kind: 'steps', items: [item] }); }
     else blocks.push({ kind: 'one', item });
   }
-  const at = items?.at(-1), step = at?.kind === 'step' && at.state === 'running' ? at : null;
+  const step = items?.findLast((i) => i.kind === 'step' && i.state === 'running') ?? null;
   // A helper at work moves on its own line, so the talk has nothing of its own to show then.
-  const now = !busy || step?.tool === 'ask' ? null : words ? 'กำลังเขียนคำตอบ' : step ? NOW[step.tool] ?? NOW.tool! : 'กำลังคิด';
+  const now = !busy || step?.tool === 'ask' ? null : held?.snag ? `ต่อ${{ claude: ' Anthropic', codex: ' OpenAI', agy: ' Google' }[agent]} ไม่ติด กำลังลองใหม่` : words ? 'กำลังเขียนคำตอบ' : step ? NOW[step.tool] ?? NOW.tool! : 'กำลังคิด';
   const by = <><i className="node" /><p className="by">{SHORT[agent]}</p></>, fresh = said(blocks.at(-1)) || blocks.at(-1)?.kind === 'ask';
   // A picture takes its room only once it is there.
   const grew = () => { if (stuck.current) down(); };
@@ -228,6 +228,7 @@ function Conversation({ unread, agent, account, folder, items, words, error, bus
           : <li key={b.item.id} className={mine ? 'mine' : opens ? 'opens' : ''}>{mine ? <i className="node" /> : opens && by}{b.item.kind === 'user' ? <>{b.item.detail && <p className="sent-by">จาก {b.item.detail.replace(' in ', ' ใน ')} ไม่ใช่คุณ</p>}<p className={b.item.detail ? 'said theirs' : 'said'}>{!b.item.detail && <span className="sr">คุณ: </span>}<Linked text={points(b.item.text)} /></p></> : b.item.kind === 'note' ? <p className="note"><Linked text={b.item.text} /></p> : <Markdown text={b.item.text} files />}</li>; })}
         {words && <li className={fresh ? 'opens' : ''}>{fresh && by}<Markdown text={words} /></li>}
         {now && <Now say={now} first={!words && said(blocks.at(-1))} since={live ? items?.findLast((i) => i.kind === 'user')?.at : undefined} mark={`${items?.length}${words.length}`} />}
+        {busy && (held?.quiet || held?.snag) && <Stuck {...held} agent={agent} />}
         {waits && <li className="live"><i className="node you" /><p className="you">รอคุณ</p></li>}
         {trouble && <li><p className="alert" role="alert"><Linked text={trouble} /></p></li>}
         {unread}
@@ -235,6 +236,13 @@ function Conversation({ unread, agent, account, folder, items, words, error, bus
     </div>
     <div className="dock">{away && <button className="down" onClick={down}><ArrowDown aria-hidden="true" />ลงไปล่าสุด</button>}{dock}</div>
   </Folder.Provider>;
+}
+
+/** A turn that has gone silent, or cannot get through. It may still come round, so the person decides. */
+function Stuck({ snag, quiet, again, agent }: { snag: string | null; quiet: number | null; again: () => Promise<unknown>; agent: Agent }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 10_000); return () => clearInterval(t); }, []);
+  return <li><div className="other" role="status"><p>{quiet ? <><b>{SHORT[agent]} เงียบมา {Math.max(1, Math.floor((Date.now() - quiet) / 60_000))} นาที อาจค้าง</b> รอต่อได้ถ้างานยาก หรือหยุดแล้วให้ทำต่อจากเดิม บทสนทนาไม่หาย</> : <small>{snag}</small>}</p>{quiet && <div className="row"><Action className="primary" run={again}>หยุดแล้วทำต่อ</Action></div>}</div></li>;
 }
 
 const NOW: Record<string, string> = { command: 'กำลังรันคำสั่ง', edit: 'กำลังแก้ไฟล์', read: 'กำลังอ่านไฟล์', search: 'กำลังค้น', plan: 'กำลังเขียนแผน', image: 'กำลังวาดภาพ', tool: 'กำลังใช้เครื่องมือ' };

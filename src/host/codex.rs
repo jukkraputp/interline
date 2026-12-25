@@ -32,8 +32,10 @@ struct Codex {
     reviewing: bool,
     /// What the turn was started with, and what a new thread needs, for when this one cannot be used by the account that is signed in now.
     last: String, account: Account, fresh: Value, carried: bool,
+    /// It has been taken out of the archive once.
+    fetched: bool,
 }
-enum Sent { Init, Thread, Anew(Vec<Value>), Carried(String), Turn, Steer(String), Guess, Name, Other }
+enum Sent { Init, Thread, Fetched, Anew(Vec<Value>), Carried(String), Turn, Steer(String), Guess, Name, Other }
 /// Its own apps find a name in the same way: they ask a model, and then set it.
 const NAME: &str = "Name this conversation, so that the person can find it again in a long list. Give what it is about as a noun phrase of two to six words, in the language the person writes in. Keep names of files, functions and products as they are. Do not begin with a verb, and leave out words such as task or request. Answer with the name alone, on one line, without quotes or a full stop.";
 /// Codex can answer a question beside a thread without it becoming part of it. It has no words of its own for this one.
@@ -54,7 +56,7 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
         (None, Some(n)) => { p["threadId"] = json!(n); "thread/resume" }
         _ => "thread/start",
     };
-    (c, Box::new(Codex { nameless: t.naming == Some(Naming::Open), naming: None, ended: Value::Null, full: None, folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None, reviewing: false, last: String::new(), account: a.clone(), fresh, carried: false }))
+    (c, Box::new(Codex { nameless: t.naming == Some(Naming::Open), naming: None, ended: Value::Null, full: None, folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None, reviewing: false, last: String::new(), account: a.clone(), fresh, carried: false, fetched: false }))
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
 fn input(t: &str) -> Value { json!([{ "type": "text", "text": t, "text_elements": [] }]) }
@@ -128,12 +130,16 @@ impl Codex {
         match self.sent.remove(&id) {
             Some(Sent::Init) => {
                 say.send(&json!({ "method": "initialized" }));
-                let (method, p) = (self.open.0, self.open.1.take());
+                let (method, p) = self.open.clone();
                 self.ask(say, Sent::Thread, method, &p);
                 vec![]
             }
             Some(Sent::Thread) => {
-                if let Some(e) = failed { return vec![Change::Done(Some(e))]; }
+                if let Some(e) = failed {
+                    // The person put it away in Codex, and now goes on with it here.
+                    if e.contains("is archived") && !std::mem::replace(&mut self.fetched, true) { let p = json!({ "threadId": self.open.1["threadId"] }); self.ask(say, Sent::Fetched, "thread/unarchive", &p); return vec![]; }
+                    return vec![Change::Done(Some(if e.contains("active writer") { "session นี้เปิดอยู่ใน Codex ที่อื่นด้วย ปิดตรงนั้นก่อน แล้วสั่งต่อที่นี่ได้เลย".into() } else { e }))];
+                }
                 let t = text(&m["result"]["thread"]["id"]);
                 self.thread = Some(t.clone());
                 self.go(say);
@@ -141,6 +147,12 @@ impl Codex {
                 if let Some(n) = m["result"]["thread"]["name"].as_str().filter(|n| !n.is_empty()) { self.nameless = false; c.push(Change::Title(n.into())); }
                 c.extend([Change::Using(text(&m["result"]["model"])), Change::Effort(m["result"]["reasoningEffort"].as_str().filter(|_| self.effort.is_none()).map(String::from))]);
                 c
+            }
+            Some(Sent::Fetched) => {
+                if let Some(e) = failed { return vec![Change::Done(Some(e))]; }
+                let (method, p) = self.open.clone();
+                self.ask(say, Sent::Thread, method, &p);
+                vec![Change::Item(Item::note(&new_id(), "session นี้ถูก archive ไว้ใน Codex เอากลับมาแล้วเพราะคุณสั่งต่อ"))]
             }
             Some(Sent::Anew(items)) => {
                 if let Some(e) = failed { return vec![Change::Done(Some(e))]; }
@@ -329,6 +341,7 @@ impl Driver for Codex {
             (Some("item/autoApprovalReview/completed"), _) if p["review"]["status"] != "approved" => vec![Change::Item(Item::note(&new_id(), &if p["review"]["status"] == "denied" { format!("ตัวตรวจของ Codex ไม่ให้ทำ {}", text(&p["review"]["rationale"])) } else { "ตัวตรวจของ Codex ไม่ตอบ จึงไม่ได้ทำ".into() }))],
             (Some("thread/name/updated"), _) => p["threadName"].as_str().map(|n| Change::Title(n.into())).into_iter().collect(),
             (Some("guardianWarning"), _) => vec![Change::Item(Item::note(&new_id(), &text(&p["message"])))],
+            (Some("error"), _) if p["willRetry"] == true => vec![Change::Snag(format!("{} {}", text(&p["error"]["message"]), text(&p["error"]["additionalDetails"])))],
             (Some("error"), _) => { self.last_error = text(&p["error"]["message"]); vec![] }
             // Compacting does not say in its answer which turn it is.
             (Some("turn/started"), _) => { if self.turn.as_deref() == Some("") { self.turn = Some(text(&p["turn"]["id"])); } vec![] }

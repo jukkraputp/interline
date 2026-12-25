@@ -103,6 +103,8 @@ When a session needs you, the command, the change, the question or the plan appe
 
 A session that is open in a terminal or another app can be read here, but its settings are changed there. You can write to it, and a button names the app and brings it to the front. In Codex, Terminal and iTerm it goes to the session itself, for which macOS asks once whether Interline may control the terminal. In an editor it goes to the window with that folder, and in the Claude app you pick the session yourself, since there is no link to one. แยกมาทำต่อที่นี่ makes a copy of its conversation and goes on from there. The original is left alone, but both work in the same files.
 
+When nothing has come from the CLI for three minutes in the middle of a turn and no step is running, the page says that it may hang and offers to stop it and go on from there. When the CLI cannot reach its model and tries again, the page says so. Stop asks the CLI first. If it has not stopped after eight seconds, Interline ends its program. The conversation is kept, and your next message starts it again. A Codex session that you have archived comes back when you go on with it here.
+
 เปิดใน terminal hands a session over to the CLI. A session that sits still for ten minutes has its program closed to free memory, and picks up where it was with your next message.
 
 ## Use

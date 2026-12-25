@@ -126,6 +126,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}", get(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.bring(&id).await?; let (items, words) = e.hosts.read(&id)?; ok(json!({ "items": items, "words": words })) })
             .delete(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.close(&id); done() }))
         .route("/api/talks/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let text = body::<Say>(&b)?.text; e.hosts.bring(&id).await?; e.hosts.send(&id, text)?; done() }))
+        .route("/api/talks/{id}/again", post(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.again(&id).await?; done() }))
         .route("/api/talks/{id}/stop", post(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.stop(&id)?; done() }))
         .route("/api/talks/{id}/jobs/{job}/output", get(|State(e): App, Seg((id, job)): Seg<(String, String)>| async move { ok(json!({ "text": e.hosts.printed(&id, &job)? })) }))
         .route("/api/talks/{id}/jobs/{job}/stop", post(|State(e): App, Seg((id, job)): Seg<(String, String)>| async move { e.hosts.stop_job(&id, &job)?; done() }))

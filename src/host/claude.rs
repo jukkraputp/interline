@@ -161,6 +161,7 @@ impl Driver for Claude {
                 "task_started" | "task_progress" | "task_updated" | "task_notification" | "background_tasks_changed" => self.job(&m),
                 "compact_boundary" => vec![Change::Item(Item::note(&new_id(), "ย่อบทสนทนาก่อนหน้าแล้ว เพื่อให้มีที่ทำงานต่อ"))],
                 "session_title_changed" => vec![Change::Title(text(&m["title"]))],
+                "api_retry" => vec![Change::Snag(format!("{} {} ({}/{})", text(&m["error"]), m["error_status"].as_u64().map_or(String::new(), |s| s.to_string()), m["attempt"], m["max_retries"]))],
                 "status" => self.works_in(&m["permissionMode"]),
                 // Such as that nothing can check what it does here, so it will be told no instead.
                 "informational" if self.mode == Mode::Auto => vec![Change::Item(Item::note(&new_id(), &text(&m["content"])))],

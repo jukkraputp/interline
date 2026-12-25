@@ -37,7 +37,16 @@ const ITEMS_KEPT: usize = 600;
 const DAY: u64 = 24 * 3_600_000;
 /// Said for the person, and shown as said, when a session goes on after its quota ran out.
 const GO_ON: &str = "ทำต่อจากที่ค้างไว้ (Interline ส่งให้เองหลังโควตารีเซ็ต)";
+/// What the person sends with one press to a session that hung.
+const AGAIN: &str = "ทำต่อจากที่ค้างไว้ ถ้ามีข้อความที่ยังไม่ได้ตอบ ให้ตอบก่อน";
 const TALKS_KEPT: usize = 40;
+/// A program that was told to stop and has not by then is ended. The conversation is in its record.
+fn patience() -> Duration { wait("INTERLINE_STOP_MS", 8_000) }
+/// After this long without a word in the middle of a turn, and with no step under way, the person is told.
+fn silence() -> Duration { wait("INTERLINE_SILENT_MS", 180_000) }
+fn wait(var: &str, usual: u64) -> Duration { Duration::from_millis(std::env::var(var).ok().and_then(|v| v.parse().ok()).unwrap_or(usual)) }
+/// Whether a line has to do with the work. Both CLIs also speak up about other things from time to time.
+fn at_work(m: &Value) -> bool { m["type"] != "keep_alive" && !m["method"].as_str().is_some_and(|n| ["account/", "app/", "mcpServer/startupStatus", "remoteControl/", "skills/", "fs/", "project/"].iter().any(|p| n.starts_with(p))) }
 
 /// What a line from a CLI means for the session.
 pub enum Change {
@@ -49,6 +58,8 @@ pub enum Change {
     Shown(String, Vec<String>),
     /// More of the answer that is being written.
     Words(String),
+    /// It cannot reach its model, and tries again.
+    Snag(String),
     Ask(Pending),
     /// A question the CLI no longer needs an answer to.
     Unask(String),
@@ -200,7 +211,7 @@ impl Hosts {
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, helped: vec![], using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), trail: Default::default(), created_at: now(), last_at: now() };
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, helped: vec![], using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, quiet: None, snag: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), trail: Default::default(), created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
         self.all.lock().unwrap().insert(id.clone(), Live::new(talk, items));
@@ -259,6 +270,18 @@ impl Hosts {
     pub fn stop(self: &Arc<Self>, id: &str) -> Result<()> {
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.halted = true; l.stops += 1; }
         self.hand(id, Do::Stop)
+    }
+    /// Stops a session that hangs, and has it go on from there.
+    pub async fn again(self: &Arc<Self>, id: &str) -> Result<()> {
+        if self.get(id)?.state != TalkState::Idle {
+            self.stop(id)?;
+            let since = tokio::time::Instant::now();
+            while self.get(id)?.state != TalkState::Idle {
+                if since.elapsed() > patience() + Duration::from_secs(20) { return Err(user("หยุด session นี้ไม่ได้ ปิด Interline แล้วเปิดใหม่")); }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        self.send(id, AGAIN.into())
     }
     /// The person has looked at what it did, or, with `all`, says that nothing is left to do about it.
     pub fn seen(&self, id: &str, all: bool) -> Result<()> {
@@ -450,7 +473,10 @@ impl Hosts {
         if let Some(i) = found { self.item(id, Item { output: clip(output.trim_end(), 12_000), state: if ok { StepState::Done } else { StepState::Failed }, ..i }); }
     }
     fn apply(&self, id: &str, c: Change) {
+        // It has got through again.
+        if matches!(c, Change::Words(_) | Change::Item(_) | Change::Ended(..) | Change::Ask(_)) && self.get(id).is_ok_and(|t| t.snag.is_some()) { self.change(id, |t| t.snag = None); }
         match c {
+            Change::Snag(why) => self.change(id, |t| t.snag = Some(headline(&why, 200))),
             // Also heard as a turn begins, which it does by itself for a message that came late in the last one.
             Change::Native(n) => { if self.get(id).is_ok_and(|t| t.state == TalkState::Idle) { self.change(id, |t| { t.state = TalkState::Working; t.needs = None; t.suggestion = None; }); self.save(); }
                 let new = self.get(id).is_ok_and(|t| t.native.as_ref() != Some(&n) || t.fork_from.is_some()); if new { self.change(id, |t| { t.native = Some(n); t.fork_from = None; }); self.save(); } }
@@ -501,7 +527,7 @@ impl Hosts {
                 // With something still running beside it, it comes back by itself.
                 else if t.jobs.iter().any(Job::running) { None } else { Some(Needs::Look) };
             t.trail.end(now());
-            t.state = TalkState::Idle; t.doing = None; t.pending.clear(); t.error = why; t.last_at = now();
+            t.state = TalkState::Idle; t.doing = None; (t.quiet, t.snag) = (None, None); t.pending.clear(); t.error = why; t.last_at = now();
             if !recent.is_empty() { t.recent = recent; }
         });
         // Last, so that whoever waits for the end finds all of it.
@@ -567,20 +593,34 @@ impl Hosts {
         let mut turn = again.map(|t| (t, false));
         if let Some((t, _)) = &turn { driver.send(t, &say); }
         let mut buf = Vec::new();
+        // When it last said something, and when it was told to stop.
+        let (mut heard, mut halt) = (tokio::time::Instant::now(), None::<tokio::time::Instant>);
         let r = 'on: loop {
-            if buf.capacity() > 1 << 20 { buf = Vec::new(); }
+            let now_is = self.get(id).map(|t| (t.state, t.quiet.is_some(), t.pending.is_empty() && t.doing.is_none()));
+            let busy = now_is.as_ref().is_ok_and(|(s, ..)| *s != TalkState::Idle);
+            if !busy { halt = None; }
+            if halt.is_some_and(|h| h.elapsed() >= patience()) {
+                self.item(id, Item::note(&new_id(), &format!("{} ไม่ตอบคำสั่งหยุด จึงปิดโปรแกรมแล้ว บทสนทนายังอยู่ สั่งต่อได้เลย", talk.agent.name())));
+                self.over(id, None);
+                self.save();
+                break Ok(None);
+            }
+            if matches!(now_is, Ok((TalkState::Working, false, true))) && heard.elapsed() >= silence() { let since = now().saturating_sub(heard.elapsed().as_millis() as u64); self.change(id, |t| t.quiet = Some(since)); }
+            // Half a line may be in it when something else came in between.
+            if buf.is_empty() && buf.capacity() > 1 << 20 { buf = Vec::new(); }
             for c in driver.late() { self.apply(id, c); }
             if driver.gone() { break Ok(None); }
             tokio::select! {
                 d = rx.recv() => match d {
                     Some(Do::Send(t)) => {
+                        if turn.is_none() { heard = tokio::time::Instant::now(); }
                         let free = turn.is_none() && self.get(id).is_ok_and(|t| !t.jobs.iter().any(Job::running));
                         if free && accounts::switched(who.as_ref(), accounts::signed_in(&account).as_ref()) { break Ok(Some(t)); }
                         driver.send(&t, &say);
                         turn = Some(match turn { Some((before, made)) => (format!("{before}\n\n{t}"), made), None => (t, false) });
                     }
-                    Some(Do::Stop) => driver.stop(&say),
-                    Some(Do::Answer(a)) => driver.answer(&a, &say),
+                    Some(Do::Stop) => { driver.stop(&say); if busy { halt.get_or_insert_with(tokio::time::Instant::now); } }
+                    Some(Do::Answer(a)) => { heard = tokio::time::Instant::now(); driver.answer(&a, &say); }
                     Some(Do::Mode(m)) => driver.mode(m, &say),
                     Some(Do::Model(m)) => driver.model(&m, &say),
                     Some(Do::Effort(e)) => driver.effort(e.as_deref(), &say),
@@ -594,7 +634,9 @@ impl Hosts {
                         let err = tokio::time::timeout(Duration::from_secs(1), errors).await.ok().and_then(Result::ok).unwrap_or_default();
                         break Err(user(format!("{} ปิดตัวไป (exit {})\n{}", talk.agent.name(), code.map_or("?".into(), |c| c.to_string()), err.trim()).trim().to_string()));
                     }
-                    Ok(_) => { if let Ok(m) = serde_json::from_slice::<Value>(&buf) { for c in driver.line(m, &say) {
+                    Ok(_) => { if let Ok(m) = serde_json::from_slice::<Value>(&buf) {
+                        if at_work(&m) { heard = tokio::time::Instant::now(); if self.get(id).is_ok_and(|t| t.quiet.is_some()) { self.change(id, |t| t.quiet = None); } }
+                        for c in driver.line(m, &say) {
                         // AGY does not say when, so its own usage command is asked. Where that does not know either, it is an ordinary error.
                         let c = if matches!(c, Change::Full(0)) && talk.agent == Agent::Agy {
                             let using = self.get(id).ok().and_then(|t| t.using.or(t.model));
@@ -620,6 +662,8 @@ impl Hosts {
                         if begun && let Ok(t) = self.get(id) && t.naming == Some(Naming::Mine) { driver.name(&t.title, &say); self.change(id, |t| t.naming = Some(Naming::Set)); self.save(); }
                     } } buf.clear(); }
                 },
+                // Only to look at the clock.
+                () = tokio::time::sleep(Duration::from_millis(500)), if busy => {}
                 () = tokio::time::sleep(QUIET), if self.get(id).is_ok_and(|t| t.state == TalkState::Idle && !t.jobs.iter().any(Job::running)) => break Ok(None),
             }
         };
