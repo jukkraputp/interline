@@ -261,9 +261,11 @@ function Now({ say, first, since, mark }: { say: string; first: boolean; since: 
   useLayoutEffect(() => {
     const li = me.current;
     let from = li?.previousElementSibling as HTMLElement | null;
-    while (from && !from.classList.contains('opens') && !from.previousElementSibling?.classList.contains('mine') && from.previousElementSibling) from = from.previousElementSibling as HTMLElement;
+    // Not past a helper: the line is dotted there, and a light would fill the gaps.
+    const away = (e?: Element | null) => !!e?.classList.contains('branch-out');
+    while (from && !from.classList.contains('opens') && !from.previousElementSibling?.classList.contains('mine') && !away(from) && !away(from.previousElementSibling) && from.previousElementSibling) from = from.previousElementSibling as HTMLElement;
     // In steps, so that it does not start over with every word.
-    setWay(first || !li || !from ? 0 : Math.min(320, Math.floor(Math.max(0, li.offsetTop - from.offsetTop - 14) / 40) * 40));
+    setWay(first || !li || !from || away(from) ? 0 : Math.min(320, Math.floor(Math.max(0, li.offsetTop - from.offsetTop - 14) / 40) * 40));
   }, [first, mark]);
   useEffect(() => { if (!since) return; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [since]);
   const gone = since ? Date.now() - since : 0;
@@ -317,7 +319,7 @@ function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent
   const over = !live && (item.state === 'failed' || ask?.status === 'failed' || ask?.status === 'stopped');
   return (
     <li className={`branch-out${live ? ' away' : ''}`}>
-      <span className={`way c-${agent}${live ? ' live' : ''}`} aria-hidden="true"><svg><defs><linearGradient id={`${hue}a`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="home-end" /><stop offset="1" className="away-end" /></linearGradient></defs><path d="M0 0C0 20 28 16 28 36" stroke={`url(#${hue}a)`} />{live && <path className="flow" pathLength={100} d="M0 0C0 20 28 16 28 36" />}</svg><i />{!live && <svg><defs><linearGradient id={`${hue}b`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="34"><stop className="away-end" /><stop offset="1" className="home-end" /></linearGradient></defs><path d="M28 0C28 20 0 16 0 36" stroke={`url(#${hue}b)`} /></svg>}</span>
+      <span className={`way c-${agent}${live ? ' live' : ''}`} aria-hidden="true"><svg viewBox="0 0 28 36" preserveAspectRatio="none"><defs><linearGradient id={`${hue}a`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="36"><stop className="home-end" stopOpacity="0" /><stop offset=".12" className="home-end" /><stop offset="1" className="away-end" /></linearGradient></defs><path d="M0 0C0 20 28 16 28 36" stroke={`url(#${hue}a)`} />{live && <><defs><linearGradient id={`${hue}f`} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="18"><stop stopColor="#fff" stopOpacity="0" /><stop offset="1" stopColor="#fff" /></linearGradient><mask id={`${hue}m`} maskUnits="userSpaceOnUse" x="-4" y="0" width="36" height="36"><path d="M0 0C0 20 28 16 28 36" stroke={`url(#${hue}f)`} /></mask><linearGradient id={`${hue}g`} x1="0" y1="0" x2="0" y2="1"><stop className="glow-0" /><stop offset=".62" className="glow-1" /><stop offset="1" className="glow-0" /></linearGradient></defs><g mask={`url(#${hue}m)`}><rect className="flow" x="-4" y="-40" width="36" height="40" fill={`url(#${hue}g)`} /></g></>}</svg><i />{!live && <svg viewBox="0 0 28 36" preserveAspectRatio="none"><defs><linearGradient id={`${hue}b`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="36"><stop className="away-end" /><stop offset=".88" className="home-end" /><stop offset="1" className="home-end" stopOpacity="0" /></linearGradient></defs><path d="M28 0C28 20 0 16 0 36" stroke={`url(#${hue}b)`} /></svg>}</span>
       <i className={`node c-${agent}${live ? ' live' : ' full'}`} />
       <div>
         <p>{ask?.to ? <>ส่งข้อความถึง <To id={ask.to} title={ask.post?.title} /></> : <><b>{cliName(agent)}</b> มาช่วย</>}{role && <> ในบทบาท {role}</>}{pass !== null && !live && <> <span className={`status s-${pass ? 'done' : 'failed'}`}>{pass ? 'ผ่าน' : 'ไม่ผ่าน'}</span></>}</p>
