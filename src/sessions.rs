@@ -23,10 +23,11 @@ const EVERY: Duration = Duration::from_secs(4);
 const TAIL: u64 = 512 * 1024;
 
 pub async fn watch(b: Arc<Bridge>) {
-    let mut read = Reader::default();
+    let (mut read, mut places) = (Reader::default(), crate::front::Places::default());
     loop {
         b.memory.watched().await;
-        let found = if b.settings().hide_sessions { vec![] } else { look(&mut read).await };
+        let mut found = if b.settings().hide_sessions { vec![] } else { look(&mut read).await };
+        places.fill(&mut found).await;
         b.see(found);
         tokio::time::sleep(EVERY).await;
     }
@@ -64,7 +65,7 @@ async fn claude(a: &Account, read: &mut Reader) -> Vec<Native> {
         Some(Native {
             id: id.into(), agent: Agent::Claude, account: a.id.clone(), folder: folder.into(), name: name.map(|n| headline(n, 120)).or(seen.title), asked: seen.asked, state,
             doing: if state == NativeState::Working { seen.doing } else { None }, waiting: v["waitingFor"].as_str().map(String::from),
-            pid: v["pid"].as_u64().map(|p| p as u32), started_at: v["startedAt"].as_u64().unwrap_or(0), background: v["kind"] == "background", jobs: seen.jobs,
+            pid: v["pid"].as_u64().map(|p| p as u32), app: None, place: None, started_at: v["startedAt"].as_u64().unwrap_or(0), background: v["kind"] == "background", jobs: seen.jobs,
             needs: seen.last.and_then(|l| l.1).filter(|_| state == NativeState::Idle), said: seen.last.map_or(0, |l| l.0),
         })
     }).collect()
@@ -97,7 +98,7 @@ async fn codex(all: &[Account], read: &mut Reader) -> Vec<Native> {
         Some(Native {
             id: m["id"].as_str()?.into(), agent: Agent::Codex, account: a.id.clone(), folder: seen.folder.or_else(|| m["cwd"].as_str().map(String::from))?, name: h.parent().and_then(|h| names.get(h)?.get(m["id"].as_str()?).cloned()), asked: seen.asked,
             state: if seen.working { NativeState::Working } else { NativeState::Idle }, doing: if seen.working { seen.doing } else { None }, waiting: None,
-            pid: Some(pid), started_at, background: false, jobs: vec![],
+            pid: Some(pid), app: None, place: None, started_at, background: false, jobs: vec![],
             needs: seen.last.and_then(|l| l.1).filter(|_| !seen.working), said: seen.last.map_or(0, |l| l.0),
         })
     }).collect();

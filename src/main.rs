@@ -7,6 +7,7 @@ mod errand;
 mod error;
 mod files;
 mod found;
+mod front;
 mod git;
 mod habits;
 mod glance;

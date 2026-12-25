@@ -101,7 +101,7 @@ The people icon next to it sets the accounts for this session: the one it runs o
 
 When a session needs you, the command, the change, the question or the plan appears above the message box. Type instead of pressing a button to say no and what to do instead. "For this session" lasts only that long and is not written to your project's settings. A message sent while it works reaches it at the next step. Esc stops it.
 
-A session that is open in a terminal or another app can be read here but not controlled. แยกมาทำต่อที่นี่ makes a copy of its conversation and goes on from there. The original is left alone, but both work in the same files.
+A session that is open in a terminal or another app can be read here but not controlled. A button names that app and brings it to the front. In Codex, Terminal and iTerm it goes to the session itself, for which macOS asks once whether Interline may control the terminal. In an editor it goes to the window with that folder, and in the Claude app you pick the session yourself, since there is no link to one. แยกมาทำต่อที่นี่ makes a copy of its conversation and goes on from there. The original is left alone, but both work in the same files.
 
 เปิดใน terminal hands a session over to the CLI. A session that sits still for ten minutes has its program closed to free memory, and picks up where it was with your next message.
 
@@ -153,7 +153,7 @@ The app uses the account it is signed in to, so the quota is that account's. Cla
 
 ### Plan limits
 
-The sidebar shows how much of the five-hour and weekly limits is used, for the account of the open session or else the usual one of each CLI. The page บัญชี has every limit with the time it resets, the account menu shows them beside each name, and a line over the message box says when 90% is reached. Interline asks the account's own CLI, which asks its maker. No message is sent, so it costs no quota. It asks every ten minutes while a page is open, and sooner after the account has been used. API keys have no such limits, and an OAuth token may not be allowed to read them. Claude Code calls its part experimental, so it may stop working after an upgrade. Nothing switches accounts by itself when a limit is reached.
+The sidebar shows how much of the five-hour and weekly limits is used, for every account that the open session has used, its own and those of its helpers, or else for the usual one of each CLI. The page บัญชี has every limit with the time it resets, the account menu shows them beside each name, and a line over the message box says when 90% is reached. Interline asks the account's own CLI, which asks its maker. No message is sent, so it costs no quota. It asks every ten minutes while a page is open, and sooner after the account has been used. API keys have no such limits, and an OAuth token may not be allowed to read them. Claude Code calls its part experimental, so it may stop working after an upgrade. Nothing switches accounts by itself when a limit is reached.
 
 If you sign in to another account in the CLI itself, sessions that are open go on with the new one from your next message: Interline starts their CLI again, since one that runs keeps the login it began with. Switched in the middle of a turn, the session may stop and ask you to send again. OpenAI locks what Codex thought to the account it was made on, so where the new account is refused the old session, the messages and what was run move to a new Codex session, and the old one stays as it was.
 

@@ -200,7 +200,7 @@ impl Hosts {
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, letters: false, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), trail: Default::default(), created_at: now(), last_at: now() };
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, helped: vec![], using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, letters: false, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), trail: Default::default(), created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
         self.all.lock().unwrap().insert(id.clone(), Live::new(talk, items));
@@ -426,6 +426,10 @@ impl Hosts {
     fn change(&self, id: &str, f: impl FnOnce(&mut Talk)) {
         let mut all = self.all.lock().unwrap();
         if let Some(l) = all.get_mut(id) { f(&mut l.talk); self.bridge.push(&Push::Talk { talk: &l.talk }); }
+    }
+    /// A helper of this session works on `account`.
+    pub fn helped(&self, id: &str, account: &str) {
+        if self.get(id).is_ok_and(|t| t.account != account && !t.helped.iter().any(|x| x == account)) { self.change(id, |t| t.helped.push(account.into())); self.save(); }
     }
     fn item(&self, id: &str, item: Item) {
         let mut all = self.all.lock().unwrap();

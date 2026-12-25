@@ -115,7 +115,7 @@ export interface Job { id: string; kind: 'command' | 'agent' | 'other'; name: st
 export type Needs = 'answer' | 'plan' | 'error' | 'quota' | 'cut' | 'look';
 export interface Native {
   id: string; agent: Agent; account: string; folder: string; name: string | null; asked: string | null; state: 'working' | 'waiting' | 'idle';
-  doing: string | null; waiting: string | null; pid: number | null; startedAt: number; background: boolean; needs: Needs | null; jobs: Job[];
+  doing: string | null; waiting: string | null; pid: number | null; /** The app it is open in, when that is known. */ app: string | null; startedAt: number; background: boolean; needs: Needs | null; jobs: Job[];
 }
 /** A session that has the bridge. What it does by itself is not known here. */
 export interface Run {
@@ -147,7 +147,7 @@ export interface Model { id: string; full: string; name: string; about: string; 
 export interface Level { id: string; about: string }
 /** A session run from this page. */
 export interface Talk {
-  id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; effort: string | null; usingEffort: string | null; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; /** Whether other sessions may send it messages. */ letters: boolean; /** What the person wrote about it for other sessions, and what stands there without that. */ about: string; recent: string; /** The session it is a part of. */ parent: string | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
+  id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; effort: string | null; usingEffort: string | null; /** Accounts whose quota its helpers have used. */ helped: string[]; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; /** Whether other sessions may send it messages. */ letters: boolean; /** What the person wrote about it for other sessions, and what stands there without that. */ about: string; recent: string; /** The session it is a part of. */ parent: string | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
   pending: Pending[]; doing: string | null; pid: number | null; jobs: Job[]; /** Handed to the maker's own app, and going on there. */ away: boolean; suggestion: string | null; needs: Needs | null; error: string | null; /** The quota ran out, and comes back then. */ full: number | null; /** Whether it goes on by itself then. null leaves that to the settings. */ goOn: boolean | null; createdAt: number; lastAt: number; trail: Trail;
 }
 /** Something that happened in a session, for its line on the first page. */

@@ -32,33 +32,47 @@ export function LimitList({ r }: { r: Reading | undefined }) {
   if (!r.windows.length) return r.note ? <p className="hint">{r.note}</p> : null;
   return <ul className="limits">{sorted(r.windows).map((w) => <li key={name(w)}><span>{name(w)}</span><Bar w={w} /><span>ใช้ไป {Math.round(used(w))}%{w.resetsAt && used(w) > 0 && <small> รีเซ็ต{until(w.resetsAt)}</small>}</span></li>)}</ul>;
 }
-/** In a few characters, beside an account's name. */
-export function LimitNote({ id }: { id: string }) {
-  const w = main(useApp().state.limits[id]);
-  if (!w.length) return null;
-  return <small className={w.some((x) => used(x) >= NEAR) ? 'bad' : ''}>ใช้ไป {w.map((x) => `${span(x.minutes)} ${Math.round(used(x))}%`).join(', ')}</small>;
-}
 /** The two rows that every account is shown in: what fills up within a day or so, and what takes longer. */
 const SPLIT = 2880;
 const KINDS = [[300, (w: Limit) => w.minutes < SPLIT], [10080, (w: Limit) => w.minutes >= SPLIT]] as const;
-/** At the foot of the sidebar: how much is used, in the same form for every CLI. It is of the account whose session is open, or else of each one that new work would go to. */
-export function LimitMeter({ account, model }: { account: string | undefined; model?: string | null | undefined }) {
+/** One account's two limits, the fullest of each kind. A plan may have only one of them. */
+const pair = (r: Reading | undefined, model?: string | null) => { const w = main(r, model); return KINDS.map(([, fits]) => w.filter(fits).sort((p, q) => used(q) - used(p))[0]); };
+/** The same two as figures that stand in columns, so that accounts can be compared. */
+export function LimitFigures({ id }: { id: string }) {
+  const r = useApp().state.limits[id];
+  return <>{pair(r).map((x, i) => <span key={i} className={`figure${x && used(x) >= NEAR ? ' bad' : ''}`} title={x && say(x)}>{x ? <><span className="sr">{span(x.minutes)} ใช้ไป </span>{Math.round(used(x))}%</> : <span className="none">{r ? <><span aria-hidden="true">–</span><span className="sr">ไม่มีโควตา{span(KINDS[i]![0])}</span></> : null}</span>}</span>)}</>;
+}
+export const LimitHeads = () => <>{KINDS.map(([m]) => <small key={m} className="figure" aria-hidden="true">{span(m)}</small>)}</>;
+/** Every account whose quota a session has used: its own first, then those of its helpers. */
+export function useSpent(id: string | undefined, kind: 'talk' | 'native'): string[] {
+  const { state } = useApp(), t = kind === 'talk' ? state.talks.find((x) => x.id === id) : undefined, n = kind === 'native' ? state.sessions.find((x) => x.id === id) : undefined;
+  const own = (t ?? n)?.account, native = t ? t.native : n?.id;
+  if (!own) return [];
+  const runs = new Set(native ? state.runs.filter((r) => r.native === native).map((r) => r.id) : []);
+  return [...new Set([own, ...(t?.helped ?? []), ...state.asks.filter((a) => a.run && runs.has(a.run)).map((a) => a.account).reverse()])];
+}
+/** At the foot of the sidebar: how much is used, in the same form for every CLI. It is of the accounts that the open session has used, or else of each one that new work would go to. */
+export function LimitMeter({ accounts, model }: { accounts: string[]; model?: string | null | undefined }) {
   const { state } = useApp();
-  const ids = account ? [account] : (['claude', 'codex'] as const).map((g) => state.settings.accounts[g] ?? g);
-  const rows = ids.flatMap((id) => { const a = state.accounts.find((x) => x.id === id), w = main(state.limits[id], model); return a && w.length ? [{ a, w }] : []; });
+  const ids = accounts.length ? accounts : (['claude', 'codex'] as const).map((g) => state.settings.accounts[g] ?? g);
+  const rows = ids.flatMap((id, i) => { const a = state.accounts.find((x) => x.id === id), m = accounts.length && !i ? model : null, w = main(state.limits[id], m); return a && w.length ? [{ a, w, two: pair(state.limits[id], m) }] : []; });
   if (!rows.length) return null;
-  return <a className="quotas" href="#/accounts" title={rows.map(({ a, w }) => [a.label, ...w.map(say)].join('\n')).join('\n\n')}>{rows.map(({ a, w }) => {
-    // The one that fills up first is the one to know the end of.
-    const next = [...w].filter((x) => x.resetsAt && used(x) > 0).sort((p, q) => p.minutes - q.minutes)[0], alone = state.accounts.filter((x) => x.agent === a.agent).length < 2;
-    return <span key={a.id} className={`quota c-${a.agent}`}>
-      <span className="who"><b><span className="sr">โควตาที่ใช้ไปของ </span>{alone ? { claude: 'Claude', codex: 'Codex', agy: 'AGY' }[a.agent] : a.label}</b>{next && <small>รีเซ็ต{until(next.resetsAt!)}</small>}</span>
-      {KINDS.map(([m, fits]) => {
-        const x = w.filter(fits).sort((p, q) => used(q) - used(p))[0];
-        // Not every plan has both. An empty bar would say that nothing was used.
-        return <Fragment key={m}><small>{x ? span(x.minutes) : span(m)}</small>{x ? <><Bar w={x} /><b className={used(x) >= NEAR ? 'bad' : ''}>{Math.round(used(x))}%</b></> : <small className="none">ไม่มี</small>}</Fragment>;
-      })}
-    </span>;
-  })}</a>;
+  const many = rows.length > 1;
+  return <a className={`quotas${many ? ' many' : ''}`} href="#/accounts" title={rows.map(({ a, w }) => [a.label, ...w.map(say)].join('\n')).join('\n\n')}>
+    {many && <span className="quota heads" aria-hidden="true">{KINDS.map(([m]) => <small key={m}>{span(m)}</small>)}</span>}
+    {rows.map(({ a, w, two }) => {
+      // The one that fills up first is the one to know the end of. Among several accounts only what is nearly used up needs that.
+      const next = w.filter((x) => x.resetsAt && used(x) > (many ? NEAR - 1 : 0)).sort((p, q) => p.minutes - q.minutes)[0], alone = state.accounts.filter((x) => x.agent === a.agent).length < 2;
+      return <span key={a.id} className={`quota c-${a.agent}`}>
+        <span className="who">{many && <i className={`bead c-${a.agent}`} />}<b><span className="sr">โควตาที่ใช้ไปของ </span>{alone ? { claude: 'Claude', codex: 'Codex', agy: 'AGY' }[a.agent] : a.label}</b>{next && <small>รีเซ็ต{until(next.resetsAt!)}</small>}</span>
+        {two.map((x, i) => {
+          const name = span(x ? x.minutes : KINDS[i]![0]);
+          // Not every plan has both. An empty bar would say that nothing was used.
+          return <Fragment key={i}><small className={many ? 'sr' : ''}>{name}</small>{x ? <><Bar w={x} /><b className={used(x) >= NEAR ? 'bad' : ''}>{Math.round(used(x))}%</b></> : <small className="none">ไม่มี</small>}</Fragment>;
+        })}
+      </span>;
+    })}
+  </a>;
 }
 /** Over the message box, only when a limit is near. */
 export function LimitWarning({ id, model, children }: { id: string; model?: string | null | undefined; children?: ReactNode }) {

@@ -165,6 +165,7 @@ impl Bridge {
     fn caller(&self, c: &Caller) -> Option<Hosted> {
         self.hosted.lock().unwrap().iter().find(|h| c.talk.as_ref() == Some(&h.talk) || (c.native.is_some() && c.native == h.native) || (c.pid != 0 && h.pid == Some(c.pid))).cloned()
     }
+    fn helped(&self, c: &Caller, account: &str) { if let (Some(me), Some(h)) = (self.caller(c), self.hosts()) { h.helped(&me.talk, account); } }
     fn allowed(&self, c: &Caller) -> Option<Vec<String>> { self.caller(c)?.helpers }
     fn hosts(&self) -> Option<Arc<Hosts>> { self.hosts.get()?.upgrade() }
     pub fn sessions(&self) -> Vec<Native> { self.natives.lock().unwrap().clone() }
@@ -287,6 +288,7 @@ impl Bridge {
             prompt += &format!("\n\n<diff from=\"{base}\">\n{}\n</diff>{}", if d.trim().is_empty() { "(nothing changed)" } else { d.trim() }, if d.len() >= MAX { "\nThe diff is cut here. Read the files for the rest." } else { "" });
         }
 
+        self.helped(c, &account.id);
         let (id, folder_name) = (new_id(), repo.as_ref().map_or_else(|| folder.to_string_lossy().into_owned(), |r| r.root.clone()));
         {
             let mut all = self.asks.lock().unwrap();
@@ -383,6 +385,7 @@ impl Bridge {
             all.push((who.clone(), t.id.clone()));
             Waiting { bridge: self.clone(), pair: (who, t.id.clone()) }
         };
+        self.helped(c, &t.account);
         let id = new_id();
         self.asks.lock().unwrap().push_front(Ask { id: id.clone(), from: from.id.clone(), run: Some(c.run.clone()).filter(|r| !r.is_empty()), step: a.step.map(|s| clip(s.trim(), 60)).filter(|s| !s.is_empty()), agent: t.agent, account: t.account.clone(), role: None, model: None, access: Access::Read, folder: t.folder.clone(),
             task: clip(a.task.trim(), 4000), status: AskStatus::Queued, activity: String::new(), output: String::new(), session: None, to: Some(t.id.clone()), branch: None, changed: String::new(), blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None });

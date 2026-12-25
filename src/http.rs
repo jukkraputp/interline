@@ -145,6 +145,8 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/app", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { if body::<Fresh>(&b)?.fresh { e.hosts.new_in_app(&id)?; } else { e.hosts.to_app(&id).await?; } done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.back(&id)?; done() }))
         .route("/api/talks/{id}/seen", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.seen(&id, body::<Look>(&b)?.all)?; done() }))
         .route("/api/sessions/{id}/seen", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.settle(&id); done() }))
+        // Brings the window that it is open in to the front.
+        .route("/api/sessions/{id}/show", post(|State(e): App, Seg(id): Seg<String>| async move { let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user("session นี้ปิดไปแล้ว"))?; ok(json!({ "exact": crate::front::show(&n).await? })) }))
         // Files that a conversation names.
         .route("/api/files/look", post(|State(e): App, b: Bytes| async move { let w: LookUp = body(&b)?; let all = at_work(&e); ok(tokio::task::spawn_blocking(move || w.names.into_iter().take(200).filter_map(|n| named::look(&w.folder, &n, &all).map(|f| (n, f))).collect::<HashMap<_, _>>()).await?) }))
         .route("/api/files/text", get(|State(e): App, Query(q): Q| async move { let (text, cut) = named::read(want(&q, "path")?, &at_work(&e))?; ok(json!({ "text": text, "cut": cut })) }))

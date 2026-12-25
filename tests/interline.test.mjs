@@ -840,6 +840,32 @@ it('copies a Claude Code session that is open elsewhere and leaves it alone', as
   await assert.rejects(api('GET', 'sessions/..%2F..%2Fx'), /ปิดไปแล้ว/);
 });
 
+it('brings the window of a session that is open elsewhere to the front', async () => {
+  const dir = mkdtempSync(join(base, 'front-')), bin = join(dir, 'bin'), log = join(dir, 'log'), pids = join(dir, 'pid');
+  const put = (n, text) => { mkdirSync(bin, { recursive: true }); writeFileSync(join(bin, n), `#!/bin/sh\n${text}\n`); chmodSync(join(bin, n), 0o755); };
+  // A Mac's table of programs, in which the session stands under Terminal.
+  put('ps', `echo "    1     0 ??       /sbin/launchd"; echo "    2     1 ??       /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"; echo "    3     2 ttys004  /usr/bin/login"; echo "$(cat ${pids})     3 ttys004  claude"`);
+  put('open', `echo "open $*" >> ${log}`); put('osascript', `[ -f ${dir}/shut ] && exit 1; echo "tab $3" >> ${log}; echo found`);
+  const [p, at] = await start({ INTERLINE_HOME: join(dir, 'home'), INTERLINE_NO_WINDOWS: undefined, PATH: `${bin}:${process.env.PATH}` });
+  let end; const over = new Promise((ok) => (end = ok));
+  models.brain = async () => { await over; return { text: 'done' }; };
+  const other = session(CLAUDE, ['-p', 'answer me there']);
+  writeFileSync(pids, '1');
+  const page = await fetch(`http://127.0.0.1:${at}/api/live`), find = async () => (await api('GET', 'state', null, at)).sessions.find((s) => s.asked === 'answer me there');
+  try {
+    const n = await eventually(find, 'it is seen'); assert.equal(n.app, null, 'no app is made up'); await assert.rejects(api('POST', `sessions/${n.id}/show`, {}, at), /ไม่รู้ว่า/);
+    // The answer for a program is kept, so a new look needs the engine to start anew.
+    writeFileSync(pids, String(n.pid)); await page.body.cancel(); await quit(p);
+    const [q, to] = await start({ INTERLINE_HOME: join(dir, 'home'), INTERLINE_NO_WINDOWS: undefined, PATH: `${bin}:${process.env.PATH}` }), live = await fetch(`http://127.0.0.1:${to}/api/live`);
+    try {
+      const m = await eventually(async () => (await api('GET', 'state', null, to)).sessions.find((s) => s.id === n.id), 'seen again'); assert.equal(m.app, 'Terminal');
+      assert.deepEqual(await api('POST', `sessions/${n.id}/show`, {}, to), { exact: true }); assert.equal(readFileSync(log, 'utf8'), 'tab /dev/ttys004\n');
+      writeFileSync(join(dir, 'shut'), ''); writeFileSync(log, '');
+      assert.deepEqual(await api('POST', `sessions/${n.id}/show`, {}, to), { exact: false }, 'at least the app'); assert.match(readFileSync(log, 'utf8'), /^open -a .*Terminal\.app\n$/);
+    } finally { await live.body.cancel(); await quit(q); }
+  } finally { end(); await other; await quit(p).catch(() => {}); }
+});
+
 it('calls skills, agents and commands by name, each in the way of its CLI', async () => {
   const put = (dir, file, text) => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, file), text); };
   for (const h of [claudeHome, codexHome]) put(join(h, 'skills/greet'), 'SKILL.md', '---\nname: greet\ndescription: Says hi\n---\nGREETWORD: say hi.\n');
@@ -919,6 +945,7 @@ it('a session calls helpers only on the accounts picked for it', async () => {
     args = { task: 'one more', folder: repo, agent: 'claude' };
     await turn('and now');
     assert.equal((await api('GET', 'state')).asks.find((a) => a.task === 'one more').account, spare, 'the only one allowed is the one used');
+    assert.deepEqual((await talk(id)).helped, [side, spare], 'whose quota went into it is kept, and not that of one that was refused');
     await api('DELETE', `talks/${id}`, {});
   }
   await api('DELETE', `accounts/${spare}`, {});

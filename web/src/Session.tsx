@@ -130,7 +130,7 @@ function Away({ talk }: { talk: Talk }) {
 
 /** A session that is open somewhere else. It can be read here, and carried on as a copy. */
 export function NativePage({ id }: { id: string }) {
-  const { state, fail } = useApp();
+  const { state, fail, toast } = useApp();
   const n = state.sessions.find((s) => s.id === id);
   const [tick, setTick] = useState(0);
   const working = n?.state === 'working';
@@ -142,6 +142,8 @@ export function NativePage({ id }: { id: string }) {
   const s = n ?? last.current;
   if (!s) return <main className="page"><h1>session นี้ปิดไปแล้ว</h1><p><a href="#/home">เริ่ม session ใหม่</a></p></main>;
   const side = sides.shown && !!items;
+  // Not every app can be asked for one session. Then the person is told which to look for.
+  const show = () => api<{ exact: boolean }>('POST', `sessions/${id}/show`, {}).then((r) => { if (!r.exact) toast(`เปิด ${s.app} แล้ว หา session ชื่อ "${s.name ?? s.asked ?? base(s.folder)}"`); }, fail);
   const fork = () => api<{ id: string }>('POST', 'talks/fork', { native: id }).then((r) => { location.hash = `#/s/${r.id}`; }, fail);
   return (
     <main className={`session${side ? ' with-side' : ''}`}>
@@ -149,8 +151,9 @@ export function NativePage({ id }: { id: string }) {
       <Conversation native={id} agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} trouble={null} mark={undefined} dock={<>
         {n && <Jobs jobs={s.jobs} helpers={helpers} agent={s.agent} />}
         {n && s.state === 'idle' && s.needs && <Left why={s.needs} done={() => api('POST', `sessions/${id}/seen`, {}).catch(fail)} />}
-        <div className="outside"><Eye aria-hidden="true" /><p>{n ? <>เปิดอยู่ใน terminal หรือแอพอื่น ที่นี่อ่านได้อย่างเดียว{standing(s) === 'waiting' && <b className="you"> ไปตอบที่หน้าต่างนั้น</b>}</> : 'session นี้ปิดไปแล้ว'}</p>{n && <Action className="primary" run={fork}>แยกมาทำต่อที่นี่</Action>}</div>
+        <div className="outside"><Eye aria-hidden="true" /><p>{!n ? 'session นี้ปิดไปแล้ว' : n.app ? `เปิดอยู่ใน ${n.app} ที่นี่อ่านได้อย่างเดียว` : <>เปิดอยู่ใน terminal หรือแอพอื่น ที่นี่อ่านได้อย่างเดียว{standing(s) === 'waiting' && <b className="you"> ไปตอบที่หน้าต่างนั้น</b>}</>}</p>{n?.app && <Action className={standing(s) === 'waiting' ? 'ask' : ''} run={show}><AppWindow aria-hidden="true" />{standing(s) === 'waiting' ? 'ไปตอบใน' : 'ไปที่'} {n.app}</Action>}{n && <Action className={n.app && standing(s) === 'waiting' ? '' : 'primary'} run={fork}>แยกมาทำต่อที่นี่</Action>}</div>
       </>} />
+      {side && <Side side={sides} items={items} folder={s.folder} jobs={n?.jobs ?? []} account={s.account} native={id} agent={s.agent} />}
     </main>
   );
 }

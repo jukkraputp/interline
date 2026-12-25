@@ -251,6 +251,9 @@ pub struct Native {
     /// What it waits for, in Claude Code's words.
     pub waiting: Option<String>,
     pub pid: Option<u32>,
+    /// The app it is open in, when that is known.
+    pub app: Option<String>,
+    #[serde(skip)] pub place: Option<crate::front::Place>,
     pub started_at: u64,
     pub background: bool,
     /// Why it is the person's turn, and a trace of the words that say so.
@@ -298,6 +301,8 @@ pub struct Talk {
     #[serde(default)] pub state: TalkState,
     /// The accounts it may call helpers on. None leaves that to the settings.
     #[serde(default)] pub helpers: Option<Vec<String>>,
+    /// The accounts whose quota it has used through its helpers.
+    #[serde(default)] pub helped: Vec<String>,
     /// The CLI's own name for it, once it has one.
     pub native: Option<String>,
     /// The session this is a copy of, until the copy is made with the first message.

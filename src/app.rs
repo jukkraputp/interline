@@ -40,6 +40,7 @@ fn plist(version: &str) -> String {
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSAppleEventsUsageDescription</key><string>ใช้เลือกแท็บของ Terminal หรือ iTerm ที่ session เปิดอยู่ เมื่อคุณกดไปที่ session นั้น</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 ")

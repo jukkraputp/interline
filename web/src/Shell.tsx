@@ -11,7 +11,7 @@ import { Instructions } from './Instructions.tsx';
 import { Home } from './Home.tsx';
 import { Connectors, KitFiles, Plugins } from './Kit.tsx';
 import { Roles, Rules } from './Library.tsx';
-import { LimitMeter } from './Limits.tsx';
+import { LimitMeter, useSpent } from './Limits.tsx';
 import { Meter, MemoryPage } from './Memory.tsx';
 import { Pipelines } from './Pipelines.tsx';
 import { Projects } from './Projects.tsx';
@@ -85,6 +85,7 @@ export function Shell({ error }: { error: string }) {
   const ids = app.state.accounts.map((a) => a.id).join();
   useEffect(() => { for (const a of ids.split(',')) if (a) void check(a); }, [ids, check]);
   useEffect(() => setOpen(false), [page, id]);
+  const spent = useSpent(page === 's' || page === 'n' ? id : undefined, page === 'n' ? 'native' : 'talk');
   const rows = useSessions(), waits = rows.filter((r) => r.group === 'waiting').length;
   useEffect(() => { document.title = waits ? `(${waits}) รอคุณ - Interline` : 'Interline'; }, [waits]);
   // A pinned one stays in its place whatever it does. What stands on the map is not listed a second time.
@@ -102,7 +103,7 @@ export function Shell({ error }: { error: string }) {
           {rest.some((r) => r.group === 'idle') && <Folders rows={rest.filter((r) => r.group === 'idle')} current={id} />}
         </div>
         {app.state.update.latest && <a className="newer" href="#/app"><Download aria-hidden="true" />{app.state.update.stage === 'ready' ? 'เปิดใหม่เพื่ออัปเดต' : app.state.update.stage === 'building' ? 'กำลังอัปเดต' : `มีเวอร์ชัน ${app.state.update.latest}`}</a>}
-        <LimitMeter model={page === 's' ? app.state.talks.find((t) => t.id === id)?.using : null} account={page === 's' ? app.state.talks.find((t) => t.id === id)?.account : page === 'n' ? app.state.sessions.find((n) => n.id === id)?.account : undefined} />
+        <LimitMeter model={page === 's' ? app.state.talks.find((t) => t.id === id)?.using : null} accounts={spent} />
         <Meter />
         <ul className="links">
           <li><a href="#/pipelines" aria-current={book ? 'page' : undefined}>Playbook</a></li>
