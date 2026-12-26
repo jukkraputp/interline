@@ -193,19 +193,21 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .head .name-field { width: 100%; max-width: 32rem; min-height: 0; height: 28px; margin: 0 -8px; padding: 0 8px; font-size: 1.0625rem; font-weight: 500; }
 .head small { display: block; line-height: 1.25rem; overflow-wrap: anywhere; } .head .status { margin-inline-end: 8px; }
 .view { overflow-y: auto; padding: 32px 32px 24px; }
+/* These scroll down only. A long name or path breaks onto the next line, and what must stay on one line scrolls in its own box. */
+.view, .beside-in, .lines, .jobs > ul, .decide { overflow-x: hidden; overflow-wrap: anywhere; }
 .talk { max-width: 48rem; margin-inline: auto; }
 .talk { --mid: 12px; --low: 40px; }
 .talk > li { position: relative; padding: 0 0 20px 72px; min-width: 0; }
 .talk > li::before { content: ''; position: absolute; inset: 0 auto 0 calc(var(--mid) - 2.5px); width: 5px; background: var(--c); }
 /* One line from the first thing that was asked to where the work is now. The person's words stand on the right of it. */
 .talk > li:first-child::before { top: 14px; border-radius: 3px 3px 0 0; } .talk > li:last-child { padding-bottom: 0; } .talk > li:last-child::before { bottom: auto; height: 16px; } .talk > li:last-child:not(.live, .mine):has(> :nth-child(2))::before { bottom: 0; height: auto; border-radius: 0 0 3px 3px; }
-.talk > .mine { display: grid; justify-items: end; padding-inline-start: max(72px, 15%); }
+.talk > .mine { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: end; padding-inline-start: max(72px, 15%); }
 .by { margin-bottom: 4px; font-size: .875rem; line-height: 1.5rem; font-weight: 600; color: var(--c); }
 .node { position: absolute; inset-inline-start: calc(var(--mid) - 8px); top: 4px; width: 16px; height: 16px; border-radius: 50%; background: var(--bg); border: 3px solid var(--ink); } .mine > .node { top: 14px; }
 .node.c-codex { border-radius: 50%; } .node.you { width: 24px; height: 24px; inset-inline-start: calc(var(--mid) - 12px); top: 0; border: 5px solid var(--you-ring); }
 .node.full { background: var(--c); } .track-rows .live { animation: live 1.8s ease-in-out infinite; }
 @keyframes live { 50% { stroke-opacity: .4; } }
-.sent-by { font-size: .8125rem; color: var(--soft); margin: 0 0 4px; } .said.theirs { background: var(--sunk); border-style: dashed; } .pick-all { user-select: all; }
+.sent-by { font-size: .8125rem; color: var(--soft); margin: 0 0 4px; text-align: end; } .said.theirs { background: var(--sunk); border-style: dashed; } .pick-all { user-select: all; }
 .said.unread { background: none; border: 1px dashed var(--edge); } .fate { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 0 8px; margin: 4px 0 0; } .fate small { font-size: .8125rem; color: var(--soft); } .fate small.bad { color: var(--bad); } .fate button { font-size: .8125rem; }
 .said { background: var(--tint); border: 1px solid transparent; border-radius: 14px; padding: 10px 16px; border-end-end-radius: 4px; width: fit-content; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .note { color: var(--soft); font-size: .875rem; }
