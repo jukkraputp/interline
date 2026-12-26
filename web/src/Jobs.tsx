@@ -16,26 +16,8 @@ export function useHelpers(native: string | null): Ask[] {
   return state.asks.filter((a) => a.run && runs.has(a.run) && !a.endedAt);
 }
 
-/** What a session does beside the conversation: its subagents, the commands it left running, and helpers it called through Interline. */
-export function Jobs({ jobs, helpers, talk, agent }: { jobs: Job[]; helpers: Ask[]; /** Left out for a session that is only watched. */ talk?: string; agent: Agent }) {
-  const live = jobs.filter((j) => j.state === 'running'), over = jobs.filter((j) => j.state !== 'running').reverse(), n = live.length + helpers.length;
-  const [, tick] = useState(0);
-  useEffect(() => { if (!n) return; const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, [n]);
-  if (!n && !over.length) return null;
-  return (
-    <details className="jobs">
-      <summary><Layers aria-hidden="true" /><span className={n ? 'status s-running' : 'status s-stopped'}>{n ? tr(`${n} in the background`, `เบื้องหลัง ${n} งาน`) : tr(`${over.length} done in the background`, `งานเบื้องหลังจบแล้ว ${over.length} งาน`)}</span><span className="names">{[...live.map((j) => j.name), ...helpers.map((a) => a.task.split('\n')[0])].join(', ')}</span></summary>
-      <JobList jobs={jobs} helpers={helpers} talk={talk} />
-      {!talk && n > 0 && <p className="hint">{tr('Read from the record of ', 'อ่านจากบันทึกของ ')}{cliName(agent)}{tr('. To stop one, use the window where this session is open', ' ถ้าจะหยุดงานไหน ให้หยุดจากหน้าต่างที่เปิด session นี้')}</p>}
-    </details>
-  );
-}
-export const JobList = ({ jobs, helpers, talk }: { jobs: Job[]; helpers: Ask[]; talk?: string | undefined }) => <ul>
-  {jobs.filter((j) => j.state === 'running').map((j) => <Row key={j.id} j={j} talk={talk} />)}
-  {helpers.map((a) => <Helper key={a.id} a={a} />)}
-  {jobs.filter((j) => j.state !== 'running').reverse().map((j) => <Row key={j.id} j={j} talk={talk} />)}
-</ul>;
-function Row({ j, talk }: { j: Job; talk: string | undefined }) {
+/** One subagent, command or other thing that runs by itself. */
+export function Row({ j, talk }: { j: Job; talk: string | undefined }) {
   const { fail } = useApp();
   const [open, setOpen] = useState(false), [text, setText] = useState<string | null>(null);
   const live = j.state === 'running', prints = j.kind === 'command' && !!talk;
@@ -68,10 +50,19 @@ function Row({ j, talk }: { j: Job; talk: string | undefined }) {
     </li>
   );
 }
-function Helper({ a }: { a: Ask }) {
-  const { fail } = useApp();
+/** A helper at work, or a message that has yet to be answered. */
+export function Helper({ a }: { a: Ask }) {
+  const { state, fail } = useApp(), line = a.task.trim().split('\n')[0]!, first = line.length > 90 ? `${line.slice(0, 88).trimEnd()}…` : line, post = a.to ? a.post : null;
+  const to = post && (state.talks.find((t) => t.id === a.to || t.native === a.to) ?? state.sessions.find((n) => n.id === a.to));
+  const name = !to ? post?.title : 'title' in to ? to.title : to.name ?? to.asked ?? post?.title, since = took(a.startedAt, Date.now());
+  const says = !post ? tr(`Called through Interline, ${since}`, `เรียกผ่าน Interline ${since}`) : post.got === 'yes' ? tr(`Read, at work on it, ${since}`, `อ่านแล้ว กำลังทำ ${since}`) : tr(`Not read yet, ${since}`, `ยังไม่ได้อ่าน ${since}`);
   return (
-    <li className="job-row"><i className={`bead c-${a.agent} live`} /><div className="what"><b>{a.task.split('\n')[0]}</b><small>{a.to ? tr(`Waiting for an answer from a ${cliName(a.agent)} session`, `รอคำตอบจาก session ของ ${cliName(a.agent)}`) : tr(`${cliName(a.agent)}, called through Interline`, `${cliName(a.agent)} มาช่วยผ่าน Interline`)}, {took(a.startedAt, Date.now())}</small>{a.activity && <small className="now-doing">{a.activity}</small>}</div>
-      {(!a.post || a.post.waits || a.post.got === 'no') && <Action className="quiet" run={() => api('POST', `asks/${a.id}/stop`, {}).catch(fail)}>{a.to ? tr('Stop waiting', 'เลิกรอ') : <>{tr('Stop', 'หยุด')}<span className="sr">{tr(' the helper', ' ผู้ช่วย')}</span></>}</Action>}</li>
+    <li className="job-row"><i className={`bead c-${a.agent}${!post || post.got === 'yes' ? ' live' : ''}`} /><div className="what">
+      <b>{post ? <>{tr('To ', 'ถึง ')}{to ? <a href={`#/${'title' in to ? 's' : 'n'}/${to.id}`}>{name}</a> : name}</> : cliName(a.agent)}</b>
+      <small>{says}</small>
+      {a.activity && (post ? post.got !== 'yes' && <small>{a.activity}</small> : <small className="now-doing">{a.activity}</small>)}
+      <details className="more"><summary>{first}</summary><div className="paper"><Markdown text={a.task} /></div></details>
+    </div>
+      {(!a.post || a.post.waits || a.post.got === 'no') && <Action className="quiet" run={() => api('POST', `asks/${a.id}/stop`, {}).catch(fail)}>{post ? tr('Stop waiting', 'เลิกรอ') : <>{tr('Stop', 'หยุด')}<span className="sr">{tr(' the helper', ' ผู้ช่วย')}</span></>}</Action>}</li>
   );
 }

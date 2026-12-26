@@ -7,7 +7,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSS
 import { matches, token, useCalls } from './calls.ts';
 import type { Agent, Ask, Call, Item, Mode, Native, Needs, Pending, Talk, Said } from './types.ts';
 import { AccountPick } from './AccountPick.tsx';
-import { Jobs, running, useHelpers } from './Jobs.tsx';
+import { running, useHelpers } from './Jobs.tsx';
 import { ModelPick } from './Models.tsx';
 import { LimitWarning, until } from './Limits.tsx';
 import { Questions } from './Questions.tsx';
@@ -43,7 +43,7 @@ function Head({ id, agent, account, title, folder, state, jobs, children, rename
     <header className="head">
       <div className="what"><Name key={id} title={title} rename={rename} /><small title={folder}>{place(agent, account, folder)}{parent && <>{tr(', under ', ' ย่อยของ ')}<a href={`#/s/${parent.id}`}>{parent.title}</a></>}</small></div>
       <span className={`status s-${tone}`} role="status">{say}</span>
-      <Action className="quiet" run={() => api('PUT', `pins/${id}`, { on: !pinned }).catch(fail)}>{pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}<span className="button-text">{pinned ? tr('Unpin', 'เลิกปักหมุด') : tr('Pin', 'ปักหมุด')}</span></Action>
+      <Action className="quiet" title={pinned ? tr('Unpin', 'เลิกปักหมุด') : tr('Pin', 'ปักหมุด')} run={() => api('PUT', `pins/${id}`, { on: !pinned }).catch(fail)}>{pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}<span className="button-text">{pinned ? tr('Unpin', 'เลิกปักหมุด') : tr('Pin', 'ปักหมุด')}</span></Action>
       {children}
     </header>
   );
@@ -76,7 +76,7 @@ export function TalkPage({ id }: { id: string }) {
   const { items, words, error } = useTalk(`talks/${id}`, id, `${online}${away}${tick}`);
   const [sure, setSure] = useState(false);
   const [line, setLine] = useState('');
-  const busy = !!talk && (talk.state !== 'idle' || running(talk.jobs) > 0), helpers = useHelpers(talk?.native ?? null), sides = useSide(items, talk?.jobs ?? []);
+  const busy = !!talk && (talk.state !== 'idle' || running(talk.jobs) > 0), helpers = useHelpers(talk?.native ?? null), sides = useSide(items, talk?.jobs ?? [], helpers, talk?.account ?? '');
   useEffect(() => setSure(false), [busy]);
   // Seen once it is on a screen that somebody looks at.
   const fresh = talk?.needs === 'look';
@@ -95,10 +95,10 @@ export function TalkPage({ id }: { id: string }) {
         <SideButton side={sides} />
         <Family talk={talk} />
         <Elsewhere talk={talk} busy={busy} onTerminal={setLine} />
-        {sure ? <Action className="danger" run={close}><X aria-hidden="true" /><span className="button-text">{tr('Stop and close', 'หยุดงานแล้วปิด')}</span></Action> : <button className="quiet" onClick={() => (busy ? setSure(true) : void close())}><X aria-hidden="true" /><span className="button-text">{tr('Close', 'ปิด')}</span></button>}
+        {sure ? <Action className="danger" run={close}><X aria-hidden="true" /><span className="button-text">{tr('Stop and close', 'หยุดงานแล้วปิด')}</span></Action> : <button className="quiet" title={tr('Close', 'ปิด')} onClick={() => (busy ? setSure(true) : void close())}><X aria-hidden="true" /><span className="button-text">{tr('Close', 'ปิด')}</span></button>}
       </Head>
-      <Conversation live held={{ snag: talk.snag, quiet: talk.quiet, again: () => api('POST', `talks/${id}/again`, {}).catch(fail) }} native={talk.native} agent={talk.agent} account={talk.account} folder={talk.folder} items={items} words={words} error={error} busy={talk.state === 'working'} waits={talk.state === 'waiting'} trouble={talk.full ? null : talk.error} mark={talk.pending[0]?.id} dock={<><Jobs jobs={talk.jobs} helpers={helpers} talk={id} agent={talk.agent} />{away ? <Away talk={talk} /> : <Dock key={id} talk={talk} />}</>} />
-      {side && <Side side={sides} items={items} folder={talk.folder} jobs={talk.jobs} talk={id} account={talk.account} native={talk.native} agent={talk.agent} />}
+      <Conversation live held={{ snag: talk.snag, quiet: talk.quiet, again: () => api('POST', `talks/${id}/again`, {}).catch(fail) }} native={talk.native} agent={talk.agent} account={talk.account} folder={talk.folder} items={items} words={words} error={error} busy={talk.state === 'working'} waits={talk.state === 'waiting'} trouble={talk.full ? null : talk.error} mark={talk.pending[0]?.id} dock={away ? <Away talk={talk} /> : <Dock key={id} talk={talk} />} />
+      {side && <Side side={sides} folder={talk.folder} talk={id} agent={talk.agent} />}
     </main>
   );
 }
@@ -112,7 +112,7 @@ function Elsewhere({ talk, busy, onTerminal }: { talk: Talk; busy: boolean; onTe
   const go = (close: () => void, run: () => Promise<unknown>) => { close(); setGoing(true); void run().catch(fail).finally(() => setGoing(false)); };
   if (!talk.native || talk.forkFrom) return null;
   return (
-    <Popover label={tr('Continue elsewhere', 'เปิดต่อที่อื่น')} end button={<><ExternalLink aria-hidden="true" /><span className="button-text">{going ? tr('Opening', 'กำลังเปิด') : tr('Continue in', 'เปิดต่อใน')}</span></>}>{(close) => <>
+    <Popover label={tr('Continue elsewhere', 'เปิดต่อที่อื่น')} title={tr('Continue elsewhere', 'เปิดต่อที่อื่น')} end button={<><ExternalLink aria-hidden="true" /><span className="button-text">{going ? tr('Opening', 'กำลังเปิด') : tr('Continue in', 'เปิดต่อใน')}</span></>}>{(close) => <>
       {busy && <p className="muted">{tr('Wait until it is done, or stop it, before you move it', 'รอให้ทำเสร็จหรือหยุดก่อน จึงย้ายได้')}</p>}
       <ul>
         {!key && talk.agent !== 'agy' && <li><button type="button" disabled={busy || going} onClick={() => go(close, () => api('POST', `talks/${talk.id}/app`, {}).then(() => toast(tr(`Moved to ${app}`, `ย้ายไป${app}แล้ว`))))}><AppWindow aria-hidden="true" /><span>{tr(talk.agent === 'claude' ? 'Claude app' : 'Codex app', app)}<small>{talk.agent === 'claude' ? tr('Goes on with this conversation, with a browser and the iOS Simulator built in', 'ทำบทสนทนานี้ต่อ มีเบราว์เซอร์และ iOS Simulator ในตัว') : tr('Goes on with this conversation, with a browser built in', 'ทำบทสนทนานี้ต่อ มีเบราว์เซอร์ในตัว')}{apart && tr('. This account keeps its files in another folder, so the app may not find it', ' แต่บัญชีนี้เก็บไฟล์แยกโฟลเดอร์ แอพอาจหาไม่เจอ')}</small></span></button></li>}
@@ -140,7 +140,7 @@ export function NativePage({ id }: { id: string }) {
   const { items, error } = useTalk(`sessions/${id}`, null, `${tick}${n?.state}${n?.doing}${n?.asked}`);
   const last = useRef<Native | undefined>(n);
   if (n) last.current = n;
-  const helpers = useHelpers(id), sides = useSide(items, n?.jobs ?? []);
+  const helpers = useHelpers(id), sides = useSide(items, n?.jobs ?? [], helpers, n?.account ?? '');
   const s = n ?? last.current;
   if (!s) return <main className="page"><h1>{tr('This session is closed', 'session นี้ปิดไปแล้ว')}</h1><p><a href="#/home">{tr('Start a new session', 'เริ่ม session ใหม่')}</a></p></main>;
   const side = sides.shown && !!items;
@@ -158,7 +158,6 @@ export function NativePage({ id }: { id: string }) {
     <main className={`session${side ? ' with-side' : ''}`}>
       <Head id={id} agent={s.agent} account={s.account} title={s.name ?? s.asked ?? tr('New session', 'session ใหม่')} folder={s.folder} state={n ? standing(s) : 'idle'} jobs={n ? running(s.jobs) : 0}><SideButton side={sides} /></Head>
       <Conversation native={id} agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} unread={unread.map((m) => <Unread key={m.id} m={m} s={s} open={!!n} again={() => fork(m.text + (m.media.length ? `\n\n${m.media.join('\n')}` : ''))} />)} trouble={null} mark={undefined} dock={<>
-        {n && <Jobs jobs={s.jobs} helpers={helpers} agent={s.agent} />}
         {n && s.state === 'idle' && s.needs && <Left why={s.needs} done={() => api('POST', `sessions/${id}/seen`, {}).catch(fail)} />}
         {!n ? <div className="outside"><Eye aria-hidden="true" /><p>{tr('This session is closed', 'session นี้ปิดไปแล้ว')}</p></div> : <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
           <Tray a={files} />
@@ -174,7 +173,7 @@ export function NativePage({ id }: { id: string }) {
           {s.agent === 'claude' && text.trim() && <small className="aside">{tr('To Claude Code this comes from another program, so it cannot approve anything for you. If it asks for permission, answer in its app', 'Claude Code นับเป็นข้อความจากโปรแกรมอื่น จึงใช้อนุมัติแทนคุณไม่ได้ ถ้ามันขออนุญาตอยู่ ให้ไปตอบในแอพ')}</small>}
         </form>}
       </>} />
-      {side && <Side side={sides} items={items} folder={s.folder} jobs={n?.jobs ?? []} account={s.account} native={id} agent={s.agent} />}
+      {side && <Side side={sides} folder={s.folder} agent={s.agent} />}
     </main>
   );
 }

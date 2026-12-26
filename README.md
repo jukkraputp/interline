@@ -171,7 +171,7 @@ When a conversation gets long, the CLI sums up the earlier part of it to make ro
 
 ### Work in the background
 
-Beside the conversation, or above the message box where there is no room for that, is a panel with what the session does beside the conversation: its own subagents, the commands it left running, such as a dev server, and helpers it called through Interline. Each says what it is doing now, for how long, and what it has printed or found. Each can be stopped by itself. While one runs, the session stays open, and closing it or quitting asks first. For sessions open elsewhere, such as in VS Code or a terminal, the panel is read from the CLI's own record, and nothing can be stopped from here. Of Codex sessions open elsewhere it shows subagents only.
+The tab Background, in the panel beside the conversation, has what the session does on the side: its own subagents, the commands it left running, such as a dev server, helpers it called through Interline, and messages to other sessions that wait for an answer. The button with the layers at the top says how many go on, and opens it. Where there is a lot of room the panel is open by itself, with less it opens when you ask, and on a phone it lies over the conversation. Each says what it is doing now, for how long, and what it has printed or found. Each can be stopped by itself. While one runs, the session stays open, and closing it or quitting asks first. For sessions open elsewhere, such as in VS Code or a terminal, the panel is read from the CLI's own record, and nothing can be stopped from here. Of Codex sessions open elsewhere it shows subagents only.
 
 ### Tables and diagrams
 

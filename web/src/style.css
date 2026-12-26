@@ -61,7 +61,7 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* What scrolls also holds the hidden words in it. Without this they count as part of the page, which then scrolls as far as the longest list. */
-.lines, .view, .rows, .beside-in, .jobs > ul, .box, .paper, .scroll, .printed { position: relative; }
+.lines, .view, .rows, .beside-in, .box, .paper, .scroll, .printed { position: relative; }
 
 /* Frame */
 .shell { display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100dvh; }
@@ -185,20 +185,21 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .beside-in { overflow-y: auto; padding-bottom: 24px; } .beside-in > .hint { padding: 16px 20px 0; } .beside-in > ul { padding: 0 20px; }
 .changed { border-bottom: 1px solid var(--rule); } .changed > summary { display: flex; align-items: start; justify-content: space-between; gap: 12px; padding: 10px 20px; list-style: none; font: 400 .8125rem/1.25rem var(--mono); } .changed > summary::-webkit-details-marker { display: none; } .changed > summary:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); } .changed > summary > span:first-child { min-width: 0; display: grid; overflow-wrap: anywhere; } .changed .sum { flex: none; } .changed .plus, .changed .minus { font-size: inherit; }
 .changed .diff.box { max-height: none; margin: 0; padding-block: 8px; border-radius: 0; background: none; border-top: 1px solid var(--rule); white-space: pre; overflow-x: auto; } .changed .diff span { width: max-content; min-width: 100%; padding-inline: 20px; }
-.helped > li { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--rule); font-size: .9375rem; } .helped .bead { margin-top: 6px; } .helped p { overflow-wrap: anywhere; }
 .count .button-text { font: inherit; }
 
 /* A session. Its line runs beside the conversation, and leaves for a helper and comes back. */
-.session.with-side { grid-template-columns: minmax(0, 26fr) minmax(360px, 15fr); } .session.with-side > .head { grid-column: 1 / -1; } .with-side > .beside { grid-column: 2; grid-row: 2 / 4; } .with-side > .dock > .jobs { display: none; }
+.session.with-side { grid-template-columns: minmax(0, 26fr) minmax(360px, 15fr); } .session.with-side > .head { grid-column: 1 / -1; } .with-side > .beside { grid-column: 2; grid-row: 2 / 4; }
 .session { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; height: 100dvh; position: relative; }
 .head { display: flex; align-items: center; gap: 4px; min-height: 64px; padding: 8px 32px; border-bottom: 1px solid var(--rule); }
 .head .what { flex: 1; margin-inline-end: 12px; } .head .what { min-width: 0; } .head h1 { font-size: 1.0625rem; line-height: 1.5rem; overflow-wrap: anywhere; }
 .head .name { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; min-height: 0; margin: 0 -8px; padding: 0 8px; border: 0; background: none; font: inherit; text-align: start; white-space: normal; } .head .name:hover { background: var(--sunk); } .head .name svg { flex: none; width: 14px; height: 14px; color: var(--soft); }
 .head .name-field { width: 100%; max-width: 32rem; min-height: 0; height: 28px; margin: 0 -8px; padding: 0 8px; font-size: 1.0625rem; font-weight: 500; }
+/* With less room the buttons say their names only when pointed at, and the name of the session stays readable. */
+.head .button-text { white-space: nowrap; } @media (max-width: 82rem) { .head .button-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .head button { min-width: 36px; padding-inline: 8px; } .head .name { min-width: 0; padding-inline: 8px; } }
 .head small { display: block; line-height: 1.25rem; overflow-wrap: anywhere; } .head .status { margin-inline-end: 8px; }
 .view { overflow-y: auto; padding: 32px 32px 24px; }
 /* These scroll down only. A long name or path breaks onto the next line, and what must stay on one line scrolls in its own box. */
-.view, .beside-in, .lines, .jobs > ul, .decide { overflow-x: hidden; overflow-wrap: anywhere; }
+.view, .beside-in, .lines, .decide { overflow-x: hidden; overflow-wrap: anywhere; }
 .talk { max-width: 48rem; margin-inline: auto; }
 .talk { --mid: 12px; --low: 40px; }
 .talk > li { position: relative; padding: 0 0 20px 72px; min-width: 0; }
@@ -328,11 +329,9 @@ input[type=number] { appearance: textfield; font-variant-numeric: tabular-nums; 
 .lines .held[data-say]::after { content: attr(data-say); position: absolute; inset-inline-end: 10px; bottom: -12px; padding: 1px 8px; border-radius: 6px; background: var(--ink); color: var(--bg); font-size: .8125rem; line-height: 1.25rem; }
 @media (prefers-reduced-motion: reduce) { .moving .lines :is([data-id], section):not(.held) { transition: none; } }
 
-/* Work beside the conversation, folded up above the message box */
-.jobs { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; margin-bottom: 8px; } .dock > .jobs { margin-bottom: 8px; }
-.jobs > summary { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 12px; list-style: none; font-size: .875rem; } .jobs > summary::-webkit-details-marker { display: none; } .jobs > summary svg { color: var(--soft); } .jobs > summary .status { flex: none; }
+/* Work beside the conversation, in the side panel */
 .names { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
-.jobs > ul { max-height: 40dvh; overflow-y: auto; padding: 0 12px; } .jobs > .hint { padding: 0 12px 12px; }
+.work > section { padding: 16px 20px 0; } .work h3 { margin: 0 0 4px; font-size: .8125rem; font-weight: 500; color: var(--soft); } .work > .hint { padding: 16px 20px 0; } .work ul > :first-child { border: 0; } .work b a { color: inherit; text-decoration: none; } .work b a:hover { text-decoration: underline; text-underline-offset: 3px; } .job-row .clamp { -webkit-line-clamp: 2; font-size: .875rem; }
 .job-row { display: flex; align-items: start; gap: 12px; padding: 12px 0; border-top: 1px solid var(--rule); } .job-row > svg { color: var(--soft); margin-top: 2px; } .job-row > .bead { margin: 5px 3px 0; } .job-row .what { flex: 1; } .job-row b { font-weight: 500; overflow-wrap: anywhere; } .job-row small { font-variant-numeric: tabular-nums; } .job-row > button { margin-top: -6px; }
 .now-doing { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .now-doing code { white-space: inherit; } .job-row .paper { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; } .steps-done { list-style: decimal; padding-inline-start: 24px; } .printed { max-height: 16rem; overflow: auto; }
 /* The pin stands where the time was, so that nothing in the row moves for it. */
@@ -417,7 +416,7 @@ section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.q
   .side > :not(.brand, .menu) { display: none; } .side.open { position: fixed; inset: 0; z-index: 8; height: 100dvh; display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto minmax(0, 1fr); grid-auto-rows: auto; align-items: start; }
   .side.open > :not(.brand, .menu) { grid-column: 1 / -1; } .side.open > :is(.lines, section) { display: block; } .side.open > :is(.quotas, .meter) { display: grid; } .side.open > :is(.start, .newer, .links) { display: flex; } .side .start { width: 100%; margin-top: 8px; } .start .narrow { display: inline; } .limits li { grid-template-columns: 6rem minmax(0, 1fr); } .limits li > :last-child { grid-column: 1 / -1; }
   button, .button, .tabs a, .fit, .pair label { min-height: 44px; } .tools > .clip { order: 1; width: 44px; } .tray button { min-height: 28px; width: 28px; height: 28px; } .tools .pair label { padding: 0 8px; gap: 6px; white-space: nowrap; } .composer .send { width: 44px; } .tabs a { padding-block: 10px; }
-  .does summary, .switch, .jobs > summary { min-height: 44px; } .place > .picker > button { width: 44px; }
+  .does summary, .switch { min-height: 44px; } .place > .picker > button { width: 44px; }
   /* The panel takes the width of the message box, wherever its button is. */
   .acct.pick { min-height: 44px; }
   .composer { position: relative; } .picker { position: static; } .pop { inset-inline: 8px; width: auto; } .head .picker { position: relative; } .head .pop { inset-inline: auto 0; width: min(21rem, calc(100vw - 32px)); }

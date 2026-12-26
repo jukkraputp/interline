@@ -78,9 +78,9 @@ export function Popover({ label, button, title, up, end, children }: { label: st
   );
 }
 /** A button that says it is busy and cannot be pressed twice. */
-export function Action({ run, children, className = '', disabled }: { run: () => Promise<unknown>; children: ReactNode; className?: string; disabled?: boolean }) {
+export function Action({ run, children, className = '', disabled, title }: { run: () => Promise<unknown>; children: ReactNode; className?: string; disabled?: boolean; title?: string }) {
   const [busy, setBusy] = useState(false);
-  return <button type="button" className={className} disabled={busy || disabled} aria-busy={busy} onClick={async () => { setBusy(true); try { await run(); } finally { setBusy(false); } }}>{children}</button>;
+  return <button type="button" className={className} title={title} disabled={busy || disabled} aria-busy={busy} onClick={async () => { setBusy(true); try { await run(); } finally { setBusy(false); } }}>{children}</button>;
 }
 
 const Diagram = lazy(() => import('./Diagram.tsx'));
