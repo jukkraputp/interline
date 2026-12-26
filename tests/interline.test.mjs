@@ -1277,6 +1277,12 @@ it('release.sh: builds first and then puts out a release that has its files, or 
   gh(false);
   r = run(); assert.ok(r.ok, r.said);
   assert.match(r.log, /releases\/new\?tag=v1\.1\.0/); execFileSync('shasum', ['-a', '256', '-c', 'interline-macos.tar.gz.sha256'], { cwd: join(user, 'Downloads/interline-v1.1.0') });
+  // Without rustup it gets it first, and leaves the shell alone.
+  rmSync(join(tools, 'rustup')); writeFileSync(join(root, 'get'), `echo "$*" > ${root}/asked; mkdir -p "$CARGO_HOME/bin"; printf '#!/bin/sh\\n' > "$CARGO_HOME/bin/rustup"; chmod +x "$CARGO_HOME/bin/rustup"\n`);
+  const PATH = [tools, ...process.env.PATH.split(':').filter((d) => !existsSync(join(d, 'rustup')))].join(':'), CARGO_HOME = join(root, 'cargo');
+  r = run({ PATH, CARGO_HOME, INTERLINE_YES: '' }); assert.ok(!r.ok); assert.match(r.said, /Nothing was installed/); assert.ok(!existsSync(CARGO_HOME));
+  r = run({ PATH, CARGO_HOME, INTERLINE_RUSTUP: `file://${join(root, 'get')}` }); assert.ok(r.ok, r.said); assert.match(readFileSync(join(root, 'asked'), 'utf8'), /--no-modify-path/); assert.match(r.log, /releases\/new/);
+  tool('rustup', ':');
   // The release is out, but has no files yet. Then with them.
   g('tag', 'v1.1.0'); gh(true); r = run(); assert.ok(r.ok, r.said); assert.match(r.log, /^gh release upload v1\.1\.0/);
   const at = join(origin, 'releases/download/v1.1.0'); mkdirSync(at, { recursive: true }); writeFileSync(join(at, 'interline-macos.tar.gz.sha256'), 'x');

@@ -28,10 +28,14 @@ main() {
   [ "$(uname -s)" = Darwin ] || stop "This builds the Mac program, so it needs a Mac"
   PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"; export PATH
   xcode-select -p >/dev/null 2>&1 || stop "Apple's Command Line Tools are needed first: xcode-select --install"
-  # Rust from Homebrew builds for this kind of Mac only.
-  have rustup || stop "rustup is needed, to build for both kinds of Mac. Install it from https://rustup.rs, then run the same command again"
-
   work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+  # Rust from Homebrew builds for this kind of Mac only. It can stay: this one comes beside it, and only this script looks there first.
+  if ! have rustup; then
+    ask "rustup is needed, to build for both kinds of Mac. Install it into ${CARGO_HOME:-$HOME/.cargo}? Your shell and any other Rust stay as they are (rustup self uninstall removes it later)" || stop "Nothing was installed. Install rustup from https://rustup.rs yourself, then run the same command again"
+    curl -fsSL "${INTERLINE_RUSTUP:-https://sh.rustup.rs}" -o "$work/rustup.sh" || stop "Could not download rustup"
+    sh "$work/rustup.sh" -y --profile minimal --no-modify-path </dev/null || stop "rustup could not be installed"
+    hash -r; have rustup || stop "rustup was installed, but is not where it should be: ${CARGO_HOME:-$HOME/.cargo}/bin"
+  fi
   git clone -q "$repo" "$work/interline" || stop "Could not get the source from GitHub. Check the internet and run the same command again"
   cd "$work/interline"
   version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1); tag=v$version
