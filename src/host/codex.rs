@@ -52,6 +52,7 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
     // This takes the place of what the person has in the settings of Codex, so that goes along.
     let own = std::fs::read_to_string(crate::accounts::home(a).join("config.toml")).ok().and_then(|t| t.parse::<toml_edit::DocumentMut>().ok()).and_then(|d| Some(d.get("developer_instructions")?.as_str()?.trim().to_string())).filter(|t| !t.is_empty());
     p["developerInstructions"] = json!(own.map_or_else(|| super::PAGE.to_string(), |o| format!("{o}\n\n{}", super::PAGE)));
+    if a.local.is_none() { p["config"] = crate::context::now().config(); }
     let fresh = p.clone();
     let method = match (&t.fork_from, &t.native) {
         (Some(n), _) => { p["threadId"] = json!(n); "thread/fork" }

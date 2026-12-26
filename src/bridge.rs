@@ -224,8 +224,10 @@ impl Bridge {
     pub fn settings(&self) -> Settings { self.settings.lock().unwrap().clone() }
     pub fn set_settings(&self, s: Settings) -> Result<()> {
         for (agent, id) in &s.accounts { accounts::get_for(id, *agent)?; }
+        s.context.check()?;
         write_atomic(&at("bridge.yaml"), &serde_yaml_ng::to_string(&s)?)?;
         crate::lang::set(s.thai);
+        crate::context::set(s.context);
         *self.settings.lock().unwrap() = s;
         self.push(&Push::Library);
         Ok(())

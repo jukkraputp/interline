@@ -1021,6 +1021,37 @@ it('calls skills, agents and commands by name, each in the way of its CLI', asyn
   rmSync(join(claudeHome, 'commands'), { recursive: true }); rmSync(join(codexHome, 'agents'), { recursive: true });
 });
 
+it('sums up a long conversation where the person said, in both CLIs', async () => {
+  const { settings } = await api('GET', 'state');
+  assert.deepEqual(settings.context, { auto: true, compact: 400_000, max: 500_000 });
+  const put = (c) => api('PUT', 'settings', { ...settings, context: { ...settings.context, ...c } });
+  for (const bad of [{ compact: 50_000 }, { compact: 400_000, max: 300_000 }, { max: 9_000_000 }]) await assert.rejects(put(bad), /token|context/);
+  models.brain = (c) => ({ text: 'done', used: Number(/FULL(\d+)/.exec(c.prompt ?? '')?.[1] ?? 1000) });
+  const short = async (id) => (await api('GET', `talks/${id}`)).items.filter((i) => /ย่อบทสนทนา/.test(i.text)).length;
+  // Two messages leave the conversation this full, since there is nothing to sum up before. The next one is where it happens.
+  const after = async (agent, model, used) => {
+    const { id } = await api('POST', 'talks', { agent, model, folder: repo, text: `FULL${agent === 'claude' ? 1000 : used}` }); await settled(id);
+    for (const text of [...(agent === 'claude' ? [`FULL${used}`] : []), 'go on']) { await api('POST', `talks/${id}/send`, { text }); assert.equal((await settled(id)).error, null); }
+    const n = await short(id); await api('DELETE', `talks/${id}`); return n;
+  };
+  const [claude, codex] = [['claude', 'claude-opus-5-5'], ['codex', 'gpt-6-sol']];
+  try {
+    for (const [a, m] of [claude, codex]) { assert.equal(await after(a, m, 330_000), 0, `${a} has room`); assert.equal(await after(a, m, 405_000), 1, `${a} is full`); }
+    await put({ compact: 200_000, max: 250_000 });
+    for (const [a, m] of [claude, codex]) assert.equal(await after(a, m, 210_000), 1, `${a} sooner`);
+    await put({ auto: false });
+    assert.equal(await after(...claude, 405_000), 0, 'not by itself');
+
+    // One that is open takes the new number along from its next message.
+    await put({});
+    const { id } = await api('POST', 'talks', { agent: 'claude', model: claude[1], folder: repo, text: 'look' }); await settled(id);
+    await api('POST', `talks/${id}/send`, { text: 'FULL210000' }); await settled(id); assert.equal(await short(id), 0);
+    await put({ compact: 200_000 });
+    await api('POST', `talks/${id}/send`, { text: 'go on' }); await settled(id); assert.equal(await short(id), 1);
+    await api('DELETE', `talks/${id}`);
+  } finally { await put({}); }
+});
+
 it('works in a folder made on the spot, or in none', async () => {
   const around = join(base, 'around'); mkdirSync(around);
   const { path } = await api('POST', 'folders', { parent: around, name: ' ร้านกาแฟ v2 ', git: true });
@@ -1224,6 +1255,32 @@ it('without Rust, an update is the ready-made program of the release', async () 
     await at('POST', 'update/restart');
     await eventually(() => existsSync(join(root, 'went-on')), 'the new one takes over');
   } finally { other.kill(); }
+});
+
+it('release.sh: builds first and then puts out a release that has its files, or opens the page for it', () => {
+  const root = join(base, 'releasing'), user = join(root, 'home'), tools = join(root, 'tools'), origin = join(root, 'origin'), log = join(root, 'log');
+  for (const d of [user, tools, origin]) mkdirSync(d, { recursive: true });
+  const g = (...a) => execFileSync('git', a, { cwd: origin, encoding: 'utf8' }).trim();
+  const version = (v, m) => { writeFileSync(join(origin, 'Cargo.toml'), `[package]\nname = "interline"\nversion = "${v}"\n`); g('add', '-A'); g('commit', '-qm', m); };
+  g('init', '-qb', 'main'); g('config', 'user.email', 'a@b.c'); g('config', 'user.name', 'T'); version('1.0.0', 'First'); g('tag', 'v1.0.0'); version('1.1.0', 'Something new');
+  const tool = (n, body) => writeFileSync(join(tools, n), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  tool('uname', 'echo Darwin'); tool('xcode-select', ':'); tool('rustup', ':'); tool('codesign', ':'); tool('open', `echo "open $*" >> ${log}`);
+  tool('cargo', 'for t; do :; done; v=$(sed -n \'s/^version = "\\(.*\\)"$/\\1/p\' Cargo.toml); mkdir -p target/$t/release; printf \'#!/bin/sh\\necho interline %s\\n\' "${BUILT:-$v}" > target/$t/release/interline; chmod +x target/$t/release/interline');
+  tool('lipo', 'cp "$4" "$3"'); // -create -output <out> <one> <two>
+  const gh = (on) => tool('gh', on ? `[ "$1" = auth ] && exit 0; echo "gh $1 $2 $3 $(ls | tr '\\n' ' ')" >> ${log}; shift 3; echo "$*" >> ${log}` : 'exit 1');
+  const run = (more = {}) => { rmSync(log, { force: true }); const r = spawnSync('sh', [join(import.meta.dirname, '../release.sh')], { env: { PATH: `${tools}:${process.env.PATH}`, HOME: user, CARGO_HOME: join(root, 'none'), INTERLINE_REPO: `file://${origin}`, INTERLINE_YES: '1', ...more }, encoding: 'utf8' }); return { ok: r.status === 0, said: r.stdout + r.stderr, log: existsSync(log) ? readFileSync(log, 'utf8') : '' }; };
+
+  gh(true);
+  let r = run({ BUILT: '0.9.0' }); assert.ok(!r.ok); assert.match(r.said, /Nothing was put out/); assert.equal(r.log, '');
+  r = run(); assert.ok(r.ok, r.said);
+  assert.match(r.log, /^gh release create v1\.1\.0 interline interline-macos\.tar\.gz interline-macos\.tar\.gz\.sha256/); assert.ok(r.log.includes(`--target ${g('rev-parse', 'HEAD')}`)); assert.match(r.log, /--notes - Something new$/m);
+  gh(false);
+  r = run(); assert.ok(r.ok, r.said);
+  assert.match(r.log, /releases\/new\?tag=v1\.1\.0/); execFileSync('shasum', ['-a', '256', '-c', 'interline-macos.tar.gz.sha256'], { cwd: join(user, 'Downloads/interline-v1.1.0') });
+  // The release is out, but has no files yet. Then with them.
+  g('tag', 'v1.1.0'); gh(true); r = run(); assert.ok(r.ok, r.said); assert.match(r.log, /^gh release upload v1\.1\.0/);
+  const at = join(origin, 'releases/download/v1.1.0'); mkdirSync(at, { recursive: true }); writeFileSync(join(at, 'interline-macos.tar.gz.sha256'), 'x');
+  r = run(); assert.ok(!r.ok); assert.match(r.said, /already out/);
 });
 
 it('install.sh: takes the ready-made program on a Mac, builds elsewhere, and touches nothing when a download is bad', () => {

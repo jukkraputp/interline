@@ -1,6 +1,7 @@
 import { Download, RefreshCw } from 'lucide-react';
+import { useState } from 'react';
 import { api, useApp } from './api.ts';
-import { Action, ago } from './bits.tsx';
+import { Action, Amount, Field, ago } from './bits.tsx';
 import { qty, tr } from './tr.ts';
 
 const REPO = 'https://github.com/jukkraputp/interline';
@@ -38,6 +39,7 @@ export function About() {
         <div><h2>{tr('Suggested messages', 'ข้อความที่แนะนำ')}</h2><p className="muted">{tr('After each turn the message box suggests what you may say next. Press Tab to use it', 'เมื่อทำเสร็จแต่ละรอบ ช่องพิมพ์จะแนะนำสิ่งที่คุณอาจพูดต่อ กด Tab เพื่อใช้')}</p></div>
         <label className="check"><input type="checkbox" checked={!settings.skipSuggestions} onChange={(e) => { void api('PUT', 'settings', { ...settings, skipSuggestions: !e.target.checked }).catch(fail); }} /><span>{tr('Suggest the next message ', 'แนะนำข้อความถัดไป ')}<small>{tr('The CLI thinks once more after each turn, which uses some quota. Applies when a session starts its program again', 'ให้ CLI คิดเพิ่มหนึ่งครั้งหลังจบแต่ละรอบ จึงใช้โควตาเพิ่ม มีผลเมื่อ session เริ่มโปรแกรมใหม่')}</small></span></label>
       </section>
+      <Long key={JSON.stringify(settings.context)} />
       {mac && <section className="entry">
         <div className="row grow">
           <div><h2>{tr('Mac app', 'แอพบน Mac')}</h2><p className="muted">{app.running ? tr('You are using the app. You can close the window, and work goes on until you quit', 'กำลังใช้แอพอยู่ ปิดหน้าต่างได้ งานจะทำต่อจนกว่าจะออกจากแอพ') : app.made ? tr('The app is in your Applications folder', 'มีแอพอยู่ใน Applications ของคุณแล้ว') : tr('Opens from the Dock in its own window, with no terminal left open', 'เปิดจาก Dock มีหน้าต่างของตัวเอง ไม่ต้องเปิด terminal ค้างไว้')}</p></div>
@@ -46,5 +48,27 @@ export function About() {
         <label className="check"><input type="checkbox" checked={!settings.hideBar} onChange={(e) => { void api('PUT', 'settings', { ...settings, hideBar: !e.target.checked }).catch(fail); }} /><span>{tr('Show in the menu bar ', 'แสดงบน menu bar ')}<small>{tr('Shows how many sessions wait for you. Click it to see them and open one. Only while the app is open', 'บอกจำนวน session ที่รอคุณ กดเพื่อดูรายชื่อแล้วเปิดต่อ เฉพาะตอนที่แอพเปิดอยู่')}</small></span></label>
       </section>}
     </main>
+  );
+}
+
+/** How long a conversation may get before the earlier part of it is summed up. */
+function Long() {
+  const { state: { settings }, fail, toast } = useApp();
+  const now = settings.context;
+  const [compact, setCompact] = useState(String(now.compact));
+  const [max, setMax] = useState(String(now.max));
+  const put = (context: typeof now) => api('PUT', 'settings', { ...settings, context });
+  const same = Number(compact) === now.compact && Number(max) === now.max;
+  return (
+    <form className="entry" onSubmit={(e) => { e.preventDefault(); put({ ...now, compact: Number(compact), max: Number(max) }).then(() => toast(tr('Saved. A session uses it from your next message', 'บันทึกแล้ว session จะใช้ตั้งแต่ข้อความถัดไปของคุณ')), fail); }}>
+      <div><h2>{tr('Long conversations', 'บทสนทนายาว')}</h2><p className="muted">{tr('When a conversation gets this long, the CLI sums up the earlier part to make room. Every model also has its own limit, and the lower one counts', 'เมื่อบทสนทนายาวถึงค่านี้ CLI จะย่อส่วนก่อนหน้าให้มีที่ทำงานต่อ แต่ละโมเดลมีเพดานของตัวเองด้วย และใช้ค่าที่ต่ำกว่า')}</p></div>
+      <label className="check"><input type="checkbox" checked={now.auto} onChange={(e) => { void put({ ...now, auto: e.target.checked }).catch(fail); }} /><span>{tr('Compact by itself ', 'ย่อเอง (auto-compact) ')}<small>{tr('Without this, Claude Code goes on to the limit of the model and then stops. Codex cannot turn it off, and compacts as late as it can', 'ถ้าปิด Claude Code จะทำไปจนเต็มเพดานของโมเดลแล้วหยุด ส่วน Codex ปิดไม่ได้ จะย่อช้าที่สุดเท่าที่ทำได้')}</small></span></label>
+      <div className="two">
+        <Field label={tr('Compact at', 'ย่อเมื่อถึง')} hint={tr('Claude Code and Codex. It starts a little earlier, to leave room for the summary', 'Claude Code และ Codex จะเริ่มก่อนถึงเล็กน้อยเพื่อเผื่อที่ให้บทสรุป')}><Amount unit="token" required min={100000} max={2000000} step={1} disabled={!now.auto} value={compact} onChange={(e) => setCompact(e.target.value)} /></Field>
+        <Field label={tr('Max context window', 'context window สูงสุด')} hint={tr('Codex only. Claude Code always uses the size of the model. Many OpenAI models cost more per token above 272,000', 'เฉพาะ Codex ส่วน Claude Code ใช้ขนาดของโมเดลเสมอ โมเดล OpenAI หลายตัวคิดราคาต่อ token แพงขึ้นเมื่อเกิน 272,000')}><Amount unit="token" required min={100000} max={2000000} step={1} value={max} onChange={(e) => setMax(e.target.value)} /></Field>
+      </div>
+      <div className="row"><button disabled={same}>{tr('Save', 'บันทึก')}</button></div>
+      <p className="hint">{tr('Also for helpers. AGY decides this by itself, and a local model keeps the size set on its account', 'ใช้กับผู้ช่วยด้วย AGY ตัดสินใจเรื่องนี้เอง ส่วนโมเดลในเครื่องใช้ขนาดที่ตั้งไว้ในบัญชีนั้น')}</p>
+    </form>
   );
 }

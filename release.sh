@@ -1,0 +1,68 @@
+#!/bin/sh
+# Puts out a new release of Interline from a Mac, without GitHub Actions:
+#   curl -fsSL https://raw.githubusercontent.com/jukkraputp/interline/main/release.sh | sh
+#
+# It takes the main branch as it is on GitHub, builds it for both kinds of Mac, and only then makes the
+# release, with the files already in it. With `gh` signed in that is all. Without it, the release page
+# opens in the browser with everything filled in, and the two files are dragged onto it by hand.
+#
+#   INTERLINE_YES=1   do not ask before the release goes out
+
+set -eu
+
+repo=${INTERLINE_REPO:-https://github.com/jukkraputp/interline}
+file=interline-macos.tar.gz
+
+say() { printf '%s\n' "$*"; }
+stop() { printf '\n%s\n' "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+# The script itself comes in on standard input, so answers are read from the terminal.
+ask() {
+  [ -z "${INTERLINE_YES:-}" ] || return 0
+  (: </dev/tty) 2>/dev/null || return 1
+  printf '%s [y/N] ' "$1" >/dev/tty; read -r answer </dev/tty || return 1
+  case $answer in y | Y | yes | YES) return 0 ;; *) return 1 ;; esac
+}
+
+main() {
+  [ "$(uname -s)" = Darwin ] || stop "This builds the Mac program, so it needs a Mac"
+  PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"; export PATH
+  xcode-select -p >/dev/null 2>&1 || stop "Apple's Command Line Tools are needed first: xcode-select --install"
+  # Rust from Homebrew builds for this kind of Mac only.
+  have rustup || stop "rustup is needed, to build for both kinds of Mac. Install it from https://rustup.rs, then run the same command again"
+
+  work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+  git clone -q "$repo" "$work/interline" || stop "Could not get the source from GitHub. Check the internet and run the same command again"
+  cd "$work/interline"
+  version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1); tag=v$version
+  if curl -fsSLI -o /dev/null "$repo/releases/download/$tag/$file.sha256" 2>/dev/null; then stop "$tag is already out, with its files. Raise the version in Cargo.toml first"; fi
+  # A release that is out without files gets the ones that belong to it.
+  if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then out=1; git checkout -q "$tag"; else out=; fi
+  commit=$(git rev-parse HEAD)
+  before=$(git describe --tags --abbrev=0 --exclude "$tag" 2>/dev/null || true)
+  notes=$(git log --no-merges --format='- %s%n%b' "${before:+$before..}HEAD" | sed -e 's/: [0-9][0-9.]*$//' -e '/^$/d')
+
+  say "Building Interline $version for both kinds of Mac. This takes a few minutes"
+  rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin >/dev/null || stop "Could not get Rust ready"
+  for t in aarch64-apple-darwin x86_64-apple-darwin; do MACOSX_DEPLOYMENT_TARGET=11.0 cargo +stable build --release --locked --target "$t"; done
+  mkdir "$work/out"
+  lipo -create -output "$work/out/interline" target/aarch64-apple-darwin/release/interline target/x86_64-apple-darwin/release/interline
+  codesign --force --sign - "$work/out/interline"
+  [ "$("$work/out/interline" --version)" = "interline $version" ] || stop "The program that was built does not run, or says another version. Nothing was put out"
+  cd "$work/out"
+  tar -czf "$file" interline && shasum -a 256 "$file" >"$file.sha256"
+
+  say ""; say "Ready: $tag at $(printf '%.7s' "$commit")"; say "$notes"; say ""
+  if have gh && gh auth status >/dev/null 2>&1; then
+    ask "Put it out on GitHub now?" || stop "Nothing was put out"
+    if [ -n "$out" ]; then gh release upload "$tag" "$file" "$file.sha256" --repo "$repo"
+    else gh release create "$tag" "$file" "$file.sha256" --repo "$repo" --target "$commit" --title "$tag" --notes "$notes"; fi
+    say "Out: $repo/releases/tag/$tag"
+  else
+    dir=$HOME/Downloads/interline-$tag; mkdir -p "$dir"; cp "$file" "$file.sha256" "$dir/"
+    if [ -n "$out" ]; then page=$repo/releases/edit/$tag; else page="$repo/releases/new?tag=$tag&target=main&title=$tag"; fi
+    open "$dir"; open "$page"
+    say "Not signed in with gh, so the rest is by hand: drag both files from $dir onto the page that opened, then publish it"
+  fi
+}
+main

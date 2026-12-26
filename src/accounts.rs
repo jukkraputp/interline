@@ -167,7 +167,7 @@ pub fn env_for(a: &Account) -> Env {
             // Any of these left in the shell would win over what the person chose for the account.
             e.extend(CLAUDE_KEYS.iter().map(|k| (k.to_string(), None)));
             if let (Some(name), Some(v)) = (usual(a.billing), var_of(a).and_then(secret)) { e.push((name.into(), Some(v))); }
-            if let Some(l) = &a.local { e.extend(crate::local::env(l)); }
+            if let Some(l) = &a.local { e.extend(crate::local::env(l)); } else { e.extend(crate::context::now().env()); }
             if let Some(dir) = &a.dir { e.push(("CLAUDE_CONFIG_DIR".into(), Some(dir.to_string_lossy().into_owned()))); }
         }
         Agent::Codex => if let Some(dir) = &a.dir {

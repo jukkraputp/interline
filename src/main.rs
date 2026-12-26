@@ -2,6 +2,7 @@ mod accounts;
 mod agents;
 mod app;
 mod bridge;
+mod context;
 mod disk;
 mod errand;
 mod error;

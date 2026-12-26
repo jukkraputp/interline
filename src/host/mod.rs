@@ -564,8 +564,8 @@ impl Hosts {
         l.tx = None;
         if !late.is_empty() { l.talk.state = TalkState::Working; self.bridge.push(&Push::Talk { talk: &l.talk }); self.spawn(&id, l, Do::Send(late.join("\n\n"))); }
     }
-    /// Runs the CLI for as long as it is needed. Gives a message back when it has to be said to a new one, because the person signed in to another account:
-    /// a CLI that runs keeps the login it began with. `again` is such a message.
+    /// Runs the CLI for as long as it is needed. Gives a message back when it has to be said to a new one, because the person signed in to another account
+    /// or changed how long a conversation may get: a CLI that runs keeps what it began with. `again` is such a message.
     async fn serve(&self, id: &str, talk: &Talk, rx: &mut mpsc::UnboundedReceiver<Do>, again: Option<String>) -> Result<Option<String>> {
         let account = accounts::get_for(&talk.account, talk.agent)?;
         accounts::ready(&account).await?;
@@ -577,7 +577,7 @@ impl Hosts {
         let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest), Agent::Agy => acp::open(&account, talk) };
         // The guard ends it together with what it started. Dropping it would end it alone.
         cmd.env("INTERLINE_TALK", id).kill_on_drop(false);
-        let who = accounts::signed_in(&account);
+        let (who, room) = (accounts::signed_in(&account), crate::context::now());
         let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {} ในเครื่อง", talk.agent.id())) } else { e.into() })?;
         self.bridge.memory.host(id, &say!("{} in {}", "{} ใน {}", talk.agent.name(), crate::library::base_name(&talk.folder)), child.id());
         let watched = crate::guard::watch(child.id());
@@ -621,7 +621,7 @@ impl Hosts {
                     Some(Do::Send(t)) => {
                         if turn.is_none() { heard = tokio::time::Instant::now(); }
                         let free = turn.is_none() && self.get(id).is_ok_and(|t| !t.jobs.iter().any(Job::running));
-                        if free && accounts::switched(who.as_ref(), accounts::signed_in(&account).as_ref()) { break Ok(Some(t)); }
+                        if free && (accounts::switched(who.as_ref(), accounts::signed_in(&account).as_ref()) || room != crate::context::now()) { break Ok(Some(t)); }
                         driver.send(&t, &say);
                         turn = Some(match turn { Some((before, made)) => (format!("{before}\n\n{t}"), made), None => (t, false) });
                     }

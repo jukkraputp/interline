@@ -15,7 +15,7 @@ import { api, useApp, useTalk, usePlace } from './api.ts';
 import { NEEDS, clock, standing } from './turn.ts';
 import { keepDraft, useDraft } from './draft.ts';
 import { back, level, newLine, outgoing, shown as points, space, toggle, type Edit } from './list.ts';
-import { Folder, Place, Shots, picture, type Found } from './Files.tsx';
+import { Folded, Folder, Place, Shots, picture, type Found } from './Files.tsx';
 import { AttachButton, Tray, pasted, realName, useAttached, type Attached } from './Attach.tsx';
 import { Side, SideButton, useSide } from './Side.tsx';
 import { Action, Diff, Linked, Markdown, Field, Popover, base, cliName, gist, ram, took } from './bits.tsx';
@@ -202,12 +202,16 @@ function Unread({ m, s, open, again }: { m: Said; s: Native; open: boolean; agai
 }
 function Conversation({ held, unread, agent, account, folder, items, words, error, busy, waits, trouble, mark, dock, live, native }: { /** What keeps it, when something does, and the way out. */ held?: { snag: string | null; quiet: number | null; again: () => Promise<unknown> } | undefined; unread?: ReactNode[]; live?: boolean; /** The id its CLI knows it by. */ native?: string | null; agent: Agent; account: string; folder: string; items: Item[] | null; words: string; error: string; busy: boolean; waits: boolean; trouble: string | null; mark: string | undefined; dock: ReactNode }) {
   const { state } = useApp();
-  const view = useRef<HTMLDivElement>(null), stuck = useRef(true);
+  const view = useRef<HTMLDivElement>(null), talk = useRef<HTMLOListElement>(null), stuck = useRef(true), was = useRef(0);
   const [away, setAway] = useState(false);
   const down = () => { const v = view.current; if (v) v.scrollTop = v.scrollHeight; };
   useLayoutEffect(() => { if (stuck.current) down(); }, [items, words, mark, trouble, unread?.length]);
-  // The space changes too, when a request appears over the message box or the window is resized.
-  useEffect(() => { const v = view.current; if (!v) return; const o = new ResizeObserver(() => { if (stuck.current) down(); }); o.observe(v); return () => o.disconnect(); }, []);
+  // The space changes too, when a request appears over the message box or the window is resized. And so does the conversation, when a diagram, a picture or a file takes its room.
+  useEffect(() => { const o = new ResizeObserver(() => { if (stuck.current) down(); }); for (const e of [view.current, talk.current]) if (e) o.observe(e); return () => o.disconnect(); }, []);
+  // What was finished while the window was out of sight is what the person comes back for.
+  const ended = useRef(false), worked = useRef(busy);
+  useEffect(() => { if (worked.current && !busy && document.hidden) ended.current = true; worked.current = busy; }, [busy]);
+  useEffect(() => { const f = () => { if (!document.hidden && ended.current) { ended.current = false; stuck.current = true; setAway(false); down(); } }; document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f); }, []);
 
   // The same words may go out more than once, and from another session too. One that has only just been asked for has no job before it.
   const mine = (a: Ask, item: Item) => { const from = state.runs.find((r) => r.id === a.run)?.native; return !(from && native && from !== native) && (item.state !== 'running' || a.startedAt > item.at - 5000); };
@@ -225,14 +229,14 @@ function Conversation({ held, unread, agent, account, folder, items, words, erro
   // A helper at work moves on its own line, so the talk has nothing of its own to show then.
   const now = !busy || step?.tool === 'ask' ? null : held?.snag ? tr(`Cannot reach${{ claude: ' Anthropic', codex: ' OpenAI', agy: ' Google' }[agent]}. Trying again`, `ต่อ${{ claude: ' Anthropic', codex: ' OpenAI', agy: ' Google' }[agent]} ไม่ติด กำลังลองใหม่`) : words ? tr('Writing its answer', 'กำลังเขียนคำตอบ') : step ? NOW[step.tool] ?? NOW.tool! : tr('Thinking', 'กำลังคิด');
   const by = <><i className="node" /><p className="by">{SHORT[agent]}</p></>, fresh = said(blocks.at(-1)) || blocks.at(-1)?.kind === 'ask';
-  // A picture takes its room only once it is there.
-  const grew = () => { if (stuck.current) down(); };
+  // Only the person moves up. More to read below them is no reason to stay behind.
+  const moved = (v: HTMLElement) => { if (v.scrollHeight - v.scrollTop - v.clientHeight < 80) stuck.current = true; else if (v.scrollTop < was.current) stuck.current = false; was.current = v.scrollTop; setAway(!stuck.current); };
   return <Folder.Provider value={folder}>
-    <div className="view" onLoadCapture={grew} onLoadedMetadataCapture={grew} ref={view} tabIndex={0} role="log" aria-label={tr('Conversation', 'บทสนทนา')} onScroll={(e) => { const v = e.currentTarget; stuck.current = v.scrollHeight - v.scrollTop - v.clientHeight < 80; setAway(!stuck.current); }}>
+    <div className="view" ref={view} tabIndex={0} role="log" aria-label={tr('Conversation', 'บทสนทนา')} onScroll={(e) => moved(e.currentTarget)}>
       {error && <p className="alert" role="alert">{error}</p>}
       {!items && !error && <p className="empty">{tr('Opening the conversation', 'กำลังเปิดบทสนทนา')}</p>}
       {items && !items.length && !busy && !trouble && <p className="empty">{tr('No conversation to read yet', 'ยังไม่มีบทสนทนาที่อ่านได้')}</p>}
-      <ol className={`talk c-${agent}${busy ? ' on' : ''}`}>
+      <ol ref={talk} className={`talk c-${agent}${busy ? ' on' : ''}`}>
         {blocks.map((b, n) => { const mine = b.kind === 'one' && b.item.kind === 'user', opens = !mine && b.kind !== 'ask' && (said(blocks[n - 1]) || blocks[n - 1]?.kind === 'ask'); return b.kind === 'steps' ? <li key={b.items[0]!.id} className={opens ? 'opens' : ''}>{opens && by}<Steps items={b.items} folder={folder} waits={waits} /></li>
           : b.kind === 'ask' ? <Branch key={b.item.id} item={b.item} ask={b.ask} me={agent} />
           : <li key={b.item.id} className={mine ? 'mine' : opens ? 'opens' : ''}>{mine ? <i className="node" /> : opens && by}{b.item.kind === 'user' ? <>{b.item.detail && <p className="sent-by">{tr('From ', 'จาก ')}{b.item.detail.replace(' in ', tr(' in ', ' ใน '))}{tr(', not you', ' ไม่ใช่คุณ')}</p>}<p className={b.item.detail ? 'said theirs' : 'said'} hidden={!b.item.text}>{!b.item.detail && <span className="sr">{tr('You: ', 'คุณ: ')}</span>}{b.item.text ? <Linked text={points(b.item.text)} /> : <span className="sr">{tr('Attachments', 'ไฟล์แนบ')}</span>}</p>{b.item.media && <Sent files={b.item.media} />}</> : b.item.kind === 'note' ? <p className="note"><Linked text={b.item.text} /></p> : <Markdown text={b.item.text} files />}</li>; })}
@@ -244,7 +248,7 @@ function Conversation({ held, unread, agent, account, folder, items, words, erro
         {unread}
       </ol>
     </div>
-    <div className="dock">{away && <button className="down" onClick={down}><ArrowDown aria-hidden="true" />{tr('To the latest', 'ลงไปล่าสุด')}</button>}{dock}</div>
+    <div className="dock">{away && <button className="down" onClick={() => { stuck.current = true; down(); }}><ArrowDown aria-hidden="true" />{tr('To the latest', 'ลงไปล่าสุด')}</button>}{dock}</div>
   </Folder.Provider>;
 }
 
@@ -277,19 +281,21 @@ function Now({ say, first, since, mark }: { say: string; first: boolean; since: 
 }
 
 const DOES: Record<string, [LucideIcon, string]> = { command: [Terminal, tr('Run', 'รัน')], edit: [FilePen, tr('Edit', 'แก้')], read: [FileText, tr('Read', 'อ่าน')], search: [Search, tr('Search', 'ค้น')], plan: [ListChecks, tr('Plan', 'เสนอ')], question: [CircleHelp, tr('Ask', 'ถามคุณ')], image: [Image, tr('Draw', 'วาด')], tool: [Wrench, tr('Use', 'ใช้')] };
+/** The pictures that a step brought back. */
+const shotsOf = (i: Item): Found[] => (i.media ?? []).map((p) => picture(p, i.tool === 'read' ? base(i.text) : i.tool === 'image' ? tr('Drawing', 'ภาพที่วาด') : tr(`Picture from ${i.text.split('\n')[0]!.slice(0, 60)}`, `ภาพจาก ${i.text.split('\n')[0]!.slice(0, 60)}`)));
 const KEEP = 4;
 /** What it did between two things it said. A long run of steps shows its end, and the rest on request. */
 function Steps({ items, folder, waits }: { items: Item[]; folder: string; waits: boolean }) {
   const [all, setAll] = useState(false);
   const shown = all || items.length <= KEEP + 1 ? items : items.slice(-KEEP);
-  return <div className="does">{shown.length < items.length && <button className="quiet older" onClick={() => setAll(true)}>{tr('Show ', 'ดูอีก ')}{items.length - shown.length}{tr(' earlier steps', ' ขั้นก่อนหน้า')}</button>}{shown.map((i) => <Step key={i.id} i={i} folder={folder} waits={waits} />)}</div>;
+  return <div className="does">{shown.length < items.length && <button className="quiet older" onClick={() => setAll(true)}>{tr('Show ', 'ดูอีก ')}{items.length - shown.length}{tr(' earlier steps', ' ขั้นก่อนหน้า')}</button>}{shown.length < items.length && <Folded files={items.slice(0, -KEEP).flatMap(shotsOf)} />}{shown.map((i) => <Step key={i.id} i={i} folder={folder} waits={waits} />)}</div>;
 }
 function Step({ i, folder, waits }: { i: Item; folder: string; waits: boolean }) {
   const [Icon, verb] = DOES[i.tool] ?? DOES.tool!;
   const add = i.tool === 'edit' ? i.detail.split('\n').filter((l) => l.startsWith('+')).length : 0, del = i.tool === 'edit' ? i.detail.split('\n').filter((l) => l.startsWith('-')).length : 0;
   const long = i.tool === 'command' && (i.text.includes('\n') || i.text.length > 80);
   const row = <><Icon aria-hidden="true" /><span>{verb}</span>{i.tool === 'question' || i.tool === 'plan' ? <span className="words">{i.text}</span> : <code>{(i.tool === 'read' || i.tool === 'edit') && i.state !== 'running' && !i.text.includes('\n') ? i.text.split(', ').map((f, n) => <Fragment key={n}>{n > 0 && ', '}<Place name={f}>{f.replace(`${folder}/`, '')}</Place></Fragment>) : i.text.split(`${folder}/`).join('').split('\n')[0]}</code>}<span className="end">{i.state === 'running' ? (waits ? tr('Waiting for you', 'รอคุณ') : tr('Working', 'กำลังทำ')) : i.state === 'failed' ? <span className="bad">{tr('Failed', 'ไม่สำเร็จ')}</span> : add + del > 0 ? `+${add} −${del}` : ''}</span></>;
-  const shots = i.media?.length ? <Shots files={i.media.map((p) => picture(p, i.tool === 'read' ? base(i.text) : i.tool === 'image' ? tr('Drawing', 'ภาพที่วาด') : tr(`Picture from ${i.text.split('\n')[0]!.slice(0, 60)}`, `ภาพจาก ${i.text.split('\n')[0]!.slice(0, 60)}`)))} /> : null;
+  const shots = i.media?.length ? <Shots files={shotsOf(i)} /> : null;
   if (!i.detail && !i.output && !long) return <div><div className="flat">{row}</div>{shots}</div>;
   const more = <details><summary>{row}</summary><div className="shown">{long && <pre className="box">{i.text}</pre>}{i.tool === 'edit' ? <Diff text={i.detail} /> : i.tool === 'plan' ? <div className="box"><Markdown text={i.detail} files /></div> : i.detail && <pre className="box"><Linked text={i.detail} /></pre>}{i.output && i.tool !== 'plan' && (i.tool !== 'edit' || i.state === 'failed') && <pre className="box"><Linked text={i.output} /></pre>}</div></details>;
   return shots ? <div>{more}{shots}</div> : more;

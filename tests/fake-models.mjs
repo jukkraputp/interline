@@ -2,6 +2,7 @@
  *  `brain` decides every reply: { text }, { text, call } for Claude, { json } for a structured answer, or { call: [name, input] }.
  *  { signedOut: true } turns the login away, and `token` in the call says which one it was.
  *  { sealed } adds Codex reasoning that is encrypted, and { refused } is an error of the API.
+ *  { used } is how many tokens the conversation takes up by now.
  *  { full: seconds } says that the plan's quota is used up until then. */
 import http from 'node:http';
 
@@ -36,7 +37,7 @@ export async function fakeModels() {
         const text = block.type === 'text';
         const lead = a.call && a.text ? [{ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: a.text } }, { type: 'content_block_stop', index: 0 }] : [], at = lead.length ? 1 : 0;
         return sse([
-          { type: 'message_start', message: { id: `msg_${id}`, type: 'message', role: 'assistant', model: j.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } },
+          { type: 'message_start', message: { id: `msg_${id}`, type: 'message', role: 'assistant', model: j.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: a.used ?? 10, output_tokens: 1 } } },
           ...lead,
           { type: 'content_block_start', index: at, content_block: text ? { type: 'text', text: '' } : { ...block, input: {} } },
           { type: 'content_block_delta', index: at, delta: text ? { type: 'text_delta', text: block.text } : { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } },
@@ -60,7 +61,7 @@ export async function fakeModels() {
           : { type: 'message', id: `msg_${id}`, role: 'assistant', content: [{ type: 'output_text', text: a.json ? JSON.stringify(a.json) : a.text }] };
         if (a.refused) { r.writeHead(400, { 'content-type': 'application/json' }); return r.end(JSON.stringify({ error: a.refused })); }
         return sse([{ type: 'response.created', response: { id: `resp_${id}` } }, ...(a.sealed ? [{ type: 'response.output_item.done', output_index: 0, item: { type: 'reasoning', id: `rs_${id}`, summary: [], encrypted_content: a.sealed } }] : []), { type: 'response.output_item.done', output_index: a.sealed ? 1 : 0, item },
-          { type: 'response.completed', response: { id: `resp_${id}`, usage: { input_tokens: 11, input_tokens_details: { cached_tokens: 0 }, output_tokens: 5, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 16 } } }]);
+          { type: 'response.completed', response: { id: `resp_${id}`, usage: { input_tokens: a.used ?? 11, input_tokens_details: { cached_tokens: 0 }, output_tokens: 5, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: (a.used ?? 11) + 5 } } }]);
       }
       // Signed in with ChatGPT, Codex also asks after the plan and its apps. There is nothing to say about those.
       if (q.url.includes('/backend-api/')) { r.writeHead(200, { 'content-type': 'application/json' }); return r.end('{}'); }

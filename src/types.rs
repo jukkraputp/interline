@@ -461,6 +461,8 @@ pub struct Settings {
     pub hide_bar: bool,
     /// Speak Thai instead of English.
     pub thai: bool,
+    /// How long a conversation may get. Not for a local model, whose account has its own size.
+    pub context: crate::context::Room,
 }
 
 #[derive(Debug, Clone, Serialize)]

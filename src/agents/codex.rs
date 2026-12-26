@@ -24,7 +24,9 @@ pub fn start(t: &Turn, host: Arc<Host>) -> (Command, Box<dyn Talk>) {
         "cwd": t.cwd, "sandbox": "read-only",
         "approvalPolicy": "never", "developerInstructions": t.system,
     });
-    if t.has_bridge { open["config"] = json!({ "mcp_servers.interline.enabled": false }); }
+    let mut config = if t.account.local.is_none() { crate::context::now().config() } else { json!({}) };
+    if t.has_bridge { config["mcp_servers.interline.enabled"] = json!(false); }
+    open["config"] = config;
     if let Some(m) = &t.model { open["model"] = json!(m); }
     if let Some(id) = &t.resume { open["threadId"] = json!(id); }
     let mut turn = json!({ "input": [{ "type": "text", "text": t.prompt, "text_elements": [] }] });
