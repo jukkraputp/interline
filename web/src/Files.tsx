@@ -1,10 +1,11 @@
 /** Files in a conversation: links to them, pictures and videos in place, and a view of what is in one. */
-import { AppWindow, ChevronLeft, ChevronRight, FolderOpen, X } from 'lucide-react';
+import { AppWindow, ChevronLeft, ChevronRight, FolderOpen, Maximize2, X } from 'lucide-react';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { api, useApp } from './api.ts';
 import { Action, Markdown, base } from './bits.tsx';
 import { mediaIn, spot } from './paths.ts';
 import { noun, tr } from './tr.ts';
+import { Zoom } from './Zoom.tsx';
 
 export interface Found { path: string; kind: 'image' | 'video' | 'text' | 'folder' | 'other'; size: number; /** What to call it, when the file is a copy with a name of its own. */ title?: string }
 /** The folder that short names are meant from. Without one, names stay words. */
@@ -44,7 +45,7 @@ function useFound(names: string[]): (Found | null)[] {
   return names.map((n) => (folder && n ? known.get(key(folder, n))?.found ?? null : null));
 }
 
-interface Open { file: Found; line: number | null; /** The pictures to go through from here, this one among them. */ set: Found[] }
+interface Open { file: Found; line: number | null; /** The pictures to go through from here, this one among them. */ set: Found[]; /** Where a video goes on from, in seconds. */ from?: number }
 let show: ((o: Open) => void) | null = null;
 /** Shows a file here. A folder, or something only another app can read, is shown in its place on this computer. `from` is what was pressed. */
 const openFile = (file: Found, line: number | null, fail: (e: unknown) => void, from: Element) => { if (file.kind === 'folder' || file.kind === 'other') void api('POST', 'files/open', { path: file.path, with: 'folder' }).catch(fail); else show?.({ file, line, set: file.kind === 'image' ? round(from, file) : [] }); };
@@ -72,12 +73,13 @@ export function Place({ name, children, otherwise = children }: { name: string; 
 }
 
 /** One picture or video. A picture opens large, unless it is already, and a video plays where it is. */
-export function Media({ file, alt, large, alone }: { file: Found; alt?: string; large?: boolean; /** Not one of a row, which speaks for all of its own. */ alone?: boolean }) {
+export function Media({ file, alt, large, alone, from }: { file: Found; alt?: string; large?: boolean; from?: number | undefined; /** Not one of a row, which speaks for all of its own. */ alone?: boolean }) {
   const { fail } = useApp(), [gone, setGone] = useState(false);
   if (gone) return <span className="muted">{tr('Could not open ', 'เปิด ')}{called(file)}{tr('', ' ไม่ได้')}</span>;
-  if (file.kind === 'video') return <video className="shot" controls playsInline preload="metadata" src={mediaUrl(file.path)} aria-label={alt || base(file.path)} onError={() => setGone(true)} />;
-  const img = <img src={mediaUrl(file.path)} alt={alt || called(file)} draggable={false} onError={() => setGone(true)} />;
-  if (large) return <div className="shot">{img}</div>;
+  const film = file.kind === 'video' && <video className={large ? 'pic' : 'shot'} controls playsInline preload="metadata" src={mediaUrl(file.path)} aria-label={alt || base(file.path)} onLoadedMetadata={(e) => { if (from) e.currentTarget.currentTime = from; }} onError={() => setGone(true)} />;
+  if (film) return large ? film : <span className="film">{film}<button type="button" className="quiet" onClick={(e) => { const v = e.currentTarget.parentElement!.querySelector('video')!; v.pause(); show?.({ file, line: null, set: [], from: v.currentTime }); }}><Maximize2 aria-hidden="true" />{tr('Enlarge', 'ขยาย')}</button></span>;
+  const img = <img className={large ? 'pic' : undefined} src={mediaUrl(file.path)} alt={alt || called(file)} draggable={false} onError={() => setGone(true)} />;
+  if (large) return img;
   return <button type="button" className="shot" title={file.title ?? file.path} {...(alone ? pics([file]) : {})} onClick={(e) => openFile(file, null, fail, e.currentTarget)}>{img}</button>;
 }
 /** A picture that stands in the text itself. */
@@ -120,23 +122,21 @@ export function FileView() {
   const go = (by: number) => { const to = many ? set[at + by] : undefined; if (to) setOpen({ file: to, line: null, set }); };
   // The ones beside it are fetched ahead.
   useEffect(() => { if (many) for (const n of [set[at + 1], set[at - 1]]) if (n) new Image().src = mediaUrl(n.path); }, [open]); // eslint-disable-line
-  const touch = useRef<{ x: number; y: number } | null>(null);
   const turn = (by: -1 | 1) => <button type="button" className={`turn icon ${by < 0 ? 'back' : 'on'}`} aria-disabled={!set[at + by]} aria-label={by < 0 ? tr('Previous picture', 'รูปก่อนหน้า') : tr('Next picture', 'รูปถัดไป')} onClick={() => go(by)}>{by < 0 ? <ChevronLeft aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}</button>;
   const f = open?.file, home = `${state.userHome}/`, written = !!f && /\.(md|mdx|markdown)$/i.test(f.path);
   const start = (app: string) => api('POST', 'files/open', { path: f!.path, with: app, line: open!.line }).catch(fail);
   const lines = text ? text.text.replace(/\n$/, '').split('\n').length : 0;
-  return <dialog ref={box} className="file-view" aria-label={f ? called(f) : undefined} onClose={() => setOpen(null)} onKeyDown={(e) => { /* Elsewhere the same key stops the work of a session. */ if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.close(); } if (many && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.altKey && !e.ctrlKey) { e.preventDefault(); go(e.key === 'ArrowLeft' ? -1 : 1); } }} onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>{f && <div className={`file-in${many ? ' many' : ''}`}>
+  return <dialog ref={box} className={`file-view${f && f.kind !== 'text' ? ' media' : ''}`} aria-label={f ? called(f) : undefined} onClose={() => setOpen(null)} onKeyDown={(e) => { /* Elsewhere the same key stops the work of a session. */ if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.close(); } if (many && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.altKey && !e.ctrlKey) { e.preventDefault(); go(e.key === 'ArrowLeft' ? -1 : 1); } }} onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>{f && <div className={`file-in${f.kind === 'text' ? '' : ' media'}${many ? ' many' : ''}`}>
     <header><div><h2>{called(f)}{many && <small role="status">{tr(`${at + 1} of ${set.length}`, `${at + 1} จาก ${set.length}`)}</small>}</h2><p className="path">{f.path.startsWith(home) ? `~/${f.path.slice(home.length)}` : f.path}</p></div>
       <button type="button" className="quiet icon" aria-label={tr('Close', 'ปิด')} onClick={() => box.current?.close()}><X aria-hidden="true" /></button>
       <div className="row">{written && text && <button type="button" className="quiet" onClick={() => setRaw(!raw)}>{raw ? tr('Formatted', 'ดูแบบจัดหน้า') : tr('Source', 'ดูต้นฉบับ')}</button>}
         {f.kind === 'text' && state.editors.map(([id, name]) => <Action key={id} className="quiet" run={() => start(id)}><AppWindow aria-hidden="true" />{tr('Open in ', 'เปิดใน ')}{name.replace('Visual Studio', 'VS')}</Action>)}
         {(f.kind !== 'text' || !state.editors.length) && <Action className="quiet" run={() => start('app')}><AppWindow aria-hidden="true" />{tr('Open in its app', 'เปิดในแอพ')}</Action>}
         <Action className="quiet" run={() => start('folder')}><FolderOpen aria-hidden="true" />{state.mac ? tr('Show in Finder', 'แสดงใน Finder') : tr('Show in folder', 'แสดงในโฟลเดอร์')}</Action></div></header>
-    {many && turn(-1)}{many && turn(1)}
-    <div className="file-body" ref={body} tabIndex={0} onTouchStart={(e) => { const t = e.touches[0]; touch.current = t && e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null; }} onTouchEnd={(e) => { const a = touch.current, t = e.changedTouches[0]; touch.current = null; if (!a || !t) return; const x = t.clientX - a.x; if (Math.abs(x) > 48 && Math.abs(x) > 2 * Math.abs(t.clientY - a.y)) go(x < 0 ? 1 : -1); }}>
-      {error ? <p className="alert" role="alert">{error}</p> : f.kind !== 'text' ? <Media key={f.path} file={f} large /> : !text ? <p className="empty">{tr('Opening the file', 'กำลังเปิดไฟล์')}</p>
+    {f.kind === 'image' || f.kind === 'video' ? <Zoom key={f.path} video={f.kind === 'video'} {...(many ? { go } : {})} sides={many && <>{turn(-1)}{turn(1)}</>}><Media file={f} large from={open!.from} /></Zoom> : <div className="file-body" ref={body} tabIndex={0}>
+      {error ? <p className="alert" role="alert">{error}</p> : !text ? <p className="empty">{tr('Opening the file', 'กำลังเปิดไฟล์')}</p>
         : written && !raw ? <Folder.Provider value={f.path.slice(0, f.path.lastIndexOf('/')) || '/'}><Markdown text={text.text} files /></Folder.Provider>
         : <div className="numbered"><pre aria-hidden="true">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre><pre>{text.text}</pre>{open!.line !== null && open!.line <= lines && <span ref={mark} className="mark" style={{ top: `${(open!.line - 1) * 1.25}rem` }}><span className="sr">{tr('Line ', 'บรรทัด ')}{open!.line}</span></span>}</div>}
       {text?.cut && <p className="note">{tr('Only the first 1 MB is shown', 'แสดงแค่ 1 MB แรก')}</p>}
-    </div></div>}</dialog>;
+    </div>}</div>}</dialog>;
 }
