@@ -340,6 +340,8 @@ it('a session elsewhere sends a message to one that is open on the page, and it 
   t = await talk(id); assert.deepEqual([t.needs, t.mode], ['answer', 'edit'], 'what it asked the person is still open');
   const shown = (await items(id)).findLast((i) => i.kind === 'user'); assert.equal(shown.text, 'STATUS'); assert.match(shown.detail, /^Claude in /);
   const { asks: jobs } = await api('GET', 'state'); assert.deepEqual([jobs[0].to, jobs[0].session, jobs[0].status, jobs[0].output], [id, null, 'done', 'Queue is empty.']);
+  // The first page draws it from these: when it left, when it was read and when the answer was back.
+  const p = jobs[0].post; assert.ok(jobs[0].startedAt <= p.readAt && p.readAt <= p.backAt, JSON.stringify(jobs[0])); assert.match(t.trail.stops.findLast((s) => s.kind === 'ask').from, /^Claude in /); assert.ok(!t.trail.stops[0].from);
   assert.match((await send({ access: 'write' })).text, /keeps its own folder, rights and model/); assert.match((await mac.tool('ask', { task: 'x', folder: repo, wait: true })).text, /only for a message/);
   assert.match((await send({ session: 'nope' })).text, /No helper with session "nope" is known, and no session/);
 

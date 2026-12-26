@@ -115,7 +115,7 @@ impl Bridge {
     fn arrived(&self, id: &str, got: Got) {
         if self.message(id).is_none_or(|a| a.post.is_some_and(|p| p.got == got)) { return; }
         self.change(id, |a| {
-            if let Some(p) = &mut a.post { p.got = got; }
+            if let Some(p) = &mut a.post { p.got = got; if got == Got::Yes { p.read_at.get_or_insert_with(now); } }
             if got == Got::Yes && a.status == AskStatus::Queued { a.status = AskStatus::Running; }
         });
         self.unsent(|all| { all.remove(id); });
@@ -132,7 +132,7 @@ impl Bridge {
             x.activity.clear();
             x.ended_at = Some(now());
             match r {
-                Ok(t) => { x.status = AskStatus::Done; x.output.clone_from(t); if let Some(p) = &mut x.post { p.got = Got::Yes; } }
+                Ok(t) => { x.status = AskStatus::Done; x.output.clone_from(t); if let Some(p) = &mut x.post { p.got = Got::Yes; p.read_at.get_or_insert_with(now); } }
                 Err(e) if e.is::<Stopped>() => x.status = AskStatus::Stopped,
                 Err(e) => { x.status = AskStatus::Failed; x.output = format!("{e:#}"); }
             }
@@ -198,7 +198,7 @@ impl Bridge {
         if t.by.is_some() && t.by == me.as_ref().map(|m| m.talk.clone()) { self.helped(c, &t.account); }
         let again = old.is_some();
         let id = old.map_or_else(new_id, |m| m.id);
-        let post = Post { by: who, native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: wait, told: false };
+        let post = Post { by: who, native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: wait, told: false, read_at: None, back_at: None };
         let ask = Ask { id: id.clone(), from: from.id.clone(), run: Some(c.run.clone()).filter(|r| !r.is_empty()), step: a.step.map(|s| clip(s.trim(), 60)).filter(|s| !s.is_empty()), agent: t.agent, account: t.account.clone(), role: None, model: None, access: Access::Read, folder: t.folder.clone(),
             task, status: AskStatus::Queued, activity: String::new(), output: String::new(), session: None, to: Some(t.id.clone()), post: Some(post), branch: None, changed: String::new(), blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None };
         { let mut all = self.asks.lock().unwrap(); all.retain(|x| x.id != id); all.push_front(ask); all.truncate(KEPT); }
@@ -271,7 +271,7 @@ impl Bridge {
                 return Err(user(format!("You no longer wait. Message {id} may have arrived: `messages` tells.")));
             }
             if a.ended_at.is_some() {
-                self.post(id, |p| { p.waits = false; p.told = true; });
+                self.post(id, |p| { p.waits = false; p.told = true; if a.status == AskStatus::Done { p.back_at.get_or_insert_with(now); } });
                 self.keep();
                 return match a.status {
                     AskStatus::Done if wait => Ok(format!("Answer from {about}, to message {id}:\n\n{}", a.output)),
@@ -313,7 +313,7 @@ impl Bridge {
             v
         }).collect();
         // Now it knows how these ended, so the same words again are meant as a new message.
-        for m in mine.iter().filter(|m| m.ended_at.is_some()) { self.post(&m.id, |p| p.told = true); }
+        for m in mine.iter().filter(|m| m.ended_at.is_some()) { self.post(&m.id, |p| { p.told = true; if m.status == AskStatus::Done { p.back_at.get_or_insert_with(now); } }); }
         self.keep();
         Ok(serde_json::to_string_pretty(&out)?)
     }

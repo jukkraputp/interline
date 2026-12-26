@@ -1,4 +1,5 @@
 /** The line of one session on the first page: where its stops stand, and which of them have room for a name. */
+import type { Note } from './letters.ts';
 import type { Agent, Trail, Stop } from './types.ts';
 import { qty, tr } from './tr.ts';
 
@@ -36,7 +37,7 @@ export function brief(doing: string): { text: string; known: boolean } {
   return tool && /\s/.test(s) ? { text: tool[1], known: true } : { text: s.split(/\s+/).slice(0, 3).join(' ').slice(0, 40), known: false };
 }
 export function name(s: Stop, first: boolean, by: string): string {
-  if (s.kind === 'ask') return first ? tr('Request', 'สั่งงาน') : tr('Reply', 'สั่งต่อ');
+  if (s.kind === 'ask') return s.from ? tr('Message', 'ได้ข้อความ') : first ? tr('Request', 'สั่งงาน') : tr('Reply', 'สั่งต่อ');
   if (s.kind === 'edit') return s.names.length === 1 && s.names[0]!.length <= 20 ? tr(`Edit ${s.names[0]}`, `แก้ ${s.names[0]}`) : tr(`Edit ${qty(Math.max(1, s.names.length), 'file')}`, `แก้ ${Math.max(1, s.names.length)} ไฟล์`);
   if (s.kind === 'run') return TOOLS.find(([r]) => r.test(s.names[0] ?? ''))?.[1] ?? tr('Command', 'รันคำสั่ง');
   return s.kind === 'helper' ? by : tr('End', 'จบ');
@@ -52,13 +53,17 @@ export interface Drawn {
   away: { from: number; to: number; agent: Agent; live: boolean }[];
   /** Where a finished line ends. */ cap: number | null;
   dots: { x: number; agent?: Agent }[];
-  names: { x: number; name: string; agent?: Agent }[];
+  names: { x: number; name: string; agent?: Agent; /** Beside the stop, where a line comes or goes over it. */ side?: 'start' | 'end' }[];
 }
 /** `standing` is yellow at the right edge when the person is waited for, and `by` says what a helper was called for. */
-export function draw(t: Trail, now: number, span: number, width: number, waits: boolean, by: (s: Stop) => string): Drawn {
+export function draw(t: Trail, now: number, span: number, width: number, waits: boolean, by: (s: Stop) => string, notes: Note[] = [], crossed: number[] = []): Drawn {
   const at = place(span, width), x = (time: number) => at(now - time), out: Drawn = { on: [], wait: [], off: [], away: [], cap: null, dots: [], names: [] };
   const all = turns(t), seen = (time: number) => now - time <= span;
-  const wish: { x: number; rank: number; name: string; short: string; agent?: Agent }[] = [];
+  const wish: { x: number; rank: number; name: string; short: string; agent?: Agent; note?: Note }[] = [];
+  // What a message is drawn for already. A session on the map has its own line, so none is drawn for it here.
+  const sent = (s: Stop) => (s.kind === 'helper' ? notes.find((n) => n.way === 'out' && n.agent === s.agent && Math.abs(n.at - s.at) < 15_000) : undefined);
+  const read = (s: Stop) => s.kind === 'ask' && !!s.from && notes.some((n) => n.way === 'in' && Math.abs(n.at - s.at) < 15_000);
+  const bent = new Set<Note>();
   all.forEach((u, n) => {
     const end = u.to ?? now, next = all[n + 1];
     if (next && seen(next.from)) out.off.push([x(end), x(next.from)]);
@@ -68,12 +73,14 @@ export function draw(t: Trail, now: number, span: number, width: number, waits: 
     for (const s of u.stops.filter((s) => s.kind === 'helper' && s.agent)) {
       const over = s.end ?? now, a = x(s.at), b = x(over);
       if (s.end !== null && b - a < SHORT) continue;
-      if (seen(over)) out.away.push({ from: a, to: b, agent: s.agent!, live: s.end === null });
+      const m = sent(s);
+      if (seen(over) && !m?.tied) { out.away.push({ from: a, to: b, agent: s.agent!, live: s.end === null }); if (m) bent.add(m); }
       if (s.at > from) out.on.push([x(from), a]);
       if (over > from) { out.wait.push([x(Math.max(from, s.at)), b]); from = over; }
     }
     if (from < end) out.on.push([x(from), x(end)]);
     u.stops.forEach((s) => {
+      if (read(s) || (sent(s) && !bent.has(sent(s)!))) return;
       const mid = s.kind === 'helper' ? (x(s.at) + x(s.end ?? now)) / 2 : x(s.at);
       if (!seen(s.kind === 'helper' ? s.end ?? now : s.at) || (s.kind === 'helper' && s.end !== null && x(s.end) - x(s.at) < SHORT)) return;
       const latest = n === all.length - 1;
@@ -83,20 +90,32 @@ export function draw(t: Trail, now: number, span: number, width: number, waits: 
   const last = all.at(-1);
   if (last?.to != null && seen(last.to)) { if (waits) out.off.push([x(last.to), width]); else out.cap = x(last.to); }
   // The most telling ones first. A name that would run into another one, or off the line, is left out, and a stop on top of another too.
-  const over: [number, number][] = [], under: [number, number][] = [];
-  for (const w of wish.sort((a, b) => a.rank - b.rank || b.x - a.x)) {
+  const over: [number, number][] = crossed.map((c) => [c - 5, c + 5]), under: [number, number][] = [...over];
+  for (const n of notes) if (!bent.has(n) && !(n.way === 'got' && !n.tied && bent.size)) wish.push({ x: n.x, rank: n.tied ? -2 : -1, name: n.name, short: n.short, note: n });
+  wish.sort((a, b) => a.rank - b.rank || b.x - a.x).forEach((w) => {
     const lane = w.agent ? under : over;
     const same = out.dots.filter((d) => !!d.agent === !!w.agent), end = w.name === tr('End', 'จบ');
-    if (!end && same.every((d) => Math.abs(d.x - w.x) >= 20) && (w.agent || w.x <= width - 18)) out.dots.push({ x: w.x, ...(w.agent ? { agent: w.agent } : {}) });
-    else if (!end) continue;
-    // A long name gives way to a shorter one before it gives up.
+    if (w.note?.tied) out.dots.push({ x: w.x });
+    else if (!end && same.every((d) => Math.abs(d.x - w.x) >= 20) && (w.agent || w.x <= width - 18)) out.dots.push({ x: w.x, ...(w.agent ? { agent: w.agent } : {}) });
+    else if (!end) return;
+    // A long name gives way to a shorter one before it gives up. One of a message can stand beside its line, and has to when the line goes over it.
+    if (w.note) {
+      const free = (a: number, b: number) => a >= 0 && b <= width && !lane.some(([c, d]) => b > c && a < d && !(w.note!.tied && c === w.x - 5));
+      for (const text of [w.name, w.short].filter(Boolean)) for (const side of w.note.tied ? (['start', 'end'] as const) : ([undefined, 'start', 'end'] as const)) {
+        const all = wide(text), a = side === 'start' ? w.x + 6 : side === 'end' ? w.x - 6 - all : w.x - all / 2, b = a + all;
+        if (!free(a, b)) continue;
+        lane.push([a, b]); out.names.push({ x: side === 'start' ? a + 3 : side === 'end' ? b - 3 : w.x, name: text, ...(side ? { side } : {}) });
+        return;
+      }
+      return;
+    }
     for (const text of [w.name, w.short]) {
       const half = wide(text) / 2, mid = Math.min(Math.max(w.x, half), width - half);
       if (!text || Math.abs(mid - w.x) > half || lane.some(([a, b]) => mid + half > a && mid - half < b)) continue;
       lane.push([mid - half, mid + half]); out.names.push({ x: mid, name: text, ...(w.agent ? { agent: w.agent } : {}) });
       break;
     }
-  }
+  });
   return out;
 }
 

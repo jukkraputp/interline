@@ -158,6 +158,9 @@ pub struct Post {
     /// Whether the sender still stays for the answer, and whether it has heard how this ended.
     pub waits: bool,
     pub told: bool,
+    /// When the other session read it, and when its answer came back.
+    #[serde(default)] pub read_at: Option<u64>,
+    #[serde(default)] pub back_at: Option<u64>,
 }
 /// One job that a session handed to a helper through the bridge.
 #[derive(Debug, Clone, Serialize, Deserialize)]

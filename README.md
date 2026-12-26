@@ -129,6 +129,8 @@ Helpers have no network and cannot commit. They report anything beyond that back
 
 Each session is a line that ends now: clay for Claude Code, green for Codex, blue for AGY. It leaves for a helper and comes back, and is dotted while it waits for one. The stops are what you asked for, the files it changed and the commands it ran. Recent time gets more room than old time. On the right is what it does, what its edits came to, and what it asks. A short command can be allowed right there, and anything longer is opened first, so that you see all of it.
 
+A message from one session to another is an arrow from line to line, at the time it was sent, in the colour of the sender. It takes a step to the right when it was read only later. An answer comes back the same way. It is dotted while nobody has read it, and grey with a cross when it did not arrive. Press one to open the session it went to. When the other session is not on the page, the stop has its name instead. Only messages sent through Interline are known here, not those that Claude Code sessions send each other by themselves.
+
 The page shows as many sessions as fit without scrolling. Those that wait for you come first, then those at work, then those that are done and not looked at. They keep their places while the page is open, but one that starts to wait for you comes in at the top at once. All others are in the sidebar, the quiet ones by project. A project can be folded, and stays so.
 
 Beside a conversation is a panel with the files it changed, its helpers and its work in the background. The files are those it changed with its own edit tools. What a command changed is not among them.

@@ -19,9 +19,11 @@ pub struct Stop {
     /// Who helped, and when that was over.
     #[serde(default)] pub agent: Option<Agent>,
     #[serde(default)] pub end: Option<u64>,
+    /// Which other session asked, when that was not the person.
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub from: String,
     #[serde(skip)] id: String,
 }
-impl Stop { fn new(at: u64, kind: StopKind, name: &str) -> Stop { Stop { at, kind, names: if name.is_empty() { vec![] } else { vec![crate::proc::headline(name, 60)] }, agent: None, end: None, id: String::new() } } }
+impl Stop { fn new(at: u64, kind: StopKind, name: &str) -> Stop { Stop { at, kind, names: if name.is_empty() { vec![] } else { vec![crate::proc::headline(name, 60)] }, agent: None, end: None, from: String::new(), id: String::new() } } }
 /// `files`, `add` and `del` are what its own edits came to. What a command changed is not known here.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -37,7 +39,7 @@ impl Trail {
     pub fn hear<'a>(&mut self, i: &'a Item, was: Option<StepState>, all: impl Iterator<Item = &'a Item>) -> bool {
         let last = self.stops.last_mut();
         match (i.kind, i.tool.as_str()) {
-            (ItemKind::User, _) => self.push(Stop::new(i.at, StopKind::Ask, if i.text.is_empty() { tr("Attachments", "ไฟล์แนบ") } else { &i.text })),
+            (ItemKind::User, _) => self.push(Stop { from: i.detail.clone(), ..Stop::new(i.at, StopKind::Ask, if i.text.is_empty() { tr("Attachments", "ไฟล์แนบ") } else { &i.text }) }),
             (ItemKind::Step, "ask") if was.is_none() => self.push(Stop { agent: Agent::parse(&i.detail), id: i.id.clone(), end: (i.state != StepState::Running).then_some(i.at), ..Stop::new(i.at, StopKind::Helper, &i.text) }),
             (ItemKind::Step, "ask") => match self.stops.iter_mut().find(|s| s.id == i.id && s.end.is_none()) { Some(s) if i.state != StepState::Running => s.end = Some(crate::bridge::now()), _ => return false },
             (ItemKind::Step, "command") if was.is_none() => match last { Some(s) if s.kind == StopKind::Run => s.names = Stop::new(0, StopKind::Run, &i.text).names, _ => self.push(Stop::new(i.at, StopKind::Run, &i.text)) },

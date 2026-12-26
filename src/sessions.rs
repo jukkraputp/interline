@@ -62,6 +62,7 @@ async fn claude(a: &Account, read: &mut Reader) -> Vec<Native> {
         let (id, folder) = (v["sessionId"].as_str()?, v["cwd"].as_str()?);
         let file = find_record(a, id, folder);
         let mut seen = file.as_ref().map(|f| read.last(f, claude_record)).unwrap_or_default();
+        seen.title = seen.title.or_else(|| read.name(file.as_ref()?));
         // A subagent has a record of its own beside the session's.
         if let Some(dir) = file.map(|f| f.with_extension("").join("subagents")) {
             for j in seen.jobs.iter_mut().filter(|j| j.kind == JobKind::Agent) { let f = dir.join(format!("agent-{}.jsonl", j.id)); if f.exists() { j.doing = read.last(&f, subagent_record).doing; } }
@@ -69,7 +70,7 @@ async fn claude(a: &Account, read: &mut Reader) -> Vec<Native> {
         let state = match v["status"].as_str().or(v["state"].as_str()) { Some("busy" | "working") => NativeState::Working, Some("waiting" | "blocked") => NativeState::Waiting, _ => NativeState::Idle };
         // An unnamed session is called after its folder, which says nothing new.
         let base = Path::new(folder).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let name = v["name"].as_str().filter(|n| !(n.len() == base.len() + 3 && n.to_lowercase().starts_with(&base)));
+        let name = v["name"].as_str().filter(|n| !(n.len() == base.len() + 3 && n.to_lowercase().starts_with(&base)) && !n.starts_with(SUMMARY));
         Some(Native {
             id: id.into(), agent: Agent::Claude, account: a.id.clone(), folder: folder.into(), name: name.map(|n| headline(n, 120)).or(seen.title), asked: seen.asked, state,
             doing: if state == NativeState::Working { seen.doing } else { None }, waiting: v["waitingFor"].as_str().map(String::from),
@@ -145,7 +146,7 @@ fn open_records(out: &str) -> Vec<(u32, PathBuf)> {
 /// What the end of a record says.
 #[derive(Debug, Default, Clone, PartialEq)]
 struct Seen { /** The name it goes by in the CLI's own app. */ title: Option<String>, asked: Option<String>, doing: Option<String>, working: bool, folder: Option<String>, jobs: Vec<Job>, /** Its last words of this turn, and whether they are an error. */ last: Option<(u64, Option<Needs>)> }
-struct Read1 { size: u64, seen: Seen, used: bool }
+struct Read1 { size: u64, seen: Seen, used: bool, /** Whether the whole record was searched for a name. */ searched: bool }
 /// Reads a record again only when it has grown.
 #[derive(Default)]
 struct Reader(HashMap<PathBuf, Read1>);
@@ -159,8 +160,19 @@ impl Reader {
             seen.asked = seen.asked.or_else(|| old.seen.asked.clone());
             seen.title = seen.title.or_else(|| old.seen.title.clone());
         }
-        self.0.insert(file.into(), Read1 { size, seen: seen.clone(), used: true });
+        let searched = self.0.get(file).is_some_and(|r| r.searched);
+        self.0.insert(file.into(), Read1 { size, seen: seen.clone(), used: true, searched });
         seen
+    }
+    /// A long session may have got its name far above the part that was read. That is looked for once.
+    fn name(&mut self, file: &Path) -> Option<String> {
+        let r = self.0.get_mut(file)?;
+        if r.seen.title.is_none() && r.size > TAIL && !std::mem::replace(&mut r.searched, true) {
+            use std::io::BufRead;
+            let rows: Vec<Value> = std::io::BufReader::new(std::fs::File::open(file).ok()?).split(b'\n').map_while(Result::ok).filter(|l| l.len() < 4096 && l.windows(6).any(|w| w == b"-title")).filter_map(|l| serde_json::from_slice(&l).ok()).collect();
+            r.seen.title = given(&rows);
+        }
+        r.seen.title.clone()
     }
 }
 pub fn tail(file: &Path, size: u64, most: u64) -> Option<Vec<Value>> {
@@ -207,12 +219,18 @@ pub fn called(s: &str) -> Option<String> {
     let name = part("command-name").filter(|n| n.starts_with('/'))?;
     Some(format!("{name} {}", part("command-args").unwrap_or_default()).trim_end().to_string())
 }
+/// How the summary begins that Claude Code goes on from after a conversation got too long.
+const SUMMARY: &str = "This session is being continued from a previous conversation";
+/// What the person asked for. What another session wrote is not that, though it stands in the same place.
+fn wanted(s: &str) -> Option<String> {
+    match crate::host::letters::unwrap(s) { Some((from, text)) => typed(&text).filter(|_| from.is_empty()), None => typed(s).filter(|_| !s.trim_start().starts_with(crate::host::letters::NEIGHBOUR.trim_end())) }
+}
 pub fn typed(s: &str) -> Option<String> {
     let (s, files) = crate::files::apart(s);
     let s = s.trim();
     if s.is_empty() && !files.is_empty() { return Some(tr("Attachments", "ไฟล์แนบ").into()); }
     if let Some(c) = called(s).filter(|_| s.starts_with('<')) { return line(&c, 300); }
-    if s.starts_with('<') || s.starts_with("Caveat:") || s.starts_with("[Request interrupted") { None } else { line(s, 300) } }
+    if s.starts_with('<') || s.starts_with(SUMMARY) || s.starts_with("Caveat:") || s.starts_with("[Request interrupted") { None } else { line(s, 300) } }
 
 /// In a subagent's own record every row is marked as a side of another conversation.
 fn subagent_record(rows: &[Value]) -> Seen { claude_rows(rows, true) }
@@ -259,10 +277,10 @@ fn claude_rows(rows: &[Value], side: bool) -> Seen {
             Some("user") => {
                 // Anything that comes after its words has dealt with them, a stop by the person too.
                 s.last = None;
-                if let Some(t) = content.as_str().and_then(typed) { s.asked = Some(t); open.clear(); }
+                if let Some(t) = content.as_str().and_then(wanted) { s.asked = Some(t); open.clear(); }
                 for c in content.as_array().into_iter().flatten() {
                     if c["type"] == "tool_result" { open.retain(|(id, _)| c["tool_use_id"].as_str() != Some(id)); }
-                    if c["type"] == "text" && let Some(t) = c["text"].as_str().and_then(typed) { s.asked = Some(t); open.clear(); }
+                    if c["type"] == "text" && let Some(t) = c["text"].as_str().and_then(wanted) { s.asked = Some(t); open.clear(); }
                 }
             }
             Some("assistant") => for c in content.as_array().into_iter().flatten() {
@@ -285,8 +303,8 @@ fn codex_record(rows: &[Value]) -> Seen {
         match (r["type"].as_str().unwrap_or_default(), p["type"].as_str().unwrap_or_default()) {
             ("event_msg", "task_started") => { s.working = true; s.last = None; open.clear(); }
             ("event_msg", "task_complete" | "turn_aborted") => { s.working = false; open.clear(); s.last = p["last_agent_message"].as_str().map(|t| (trace(t), asks(t).then_some(Needs::Answer))); }
-            ("event_msg", "item_completed") if p["item"]["type"] == "UserMessage" => if let Some(t) = p["item"]["content"].as_array().into_iter().flatten().find_map(|c| typed(c["text"].as_str()?)) { s.asked = Some(t); },
-            ("event_msg", "user_message") => if let Some(t) = p["message"].as_str().and_then(typed) { s.asked = Some(t); },
+            ("event_msg", "item_completed") if p["item"]["type"] == "UserMessage" => if let Some(t) = p["item"]["content"].as_array().into_iter().flatten().find_map(|c| wanted(c["text"].as_str()?)) { s.asked = Some(t); },
+            ("event_msg", "user_message") => if let Some(t) = p["message"].as_str().and_then(wanted) { s.asked = Some(t); },
             ("turn_context", _) => if let Some(c) = p["cwd"].as_str() { s.folder = Some(c.into()); },
             ("response_item", "function_call" | "custom_tool_call" | "local_shell_call") => {
                 let args = p["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_else(|| p["action"].clone());
@@ -325,6 +343,23 @@ mod tests {
         std::fs::write(home.join("session_index.jsonl"), "{\"id\":\"a\",\"thread_name\":\"One\"}\n{\"id\":\"a\",\"thread_name\":\"Two\"}\n").unwrap();
         assert_eq!(index(&home).remove("a").as_deref(), Some("Two"));
         std::fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn a_name_is_the_persons_or_the_clis() {
+        let says = |t: &str| json!({ "type": "user", "message": { "content": t } });
+        let summary = says("This session is being continued from a previous conversation that ran out of context.");
+        let letter = |back| says(&crate::host::letters::wrap("ab1", "Codex in shop", Some("x"), back, false, "look at this"));
+        assert_eq!(claude_record(&[says("fix the map"), summary.clone(), letter(true), says("Another Claude session sent a message:\nhi")]).asked.as_deref(), Some("fix the map"));
+        assert_eq!(claude_record(&[says(&crate::host::letters::own("ab1", "go on"))]).asked.as_deref(), Some("go on"));
+        let file = std::env::temp_dir().join(format!("interline-long-{}.jsonl", std::process::id()));
+        let far = format!("{}\n{}\n", json!({ "type": "ai-title", "aiTitle": "Ice map" }), format!("{summary}\n").repeat(9000));
+        std::fs::write(&file, &far).unwrap();
+        let mut r = Reader::default();
+        let seen = r.last(&file, claude_record);
+        assert_eq!((seen.title, seen.asked, r.name(&file).as_deref()), (None, None, Some("Ice map")));
+        std::fs::write(&file, format!("{far}{}\n", says("next"))).unwrap();
+        assert_eq!(r.last(&file, claude_record).title.as_deref(), Some("Ice map"), "and is kept");
+        std::fs::remove_file(file).unwrap();
     }
     #[test]
     fn reads_what_claude_is_doing() {

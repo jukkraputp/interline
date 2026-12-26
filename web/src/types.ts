@@ -105,7 +105,7 @@ export type AskStatus = 'queued' | 'running' | 'done' | 'failed' | 'stopped';
 /** One job that a session handed to a helper through the bridge. */
 export interface Ask {
   id: string; from: string; run?: string | null; step?: string | null; agent: Agent; account: string; role: string | null; model: string | null; access: Access; folder: string; task: string;
-  status: AskStatus; activity: string; output: string; session: string | null; /** The session that it was a message to, and how far it has got. */ to?: string | null; post?: { title: string; got: 'no' | 'handed' | 'yes' | 'unsure'; waits: boolean } | null; branch: string | null; changed: string; blocked: string[];
+  status: AskStatus; activity: string; output: string; session: string | null; /** The session that it was a message to, and how far it has got. */ to?: string | null; post?: { title: string; got: 'no' | 'handed' | 'yes' | 'unsure'; waits: boolean; by: string; readAt?: number | null; backAt?: number | null } | null; branch: string | null; changed: string; blocked: string[];
   usage: { input: number; cached: number; output: number } | null; peakMb: number | null; startedAt: number; endedAt: number | null;
 }
 /** Something a session started and did not wait for. */
@@ -151,7 +151,7 @@ export interface Talk {
   pending: Pending[]; doing: string | null; /** Since when nothing has come in the middle of a turn. */ quiet: number | null; /** Why it cannot reach its model, while it tries again. */ snag: string | null; pid: number | null; jobs: Job[]; /** Handed to the maker's own app, and going on there. */ away: boolean; suggestion: string | null; needs: Needs | null; error: string | null; /** The quota ran out, and comes back then. */ full: number | null; /** Whether it goes on by itself then. null leaves that to the settings. */ goOn: boolean | null; createdAt: number; lastAt: number; trail: Trail;
 }
 /** Something that happened in a session, for its line on the first page. */
-export interface Stop { at: number; kind: 'ask' | 'edit' | 'run' | 'helper' | 'end'; names: string[]; agent: Agent | null; /** When a helper was done. */ end: number | null }
+export interface Stop { at: number; kind: 'ask' | 'edit' | 'run' | 'helper' | 'end'; names: string[]; agent: Agent | null; /** When a helper was done. */ end: number | null; /** The session that asked, when it was not the person. */ from?: string }
 /** With what its own edits came to. */
 export interface Trail { stops: Stop[]; files: number; add: number; del: number }
 export interface Item { id: string; at: number; kind: 'user' | 'text' | 'step' | 'note'; text: string; tool: string; /** For a message: who sent it, when that was not the person. */ detail: string; output: string; state: 'running' | 'done' | 'failed'; /** Pictures that a step brought back. */ media?: string[] }
