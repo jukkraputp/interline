@@ -604,6 +604,20 @@ it('an isolated helper leaves a branch and touches nothing else', async () => {
   c.close();
 });
 
+it('helpers write in a copy without git and in a folder that git ignores, and tell what they changed', async () => {
+  const copy = join(base, 'copies/shop'); mkdirSync(copy, { recursive: true });
+  const left = join(repo, 'build/copy'); mkdirSync(left, { recursive: true }); writeFileSync(join(repo, 'build/.gitignore'), '*\n');
+  for (const agent of ['claude', 'codex']) for (const dir of [copy, left]) {
+    writeFileSync(join(dir, 'a.txt'), 'old\n'); rmSync(join(dir, 'new.txt'), { force: true });
+    const steps = agent === 'claude' ? [['Read', { file_path: join(dir, 'a.txt') }], ['Edit', { file_path: join(dir, 'a.txt'), old_string: 'old', new_string: 'newer' }], ['Bash', { command: 'echo n > new.txt', description: 'x' }], ['Write', { file_path: join(base, 'copies/beside.txt'), content: 'n' }]] : [['exec_command', { cmd: 'echo newer > a.txt; echo n > new.txt' }]];
+    let i = 0; models.brain = () => (i < steps.length ? { call: steps[i++] } : { text: 'patched' });
+    const c = client(agent === 'claude' ? 'codex' : 'claude'), { text, bad } = await c.tool('ask', { task: 'x', folder: dir, access: 'write', agent }); c.close();
+    assert.ok(!bad, text); assert.match(text, /Files changed:\nM\ta\.txt\nA\tnew\.txt/); assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8'), 'newer\n');
+  }
+  assert.ok(!existsSync(join(base, 'copies/beside.txt')), 'and only there');
+  rmSync(join(repo, 'build'), { recursive: true });
+});
+
 it('a Claude helper runs commands shut in, and hands back what needs a person', async () => {
   const outside = join(base, 'outside.txt');
   const steps = [['Bash', { command: 'echo in > inside.txt', description: 'x' }], ['Bash', { command: `echo out > ${outside}`, description: 'x', dangerouslyDisableSandbox: true }]];
@@ -1440,7 +1454,7 @@ it('makes a playbook better on bugs that were fixed before, and changes files on
 it('bad requests are refused with a reason', async () => {
   const c = client('claude'), plain = mkdtempSync(join(base, 'plain-'));
   for (const [args, want] of [
-    [{ task: 'x', folder: 'rel' }, /absolute path/], [{ task: 'x', folder: base }, /too wide/], [{ task: 'x', folder: plain, access: 'write' }, /not a git repository/],
+    [{ task: 'x', folder: 'rel' }, /absolute path/], [{ task: 'x', folder: base }, /too wide/], [{ task: 'x', folder: plain, isolated: true }, /not a git repository/], [{ task: 'x', folder: plain, diff_from: 'HEAD' }, /not a git repository/], [{ task: 'x', folder: tmpdir(), access: 'write' }, /too wide|much more than one project/],
     [{ task: 'x', folder: repo, role: 'nope' }, /no role "nope"/], [{ task: 'x', folder: repo, diff_from: '--output=/tmp/x' }, /must be a commit/], [{ task: 'x', folder: repo, extra: 1 }, /Bad arguments/],
   ]) { const r = await c.tool('ask', args); assert.ok(r.bad && want.test(r.text), r.text); }
   c.close();

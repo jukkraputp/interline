@@ -123,6 +123,8 @@ The session you opened is the orchestrator, with all of its own skills, MCP serv
 | Claude | Read, Glob and Grep only | Edits in the folder, commands in a sandbox |
 | Codex | Read-only sandbox | Sandbox that can write only to the folder |
 
+The folder does not have to be a git repository: a copy of some files will do, and the report still says which ones changed. Without git nothing can bring the old ones back, so a helper does not write in a folder such as Documents that holds much more than one project. Only a separate branch and reviews of a diff need git.
+
 Helpers have no network and cannot commit. They report anything beyond that back to your session, which asks for your approval in its app as usual. A helper can also work in its own worktree and leave the result on a branch.
 
 ### The first page

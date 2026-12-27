@@ -102,7 +102,7 @@ fn tools(peer: &str, agy: bool) -> Value {
                     "task": { "type": "string", "description": "The whole job, standing on its own: goal, constraints, relevant files, what done looks like." },
                     "folder": { "type": "string", "description": "Absolute path of the project folder you are working in." },
                     "agent": { "type": "string", "enum": if agy { json!(["claude", "codex", "agy"]) } else { json!(["claude", "codex"]) }, "description": if agy { "Who helps. Leave out for the other CLI. agy is Google's Antigravity: it can only run the project's test command, so give it reviews, questions and edits." } else { "Who helps. Leave out for the other CLI." } },
-                    "access": { "type": "string", "enum": ["read", "write"], "description": "read (default): looks only. write: may change files in `folder`, so do not edit there until it is done." },
+                    "access": { "type": "string", "enum": ["read", "write"], "description": "read (default): looks only. write: may change files in `folder`, so do not edit there until it is done. The folder can be any project folder, also a copy or a worktree that is not a git repository of its own." },
                     "role": { "type": "string", "description": "A specialist from `playbook`, such as code-reviewer. Leave out for a general helper." },
                     "diff_from": { "type": "string", "description": "Commit or branch. Attaches everything that changed since then, uncommitted work included. Use it for reviews." },
                     "isolated": { "type": "boolean", "description": "Work in a separate copy and leave the result on a new branch. Implies write." },

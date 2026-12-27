@@ -97,6 +97,8 @@ pub async fn diff(cwd: &Path, from: &str, to: &str, max: usize) -> Result<String
 }
 /// One line per changed file: how it changed, and its path.
 pub async fn diff_names(cwd: &Path, from: &str, to: &str) -> Result<String> { Ok(git(cwd, &["-c", "core.quotePath=false", "diff", "--no-color", "--name-status", "-M", from, to]).await?.trim().into()) }
+/// Whether git leaves this folder out, such as one for things that are built.
+pub async fn left_out(folder: &Path) -> bool { git(folder, &["check-ignore", "-q", "."]).await.is_ok() }
 /// How many commits a branch has that HEAD does not.
 pub async fn ahead(repo: &Path, branch: &str) -> u64 { git(repo, &["rev-list", "--count", &format!("HEAD..{branch}")]).await.ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0) }
 

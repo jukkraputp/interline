@@ -31,6 +31,7 @@ use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 mod post;
+mod watch;
 
 const KEPT: usize = 100;
 const RUNS_KEPT: usize = 60;
@@ -327,7 +328,8 @@ impl Bridge {
         let role = match &role_id { None => None, Some(id) => Some(lib.roles.iter().find(|r| r.id == *id).ok_or_else(|| user(format!("There is no role \"{id}\". Call `playbook` to see the roles.")))?) };
         let judge = role.is_some_and(|r| r.output == OutputKind::Verdict);
         let access = if judge { Access::Read } else if a.isolated { Access::Write } else { a.access.or(earlier.as_ref().map(|e| e.access)).or(role.map(|r| r.access)).unwrap_or(Access::Read) };
-        if (access == Access::Write || a.diff_from.is_some()) && repo.is_none() { return Err(user("This folder is not a git repository with a commit, so a helper may only read it, without `diff_from`.")); }
+        if (a.diff_from.is_some() || a.isolated) && repo.is_none() { return Err(user("This folder is not a git repository with a commit, which `diff_from` and `isolated` need. A helper can still work in it with `access`: \"write\".")); }
+        if access == Access::Write && repo.is_none() && watch::too_wide(&folder, &user_home().canonicalize().unwrap_or_else(|_| user_home())) { return Err(user("A helper may not write in this folder: it is not a git repository, and it holds much more than one project. Use the folder of the project itself.")); }
         if a.isolated && a.session.is_some() { return Err(user("`isolated` starts fresh, so it cannot go with `session`.")); }
         let account = self.account_for(from, c, agent, a.account.clone().or_else(|| earlier.as_ref().map(|e| e.account.clone()))).await?;
         let project = library::load_projects().into_iter().find(|p| repo.as_ref().is_some_and(|r| r.root == p.path));
@@ -456,7 +458,7 @@ impl Bridge {
                 git::reset_hard(&t.path, copy).await?;
             }
         }
-        let watched = match (&j.repo, tree, j.access) { (Some(r), None, Access::Write) => Some((r, git::snapshot(r).await?)), _ => None };
+        let watched = if tree.is_none() && j.access == Access::Write { Some(watch::Watch::start(&j.folder, j.repo.as_deref()).await?) } else { None };
         let host = Arc::new(Host { bridge: self.clone(), id: j.id.into(), tell, allow: j.project.iter().map(|p| p.test.clone()).collect(), own: Arc::default() });
         let file = at("runs").join(format!("{}.system.md", j.id));
         let turn = Turn {
@@ -467,8 +469,8 @@ impl Bridge {
         let _ = std::fs::remove_file(file);
         let r = r?;
         self.change(j.id, |a| a.usage = r.usage);
-        if let Some((repo, before)) = watched {
-            let changed = git::diff_names(repo, &before, &git::snapshot(repo).await?).await?;
+        if let Some(w) = watched {
+            let changed = w.changed().await?.unwrap_or_else(|| UNSEEN.into());
             self.change(j.id, |a| a.changed = changed);
         }
         if let Some(t) = tree {
@@ -516,6 +518,7 @@ impl Worktree {
     }
 }
 
+const UNSEEN: &str = "(There are too many files here to tell which ones changed. Look for yourself.)";
 pub const HELPER: &str = "You are helping another coding agent, which will read your answer. No person is watching, so no one can answer questions or approve anything.
 Stay inside the folder you were started in. There is no network, and you cannot commit. If something needs more than that, finish what you can and say exactly what still has to be done and why.
 If the task is unclear, choose the most reasonable reading and say which one you took. End with a short, factual report: what you found or changed, what you checked and how, and what you are unsure of.";
@@ -542,7 +545,7 @@ fn report(a: &Ask) -> String {
     let mut s = clip(&a.output, 45_000);
     if let Some(b) = &a.branch { s += &format!("\n\nIts work is committed on branch {b}. Nothing in the current folder has changed. See it with: git diff HEAD...{b}"); }
     if !a.changed.is_empty() { s += &format!("\n\nFiles changed:\n{}", clip(&a.changed, 4000)); }
-    else if a.access == Access::Write { s += "\n\nNo files were changed."; }
+    else if a.access == Access::Write { s += "\n\nNo files were changed, not counting any that git ignores."; }
     if !a.blocked.is_empty() { s += &format!("\n\nIt was not allowed to do the following. If it is needed, do it yourself so that the person can approve it:\n{}", a.blocked.iter().map(|b| format!("- {b}")).collect::<Vec<_>>().join("\n")); }
     if let (Some(id), None) = (&a.session, &a.branch) { s += &format!("\n\nTo go on with this same helper, call `ask` with session \"{id}\"."); }
     s
