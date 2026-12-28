@@ -3,16 +3,18 @@ import { X } from 'lucide-react';
 import { useState } from 'react';
 import { api, useApp } from './api.ts';
 import { Action, Field } from './bits.tsx';
+import { Picker } from './Home.tsx';
 import { tr } from './tr.ts';
 
 const PORTAL = 'https://discord.com/developers/applications';
 export function DiscordPage() {
-  const { state: { discord: d }, fail, toast } = useApp(), [token, setToken] = useState(''), [other, setOther] = useState(false);
+  const { state: { discord: d, userHome }, fail, toast } = useApp(), [token, setToken] = useState(''), [other, setOther] = useState(false);
   const connect = () => api('PUT', 'discord', { token }).then(() => { setToken(''); setOther(false); }, fail);
   const place = d.places.find((p) => p.id === d.channel), servers = [...new Map(d.places.map((p) => [p.guild, p.server]))], server = place?.guild ?? '';
   // Discord calls the role that everybody has by the id of the server.
   const role = (x: { id: string; name: string }) => (x.id === server ? tr('Everyone in the channel', 'ทุกคนใน channel') : x.name), more = d.roles.filter((x) => !d.open.some((y) => y.id === x.id)).sort((a, b) => Number(b.id === server) - Number(a.id === server));
   const allowed = [...d.open.map((p) => ({ p, kind: 'roles', name: p.id === server ? role(p) : `@${p.name}` })), ...d.trusted.map((p) => ({ p, kind: 'people', name: p.name }))];
+  const folders = (all: string[]) => api('PUT', 'discord/folders', all).catch(fail);
   const ask = <form className="row bottom" onSubmit={(e) => { e.preventDefault(); void connect(); }}><Field label={tr('Bot token, kept only on this computer', 'Token ของบอท เก็บในเครื่องนี้เท่านั้น')}><input type="password" autoComplete="off" spellCheck={false} value={token} onChange={(e) => setToken(e.target.value)} /></Field><Action className="primary" disabled={!token.trim()} run={connect}>{tr('Connect', 'เชื่อมต่อ')}</Action></form>;
   return <main className="page">
     <h1>Discord</h1>
@@ -50,6 +52,13 @@ export function DiscordPage() {
         <li>{tr('Others can read. What they write waits for you to let it in, unless you allow them below', 'คนอื่นอ่านได้ ข้อความของเขารอคุณกดรับ เว้นแต่คุณอนุญาตไว้ด้านล่าง')}</li>
         <li>{tr('What looks like a key or token is left out, but do not rely on that', 'สิ่งที่ดูเหมือน key หรือ token จะถูกตัดออก แต่อย่าพึ่งส่วนนี้อย่างเดียว')}</li>
       </ul>
+    </section>}
+    {d.channel && <section className="entry">
+      <div><h2>{tr('Folders to work in', 'Folder ที่ให้ใช้งาน')}</h2><p className="muted">{tr('/interline new starts only in one of these, for you as well. The others you let give orders can also show only sessions that work in them', '/interline new เริ่มได้เฉพาะใน folder เหล่านี้ รวมถึงตอนคุณสั่งเอง คนอื่นที่คุณให้สั่งงานก็เอาเข้ามาได้เฉพาะ session ที่ทำงานในนี้')}</p></div>
+      {d.folders.length > 0 && <ul className="folk levels">{d.folders.map((f) => { const name = f.split(/[\\/]/).filter(Boolean).pop() ?? f; return <li key={f} className="row grow"><div className="what"><b>{name}</b><small className="path">{f.startsWith(userHome) ? `~${f.slice(userHome.length)}` : f}</small></div><span /><button type="button" className="quiet icon" title={tr(`Take ${name} off the list`, `เอา ${name} ออก`)} aria-label={tr(`Take ${name} off the list`, `เอา ${name} ออก`)} onClick={() => void folders(d.folders.filter((x) => x !== f))}><X aria-hidden="true" /></button></li>; })}</ul>}
+      {!d.folders.length && <p><span className="status s-waiting">{tr('Add a folder first. Until then nothing can start from Discord', 'เพิ่ม folder ก่อน ระหว่างนี้เริ่ม session จาก Discord ไม่ได้')}</span></p>}
+      <div className="row"><Picker up={false} folder="" add={tr('Add a folder', 'เพิ่ม folder')} onPick={(p) => void folders([...d.folders, p])} /></div>
+      <p className="muted">{tr('These sessions follow only the CLAUDE.md or AGENTS.md of the folder, and not the ones for this whole computer', 'session พวกนี้ใช้เฉพาะ CLAUDE.md หรือ AGENTS.md ของ folder นั้น ไม่ใช้ไฟล์ส่วนกลางของเครื่อง')}</p>
     </section>}
     {d.channel && <section className="entry">
       <div><h2>{tr('Who can write without asking', 'ใครส่งข้อความได้เลยโดยไม่ต้องขอ')}</h2><p className="muted">{tr('Their messages go straight into the session and use your quota. Requests for permission are only ever yours to answer', 'ข้อความของเขาเข้า session ทันทีและใช้โควตาของคุณ ส่วนคำขออนุญาตมีแค่คุณที่ตอบได้')}</p></div>

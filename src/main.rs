@@ -29,6 +29,7 @@ mod mcp;
 mod people;
 mod memory;
 mod outside;
+mod plain;
 mod paths;
 mod playbook;
 mod proc;

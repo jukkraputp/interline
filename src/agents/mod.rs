@@ -33,6 +33,8 @@ pub struct Turn {
     pub resume: Option<String>,
     /// This account has the bridge installed, so it must be switched off for the helper.
     pub has_bridge: bool,
+    /// By the instructions of the folder alone, as the session that asks.
+    pub plain: bool,
 }
 #[derive(Default)]
 pub struct TurnResult { pub text: String, pub structured: Value, pub usage: Option<Usage> }
@@ -45,7 +47,7 @@ pub async fn run(t: Turn, host: Arc<Host>, memory: &Memory, permit: &Permit, sto
     let agent = t.account.agent;
     let (cmd, mut talk): (Command, Box<dyn Talk>) = match agent {
         Agent::Claude => claude::start(&t, host)?,
-        Agent::Codex => codex::start(&t, host),
+        Agent::Codex => codex::start(&t, host)?,
         Agent::Agy => acp::start(&t, host),
     };
     drive(cmd, talk.as_mut(), agent, memory, permit, stop).await

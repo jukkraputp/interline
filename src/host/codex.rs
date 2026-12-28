@@ -43,14 +43,15 @@ const NAME: &str = "Name this conversation, so that the person can find it again
 /// Codex can answer a question beside a thread without it becoming part of it. It has no words of its own for this one.
 const GUESS: &str = "Predict the next message this person will send you, the way they would type it: in the language they write in, in their own style, at most 12 words. If you asked them something or offered choices, give the answer they would most likely pick. If the work is done and one next step is obvious, such as running the tests or committing, give that. Never suggest something risky they have not asked for, thanks, or a question about you. Answer with that message alone, without quotes. If nothing is obvious, or something has just gone wrong, answer NONE.";
 
-pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) {
+pub fn open(a: &Account, t: &Talk, suggest: bool) -> anyhow::Result<(Command, Box<dyn Driver>)> {
     let mut c = proc::command(bin(Agent::Codex), Path::new(&t.folder), &env_for(a));
+    if t.plain { crate::plain::codex(a, &mut c)?; }
     c.arg("app-server");
     // What it may touch goes with each turn. Asked for here, it would mark the folder as trusted in the person's settings.
     let mut p = json!({ "cwd": t.folder, "sandbox": "read-only", "approvalPolicy": "on-request", "approvalsReviewer": "user" });
     if let Some(m) = &t.model { p["model"] = json!(m); }
     // This takes the place of what the person has in the settings of Codex, so that goes along.
-    let own = std::fs::read_to_string(crate::accounts::home(a).join("config.toml")).ok().and_then(|t| t.parse::<toml_edit::DocumentMut>().ok()).and_then(|d| Some(d.get("developer_instructions")?.as_str()?.trim().to_string())).filter(|t| !t.is_empty());
+    let own = std::fs::read_to_string(crate::accounts::home(a).join("config.toml")).ok().and_then(|t| t.parse::<toml_edit::DocumentMut>().ok()).and_then(|d| Some(d.get("developer_instructions")?.as_str()?.trim().to_string())).filter(|o| !t.plain && !o.is_empty());
     p["developerInstructions"] = json!(own.map_or_else(|| super::PAGE.to_string(), |o| format!("{o}\n\n{}", super::PAGE)));
     if a.local.is_none() { p["config"] = crate::context::now().config(); }
     let fresh = p.clone();
@@ -59,7 +60,7 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
         (None, Some(n)) => { p["threadId"] = json!(n); "thread/resume" }
         _ => "thread/start",
     };
-    (c, Box::new(Codex { nameless: t.naming == Some(Naming::Open), naming: None, ended: Value::Null, full: None, folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None, reviewing: false, last: String::new(), account: a.clone(), fresh, carried: false, fetched: false }))
+    Ok((c, Box::new(Codex { nameless: t.naming == Some(Naming::Open), naming: None, ended: Value::Null, full: None, folder: t.folder.clone(), mode: t.mode, model: t.model.clone(), effort: t.effort.clone(), open: (method, p), thread: None, turn: None, queue: VecDeque::new(), next: 0, sent: HashMap::new(), asked: HashMap::new(), said: HashSet::new(), last_error: String::new(), open_commands: HashMap::new(), processes: HashMap::new(), stopping: HashSet::new(), agents: HashMap::new(), turns: HashMap::new(), suggest, guessing: None, reviewing: false, last: String::new(), account: a.clone(), fresh, carried: false, fetched: false })))
 }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
 fn input(t: &str) -> Value { json!(std::iter::once(json!({ "type": "text", "text": t, "text_elements": [] })).chain(crate::files::pictures_in(t).iter().map(|(p, ..)| json!({ "type": "localImage", "path": p }))).collect::<Vec<_>>()) }

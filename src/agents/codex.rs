@@ -17,9 +17,11 @@ const INIT: u64 = 1;
 const THREAD: u64 = 2;
 const TURN: u64 = 3;
 
-pub fn start(t: &Turn, host: Arc<Host>) -> (Command, Box<dyn Talk>) {
+pub fn start(t: &Turn, host: Arc<Host>) -> Result<(Command, Box<dyn Talk>)> {
     let mut c = proc::command(bin(Agent::Codex), &t.cwd, &env_for(&t.account));
-    c.env("INTERLINE_HELPER", "1").arg("app-server");
+    c.env("INTERLINE_HELPER", "1");
+    if t.plain { crate::plain::codex(&t.account, &mut c)?; }
+    c.arg("app-server");
     let mut open = json!({
         "cwd": t.cwd, "sandbox": "read-only",
         "approvalPolicy": "never", "developerInstructions": t.system,
@@ -36,7 +38,7 @@ pub fn start(t: &Turn, host: Arc<Host>) -> (Command, Box<dyn Talk>) {
     }
     if let Some(e) = &t.effort { turn["effort"] = json!(e); }
     if let Some(s) = &t.schema { turn["outputSchema"] = s.clone(); }
-    (c, Box::new(Codex { host, account: t.account.clone(), cwd: t.cwd.clone(), open, resume: t.resume.is_some(), turn, structured: t.schema.is_some(), text: String::new(), last_error: String::new(), usage: None }))
+    Ok((c, Box::new(Codex { host, account: t.account.clone(), cwd: t.cwd.clone(), open, resume: t.resume.is_some(), turn, structured: t.schema.is_some(), text: String::new(), last_error: String::new(), usage: None })))
 }
 
 impl Codex {

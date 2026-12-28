@@ -411,8 +411,9 @@ impl Bridge {
         // Also runs when the caller hangs up and this future is dropped halfway.
         let _closing = Closing { bridge: self.clone(), id: id.clone() };
 
+        let plain = self.is_plain(c);
         let job = Job { id: &id, folder, repo: repo.as_ref().map(|r| PathBuf::from(&r.root)), project, account, access, judge, isolated: a.isolated, model: a.model, effort: a.effort, resume: a.session,
-            system: [library::load_rules(repo.as_ref().map_or(Path::new("/nonexistent"), |r| Path::new(&r.root))), role.map(|r| r.body.clone()).unwrap_or_default(), HELPER.into()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"), prompt };
+            system: [library::load_rules(repo.as_ref().map_or(Path::new("/nonexistent"), |r| Path::new(&r.root))), role.map(|r| r.body.clone()).unwrap_or_default(), HELPER.into()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"), prompt, plain };
         let r = self.carry_out(job, tell, &stop).await;
         self.change(&id, |x| {
             x.activity.clear();
@@ -425,8 +426,11 @@ impl Bridge {
         Ok(self.asks.lock().unwrap().iter().find(|x| x.id == id).map(report).unwrap_or_default())
     }
 
+    /// Whether the session that asks goes by the instructions of its folder alone. What it hands on does too.
+    fn is_plain(&self, c: &Caller) -> bool { self.caller(c).and_then(|m| self.hosts()?.find(&m.talk)).is_some_and(|t| t.plain) }
     /// The account that a job for `agent` runs on, within what the person lets this session use.
     async fn account_for(&self, from: &Account, c: &Caller, agent: Agent, named: Option<String>) -> Result<Account> {
+        if self.is_plain(c) && !crate::plain::can(agent) { return Err(user("This session goes only by the instructions of its folder, and AGY cannot be told to. Use another agent.")); }
         let usual = self.settings().accounts.get(&agent).cloned().unwrap_or_else(|| if from.agent == agent { from.id.clone() } else { agent.id().into() });
         let account_id = match self.allowed(c) {
             None => named.unwrap_or(usual),
@@ -514,7 +518,7 @@ impl Bridge {
         let file = at("runs").join(format!("{}.system.md", j.id));
         let turn = Turn {
             has_bridge: accounts::bridge_installed(&j.account), account: j.account.clone(), cwd: cwd.into(), prompt: j.prompt.clone(), system: j.system.clone(), system_file: file.clone(),
-            model: j.model.clone(), effort: j.effort.clone(), access: j.access, schema: j.judge.then(verdict_schema), resume: j.resume.clone(),
+            model: j.model.clone(), effort: j.effort.clone(), access: j.access, schema: j.judge.then(verdict_schema), resume: j.resume.clone(), plain: j.plain,
         };
         let r = agents::run(turn, host, &self.memory, permit, stop).await;
         let _ = std::fs::remove_file(file);
@@ -538,7 +542,7 @@ impl Bridge {
 
 struct Job<'a> {
     id: &'a str, folder: PathBuf, repo: Option<PathBuf>, project: Option<Project>, account: Account, access: Access, judge: bool, isolated: bool,
-    model: Option<String>, effort: Option<String>, resume: Option<String>, system: String, prompt: String,
+    model: Option<String>, effort: Option<String>, resume: Option<String>, system: String, prompt: String, plain: bool,
 }
 struct Closing { bridge: Arc<Bridge>, id: String }
 impl Drop for Closing {

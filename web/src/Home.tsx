@@ -103,11 +103,11 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
 
 const Place = ({ folder }: { folder: string }) => <>{folder === NONE ? <MessageSquare aria-hidden="true" /> : <Folder aria-hidden="true" />}<span>{folder === NONE ? tr('No folder', 'ไม่ใช้โฟลเดอร์') : base(folder)}</span></>;
 /** Projects first, then other git folders on this computer. A path can be pasted, a new folder made, or none used. */
-function Picker({ folder, onPick, up }: { up: boolean; folder: string; onPick: (p: string) => void }) {
-  return <Popover up={up} label={tr('Pick a folder', 'เลือกโฟลเดอร์')} title={folder === NONE ? tr('Pick a folder', 'เลือกโฟลเดอร์') : folder} button={<><Place folder={folder} /><ChevronDown aria-hidden="true" className="chev" /></>}>{(close) => <Folders folder={folder} onPick={(p) => { onPick(p); close(); }} />}</Popover>;
+export function Picker({ folder, onPick, up, add }: { up: boolean; folder: string; onPick: (p: string) => void; /** What the button says where a folder has to be picked and there is none in use. */ add?: string }) {
+  return <Popover up={up} label={tr('Pick a folder', 'เลือกโฟลเดอร์')} title={folder === NONE ? tr('Pick a folder', 'เลือกโฟลเดอร์') : folder} button={add ? <><FolderPlus aria-hidden="true" /><span>{add}</span></> : <><Place folder={folder} /><ChevronDown aria-hidden="true" className="chev" /></>}>{(close) => <Folders must={!!add} folder={folder} onPick={(p) => { onPick(p); close(); }} />}</Popover>;
 }
 const above = (p: string) => p.replace(/[\\/][^\\/]+[\\/]?$/, '').replace(/^[A-Za-z]:$/, '$&\\') || '/';
-function Folders({ folder, onPick }: { folder: string; onPick: (p: string) => void }) {
+function Folders({ folder, onPick, must }: { folder: string; onPick: (p: string) => void; must: boolean }) {
   const { state } = useApp();
   const [q, setQ] = useState('');
   const [making, setMaking] = useState(false);
@@ -123,7 +123,7 @@ function Folders({ folder, onPick }: { folder: string; onPick: (p: string) => vo
     <ul>{match.map((p) => <li key={p}><button type="button" onClick={() => onPick(p)} aria-current={p === folder || undefined}><span>{base(p)}<small>{short(p)}</small></span></button></li>)}{!match.length && <li className="muted">{tr('Nothing found. Paste the folder\'s path, or make a new one', 'ไม่เจอ วาง path ของโฟลเดอร์ หรือสร้างใหม่ได้เลย')}</li>}</ul>
     <div className="ways">
       <button type="button" onClick={() => setMaking(true)}><FolderPlus aria-hidden="true" />{typed && !path && !match.length ? tr(`Make folder ${typed}`, `สร้างโฟลเดอร์ ${typed}`) : tr('Make a new folder', 'สร้างโฟลเดอร์ใหม่')}</button>
-      <button type="button" aria-current={folder === NONE || undefined} onClick={() => onPick(NONE)}><MessageSquare aria-hidden="true" />{tr('No folder', 'ไม่ใช้โฟลเดอร์')}</button>
+      {!must && <button type="button" aria-current={folder === NONE || undefined} onClick={() => onPick(NONE)}><MessageSquare aria-hidden="true" />{tr('No folder', 'ไม่ใช้โฟลเดอร์')}</button>}
     </div>
   </>;
 }

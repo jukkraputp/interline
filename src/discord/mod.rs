@@ -16,6 +16,8 @@ use crate::types::*;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use crate::paths::Real;
+use std::path::Path;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -44,6 +46,8 @@ struct Conf {
     /** The person's own profile says that Interline is at work. */ profile: bool,
     /// Those whose messages go in without asking, by their id.
     auto: BTreeMap<String, String>,
+    /// The folders that sessions can be started in from there. The owner picks them, and nothing starts without one.
+    folders: Vec<String>,
     /// The same for everyone with a role in the server. The one that has the server's own id is everybody's.
     roles: BTreeMap<String, String>,
     /// Those of both whose words count like the owner's own: the session's mode decides what it does with them, wherever it runs.
@@ -67,6 +71,13 @@ impl Conf {
 struct Link { thread: String, #[serde(default)] at: u64 }
 #[derive(Debug, Clone, Serialize)]
 struct Place { id: String, name: String, guild: String, server: String }
+/// What stands for a folder in Discord, which takes a hundred characters and need not know the path.
+fn key_of(folder: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    folder.hash(&mut h);
+    format!("folder-{:x}", h.finish())
+}
 /// A session that can be shown in the channel.
 struct Open { id: String, title: String, agent: Agent, folder: String }
 impl Open {
@@ -140,7 +151,7 @@ impl Discord {
             "profile": { "on": c.profile, "can": !app_of(&c).is_empty(), "shown": matches!(l.sign, Some(Ok(true))), "away": matches!(l.sign, Some(Ok(false))), "error": match &l.sign { Some(Err(e)) => e.as_str(), _ => "" } },
             "invite": if c.app.is_empty() { String::new() } else { format!("https://discord.com/oauth2/authorize?client_id={}&scope=bot+applications.commands&permissions={may}", c.app) },
             "trusted": c.auto.iter().map(|(id, name)| json!({ "id": id, "name": name, "full": c.full.contains(id) })).collect::<Vec<_>>(),
-            "roles": l.roles.get(&c.guild).cloned().unwrap_or_default(), "open": c.roles.iter().map(|(id, name)| json!({ "id": id, "name": name, "full": c.full.contains(id) })).collect::<Vec<_>>(),
+            "folders": c.folders, "roles": l.roles.get(&c.guild).cloned().unwrap_or_default(), "open": c.roles.iter().map(|(id, name)| json!({ "id": id, "name": name, "full": c.full.contains(id) })).collect::<Vec<_>>(),
             "threads": c.rooms.iter().map(|(s, l)| (s.clone(), json!(format!("https://discord.com/channels/{}/{}", c.guild, l.thread)))).collect::<serde_json::Map<_, _>>() })
     }
 
@@ -204,6 +215,17 @@ impl Discord {
         self.rooms.lock().unwrap().retain(|s, _| self.conf.lock().unwrap().rooms.contains_key(s));
         self.commands().await;
         Ok(())
+    }
+    /// Which folders sessions can be started in from Discord.
+    pub fn set_folders(&self, all: &[String]) -> Result<()> {
+        let mut out: Vec<String> = vec![];
+        for f in all {
+            let p = Path::new(f);
+            // One that is gone, such as on a disk that is not connected, stays on the list.
+            let f = match p.real() { Ok(r) if p.is_absolute() && r.is_dir() => r.to_string_lossy().into_owned(), _ if self.conf().folders.contains(f) => f.clone(), _ => return Err(user(say!("The folder {f} was not found", "ไม่พบโฟลเดอร์ {f}"))) };
+            if !out.contains(&f) { out.push(f); }
+        }
+        self.edit(|c| c.folders = out)
     }
     /// Whether a session has a thread in the channel.
     pub fn shows(&self, session: &str) -> bool { self.conf.lock().unwrap().rooms.contains_key(session) || self.coming.lock().unwrap().contains(session) }
@@ -352,9 +374,9 @@ impl Discord {
         let agents: Vec<Value> = [Agent::Claude, Agent::Codex, Agent::Agy].iter().map(|a| json!({ "name": a.name(), "value": a.id() })).collect();
         let all = json!([{ "name": "interline", "type": 1, "description": tr("Sessions of Claude Code and Codex", "Session ของ Claude Code และ Codex"), "options": [
             { "type": 1, "name": "new", "description": tr("Start a session in a thread of its own", "เริ่ม session ใหม่ใน thread ของมันเอง"), "options": [
+                { "type": 3, "name": "folder", "description": tr("Where it works. Pick one from the list", "ทำงานใน folder ไหน เลือกจากรายการ"), "required": true, "autocomplete": true },
                 { "type": 3, "name": "task", "description": tr("What it should do", "ให้ทำอะไร"), "required": true, "max_length": 4000 },
-                { "type": 3, "name": "agent", "description": tr("Claude Code when left out", "ไม่ใส่คือ Claude Code"), "choices": agents.clone() },
-                { "type": 3, "name": "folder", "description": tr("None when left out", "ไม่ใส่คือไม่ใช้โฟลเดอร์"), "autocomplete": true }] },
+                { "type": 3, "name": "agent", "description": tr("Claude Code when left out", "ไม่ใส่คือ Claude Code"), "choices": agents[..2] }] },
             { "type": 1, "name": "add", "description": tr("Show a session here that is open already", "เอา session ที่เปิดอยู่มาแสดงที่นี่"), "options": [
                 { "type": 3, "name": "agent", "description": tr("Whose session it is", "session ของตัวไหน"), "required": true, "choices": agents },
                 { "type": 3, "name": "session", "description": tr("Pick one from the list", "เลือกจากรายการ"), "required": true, "autocomplete": true }] },
@@ -431,7 +453,7 @@ impl Discord {
             if kind == 4 { json!({ "type": 8, "data": { "choices": [] } }) } else { whisper(&say!("Only {} can do that", "เฉพาะ {} ที่ทำได้", bare(&c.owner.name))) }
         } else {
             match kind {
-                4 => json!({ "type": 8, "data": { "choices": self.offers(&d).await } }),
+                4 => json!({ "type": 8, "data": { "choices": self.offers(&d, mine).await } }),
                 3 => self.chosen(&d),
                 2 => {
                     let sub = &d["data"]["options"][0];
@@ -448,7 +470,7 @@ impl Discord {
                             let _ = call("", "POST", &format!("/interactions/{id}/{token}/callback"), Some(&json!({ "type": 5, "data": { "flags": QUIET } }))).await;
                             let u = &d["member"]["user"];
                             let name = tidy(d["member"]["nick"].as_str().or(u["global_name"].as_str()).or(u["username"].as_str()).unwrap_or("?"));
-                            let r = if what == Some("new") { self.begin(&d, &arg("task"), &arg("agent"), &arg("folder"), (!mine).then_some((who, name.as_str()))).await } else { self.add(&arg("session"), &arg("agent")).await.map(|t| format!("<#{t}>")) };
+                            let r = if what == Some("new") { self.begin(&d, &arg("task"), &arg("agent"), &arg("folder"), (!mine).then_some((who, name.as_str()))).await } else { self.add(&arg("session"), &arg("agent"), mine).await.map(|t| format!("<#{t}>")) };
                             let said = r.unwrap_or_else(|e| format!("{:#}", wire::plain(&e)));
                             let _ = call("", "PATCH", &format!("/webhooks/{}/{token}/messages/@original", c.app), Some(&json!({ "content": said, "allowed_mentions": { "parse": [] } }))).await;
                             return;
@@ -483,10 +505,12 @@ impl Discord {
     }
     async fn begin(self: &Arc<Self>, d: &Value, task: &str, agent: &str, folder: &str, by: Option<(&str, &str)>) -> Result<String> {
         let agent: Agent = serde_json::from_value(json!(if agent.is_empty() { "claude" } else { agent }))?;
-        // Only what was offered: a folder that work was done in before. Its name alone will do where only one has it.
+        if !crate::plain::can(agent) { return Err(crate::plain::refused()); }
+        // Only where the owner lets sessions start, and always in one of those. Its name alone will do where only one has it.
         let all = self.folders();
-        let named: Vec<&String> = all.iter().filter(|f| *f == folder || crate::library::base_name(f).eq_ignore_ascii_case(folder.trim())).collect();
-        let folder = match named[..] { _ if folder.is_empty() => "", [one] => one, _ => all.iter().find(|f| *f == folder).ok_or_else(|| user(tr("Pick a folder from the list that shows while you type", "เลือกโฟลเดอร์จากรายการที่ขึ้นตอนพิมพ์")))? };
+        if all.is_empty() { return Err(user(if by.is_some() { say!("{} has yet to pick the folders that sessions can work in", "{} ยังไม่ได้เลือก folder ที่ให้ใช้งาน", bare(&self.conf().owner.name)) } else { tr("First pick the folders that sessions can work in, under Settings, Discord", "เลือก folder ที่ให้ใช้งานก่อน ที่ตั้งค่า > Discord").into() })); }
+        let named: Vec<&(String, String)> = all.iter().filter(|(n, f)| key_of(f) == folder || f == folder || n.eq_ignore_ascii_case(folder.trim())).collect();
+        let [(_, folder)] = named[..] else { return Err(user(tr("Pick a folder from the list that shows while you type", "เลือกโฟลเดอร์จากรายการที่ขึ้นตอนพิมพ์"))) };
         let account = self.bridge.settings().accounts.get(&agent).cloned();
         let (past, missed) = match self.past(d).await { Ok(t) => (t, None), Err(e) => (String::new(), Some(format!("{:#}", wire::plain(&e)))) };
         // The agent hears who it was, and so does everyone who reads the thread.
@@ -503,19 +527,23 @@ impl Discord {
             }
         };
         let text = if past.is_empty() { text } else { crate::host::letters::beside(&text, &past) };
-        let id = self.hosts.start(NewTalk { agent, account, folder: folder.into(), text, files: vec![], mode: Mode::Auto, model: None, effort: None, helpers: None, parent: None }).await?;
+        let id = self.hosts.start(NewTalk { plain: true, agent, account, folder: folder.clone(), text, files: vec![], mode: Mode::Auto, model: None, effort: None, helpers: None, parent: None }).await?;
         self.coming.lock().unwrap().insert(id.clone());
         let t = self.put(&id, true).await;
         self.coming.lock().unwrap().remove(&id);
         let t = t?;
         Ok(format!("<#{t}>") + &missed.map(|e| say!("\nIt starts without what was said in the channel before, which could not be read: {e}", "\nเริ่มโดยไม่มีบทสนทนาก่อนหน้าใน channel เพราะอ่านไม่ได้: {e}")).unwrap_or_default())
     }
-    fn folders(&self) -> Vec<String> {
-        let mut all: Vec<String> = crate::library::load_projects().into_iter().map(|p| p.path).collect();
-        for t in self.hosts.list() { if !t.folder.contains("no-folder") && !all.contains(&t.folder) { all.push(t.folder); } }
-        for n in self.bridge.sessions() { if !all.contains(&n.folder) { all.push(n.folder); } }
-        all.retain(|f| f.chars().count() <= 100 && !f.is_empty());
-        all
+    /// Those that can be picked, each with a name that tells it from the others. The whole path is nobody's business there.
+    fn folders(&self) -> Vec<(String, String)> {
+        let all: Vec<String> = self.conf().folders.into_iter().filter(|f| Path::new(f).is_dir()).collect();
+        let short = |f: &str, n: usize| { let parts: Vec<_> = Path::new(f).components().rev().take(n).map(|c| c.as_os_str().to_string_lossy().into_owned()).collect(); parts.into_iter().rev().collect::<Vec<_>>().join("/") };
+        all.iter().map(|f| ((1..6).map(|n| short(f, n)).find(|s| all.iter().filter(|o| short(o, s.split('/').count()).eq_ignore_ascii_case(s)).count() == 1).unwrap_or_else(|| short(f, 6)), f.clone())).collect()
+    }
+    /// Whether a session works in one of those.
+    fn within(&self, folder: &str) -> bool {
+        let p = Path::new(folder).real().unwrap_or_else(|_| folder.into());
+        self.conf().folders.iter().any(|f| p.starts_with(f))
     }
     /// `/interline allow` and its opposite. Discord sends along who was meant.
     fn allow(&self, d: &Value, id: &str, on: bool, full: bool) -> Value {
@@ -536,18 +564,20 @@ impl Discord {
         })
     }
     /// Every session that is open. Nobody else may be looking for those that run in other apps.
-    async fn open(&self, agent: &str, wait: Duration) -> Vec<Open> {
+    async fn open(&self, agent: &str, mine: bool, wait: Duration) -> Vec<Open> {
         // A look that takes longer goes on to its end, and those who come meanwhile wait for the same one.
         let (b, one) = (self.bridge.clone(), self.seek.clone());
         let look = tokio::spawn(async move { let _one = one.lock().await; b.around().await; });
         let _ = tokio::time::timeout(wait, look).await;
         self.hosts.list().into_iter().map(|t| Open { id: t.id, title: t.title, agent: t.agent, folder: t.folder })
             .chain(self.bridge.sessions().into_iter().map(|n| Open { id: n.id, title: n.name.or(n.asked).unwrap_or_default(), agent: n.agent, folder: n.folder }))
-            .filter(|o| agent.is_empty() || o.agent.id() == agent).collect()
+            .filter(|o| agent.is_empty() || o.agent.id() == agent)
+            // Others get to see only what is in the folders they may work in.
+            .filter(|o| mine || self.within(&o.folder)).collect()
     }
     /// Discord also sends what was typed when nothing was picked from the list, so a title will do as well.
-    async fn add(self: &Arc<Self>, typed: &str, agent: &str) -> Result<String> {
-        let all = self.open(agent, Duration::from_secs(20)).await;
+    async fn add(self: &Arc<Self>, typed: &str, agent: &str, mine: bool) -> Result<String> {
+        let all = self.open(agent, mine, Duration::from_secs(20)).await;
         let want = typed.trim().to_lowercase();
         let like = |f: &dyn Fn(&str) -> bool| all.iter().filter(|o| f(&o.title.trim().to_lowercase()) || f(&o.name().to_lowercase())).collect::<Vec<_>>();
         let mut found = all.iter().find(|o| o.id == typed).map_or_else(|| like(&|t| t == want), |x| vec![x]);
@@ -563,14 +593,14 @@ impl Discord {
             None => tr("No session is open on this computer. Start one with `/interline new`", "ตอนนี้ไม่มี session เปิดอยู่ในเครื่อง เริ่มใหม่ได้ด้วย `/interline new`").into(),
         }))
     }
-    async fn offers(&self, d: &Value) -> Vec<Value> {
+    async fn offers(&self, d: &Value, mine: bool) -> Vec<Value> {
         let o = d["data"]["options"][0]["options"].as_array().into_iter().flatten().find(|o| o["focused"] == true).cloned().unwrap_or_default();
         let typed = o["value"].as_str().unwrap_or_default().to_lowercase();
-        let all: Vec<(String, String)> = if o["name"] == "folder" { self.folders().into_iter().map(|f| (f.clone(), f)).collect() } else {
+        let all: Vec<(String, String)> = if o["name"] == "folder" { self.folders().into_iter().map(|(n, f)| (n, key_of(&f))).collect() } else {
             let here = self.conf().rooms;
             // Discord waits three seconds. What is not found by then shows with the next letter.
             let agent = d["data"]["options"][0]["options"].as_array().into_iter().flatten().find(|o| o["name"] == "agent").and_then(|o| o["value"].as_str()).unwrap_or_default();
-            self.open(agent, Duration::from_millis(2000)).await.into_iter().filter(|o| !here.contains_key(&o.id)).map(|o| (o.name(), o.id)).collect()
+            self.open(agent, mine, Duration::from_millis(2000)).await.into_iter().filter(|o| !here.contains_key(&o.id)).map(|o| (o.name(), o.id)).collect()
         };
         all.into_iter().filter(|(n, _)| n.to_lowercase().contains(&typed)).take(25).map(|(n, v)| json!({ "name": Some(clip(&n, 98)).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "-".into()), "value": v })).collect()
     }

@@ -69,8 +69,9 @@ impl Hosts {
         let p = self.get(parent)?;
         if self.list().iter().filter(|t| t.opened_by.as_deref() == Some(parent)).count() >= MOST { return Err(user(format!("You have opened {MOST} sessions that are still open. Go on in one of them, using its id from `sessions`, or ask the person to close some."))); }
         accounts::get(&a.id)?;
+        if p.plain && !crate::plain::can(a.agent) { return Err(crate::plain::refused()); }
         let id = self.add(a, folder, title.unwrap_or(task), p.helpers, (p.mode, model, effort), None);
-        self.change(&id, |t| { (t.parent, t.opened_by) = (Some(parent.into()), Some(parent.into())); if title.is_some() { t.naming = Some(Naming::Mine); } });
+        self.change(&id, |t| { (t.parent, t.opened_by, t.plain) = (Some(parent.into()), Some(parent.into()), p.plain); if title.is_some() { t.naming = Some(Naming::Mine); } });
         self.save();
         self.get(&id)
     }

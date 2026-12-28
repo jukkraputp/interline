@@ -131,7 +131,7 @@ impl Live { fn new(talk: Talk, items: Option<VecDeque<Item>>) -> Live { Live { t
 pub struct Hosts { bridge: Arc<Bridge>, all: Mutex<HashMap<String, Live>> }
 
 #[derive(Deserialize)]
-pub struct NewTalk { pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub files: Vec<String>, #[serde(default)] pub mode: Mode, #[serde(default)] pub model: Option<String>, #[serde(default)] pub effort: Option<String>, #[serde(default)] pub helpers: Option<Vec<String>>, #[serde(default)] pub parent: Option<String> }
+pub struct NewTalk { /** By the instructions of its folder alone. */ #[serde(default)] pub plain: bool, pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub files: Vec<String>, #[serde(default)] pub mode: Mode, #[serde(default)] pub model: Option<String>, #[serde(default)] pub effort: Option<String>, #[serde(default)] pub helpers: Option<Vec<String>>, #[serde(default)] pub parent: Option<String> }
 
 /// Where sessions that were given no folder work, each in one of its own. The page knows it by this name.
 const NO_FOLDER: &str = "no-folder";
@@ -206,6 +206,7 @@ impl Hosts {
         let id = self.add(&account, &folder.to_string_lossy(), if n.text.trim().is_empty() { tr("Attachments", "ไฟล์แนบ") } else { theirs.as_deref().unwrap_or(&n.text) }, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty()), n.effort.filter(|e| !e.trim().is_empty())), None);
         if !n.folder.is_empty() { for f in [n.folder.as_str(), &folder.to_string_lossy()] { habits::note(f, account.agent, &account.id, &helpers); } }
         if n.parent.is_some() { self.put_under(&id, n.parent)?; }
+        if n.plain { self.change(&id, |t| t.plain = true); self.save(); }
         self.send(&id, text)?;
         Ok(id)
     }
@@ -219,7 +220,7 @@ impl Hosts {
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, queue: vec![], helped: vec![], using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, quiet: None, snag: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), trail: Default::default(), created_at: now(), last_at: now() };
+        let talk = Talk { plain: false, id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, queue: vec![], helped: vec![], using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, quiet: None, snag: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), trail: Default::default(), created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
         self.all.lock().unwrap().insert(id.clone(), Live::new(talk, items));
@@ -607,7 +608,7 @@ impl Hosts {
         let talk = &Talk { naming: self.get(id)?.naming, ..talk.clone() };
         // On the person's own computer a guess would only keep the next message waiting.
         let suggest = !self.bridge.settings().skip_suggestions && account.local.is_none();
-        let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest), Agent::Agy => acp::open(&account, talk) };
+        let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest)?, Agent::Agy => acp::open(&account, talk) };
         // The guard ends it together with what it started. Dropping it would end it alone.
         cmd.env("INTERLINE_TALK", id).kill_on_drop(false);
         let (who, room) = (accounts::signed_in(&account), crate::context::now());

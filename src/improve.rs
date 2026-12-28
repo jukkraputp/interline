@@ -401,7 +401,7 @@ impl Improve {
         accounts::ready(&a.account).await?;
         let own = Arc::new(Mutex::new(Own::default()));
         let file = at("runs").join(format!("improve-{}.system.md", new_id()));
-        let t = Turn { has_bridge: accounts::bridge_installed(&a.account), account: a.account, cwd: a.cwd.into(), prompt: a.prompt, system: a.system, system_file: file.clone(), model: a.model, effort: a.effort, access: a.access, schema: a.schema, resume: a.resume };
+        let t = Turn { plain: false, has_bridge: accounts::bridge_installed(&a.account), account: a.account, cwd: a.cwd.into(), prompt: a.prompt, system: a.system, system_file: file.clone(), model: a.model, effort: a.effort, access: a.access, schema: a.schema, resume: a.resume };
         let r = agents::run(t, Arc::new(Host::apart(self.bridge.clone(), a.allow, own.clone())), &self.bridge.memory, permit, stop).await;
         let _ = fs::remove_file(file);
         let own = own.lock().unwrap().clone();

@@ -44,6 +44,7 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
     if let Some(m) = &t.model { c.args(["--model", m]); }
     if let Some(e) = &t.effort { c.args(["--effort", e]); }
     c.args(["--append-system-prompt", super::PAGE]);
+    if t.plain { c.arg("--settings").arg(crate::plain::claude(a, Path::new(&t.folder)).to_string()); }
     // What the person attaches can be read without asking them for it.
     c.arg("--add-dir").arg(crate::paths::at(crate::files::ATTACHED));
     c.args(["--prompt-suggestions", if suggest { "true" } else { "false" }]);

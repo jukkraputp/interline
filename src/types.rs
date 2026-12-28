@@ -371,6 +371,8 @@ pub struct Talk {
     /// The session it stands under, and the one that opened it when that was not the person.
     #[serde(default)] pub parent: Option<String>,
     #[serde(default)] pub opened_by: Option<String>,
+    /// It goes by the instructions of its folder alone, and not by those for the whole computer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")] pub plain: bool,
     /// What it went through so far, for the map on the first page.
     #[serde(default)] pub trail: crate::host::trail::Trail,
     pub created_at: u64,

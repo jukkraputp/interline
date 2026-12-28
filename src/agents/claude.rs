@@ -24,9 +24,12 @@ pub fn start(t: &Turn, host: Arc<Host>) -> Result<(Command, Box<dyn Talk>)> {
     c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio"]);
     c.arg("--append-system-prompt-file").arg(&t.system_file);
     match t.access {
-        Access::Write => c.args(["--permission-mode", "acceptEdits", "--settings", SANDBOX, "--disallowedTools", NEVER]),
+        Access::Write => c.args(["--permission-mode", "acceptEdits", "--disallowedTools", NEVER]),
         Access::Read => c.args(["--permission-mode", "dontAsk", "--tools", "Read,Glob,Grep", "--strict-mcp-config"]),
     };
+    let mut settings: Value = if t.access == Access::Write { serde_json::from_str(SANDBOX)? } else { serde_json::json!({}) };
+    if t.plain { settings["claudeMdExcludes"] = crate::plain::claude(&t.account, &t.cwd)["claudeMdExcludes"].take(); }
+    if settings.as_object().is_some_and(|o| !o.is_empty()) { c.arg("--settings").arg(settings.to_string()); }
     for (flag, v) in [("--model", &t.model), ("--effort", &t.effort), ("--resume", &t.resume), ("--json-schema", &t.schema.as_ref().map(Value::to_string))] {
         if let Some(v) = v { c.arg(flag).arg(v); }
     }
