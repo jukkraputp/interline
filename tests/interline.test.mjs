@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
 import { createInterface } from 'node:readline';
+import { fakeDiscord } from './fake-discord.mjs';
 import { fakeModels } from './fake-models.mjs';
 import { fakeOauth } from './fake-oauth.mjs';
 import { quoteMarks } from '../web/src/marks.ts';
@@ -1019,6 +1020,83 @@ it('what waits for the end of a turn elsewhere outlasts Interline', async () => 
     await eventually(async () => (await read()).length === 2, 'both are read after all'); await wait(1500); assert.deepEqual(await read(), [['KEPT mine', false], ['KEPT theirs', true]]);
     assert.ok(models.calls.every((c) => (c.prompt.match(/KEPT/g) ?? []).length < 2), 'one at a time');
   } finally { cc.kill(); mac.close(); await quit(p).catch(() => {}); }
+});
+
+it('a channel of Discord: each session has a thread, the person works from there, and others only knock', async () => {
+  const dir = mkdtempSync(join(base, 'discord-')), d = await fakeDiscord(dir), own = { INTERLINE_HOME: join(dir, 'home'), XDG_RUNTIME_DIR: dir, ...d.env }, ann = { id: '200', username: 'ann', global_name: 'อัญ' }; let [p, at] = await start(own);
+  const state = async () => (await api('GET', 'state', null, at)).discord, talk = async (id) => (await api('GET', 'state', null, at)).talks.find((t) => t.id === id), put = (path, body = {}) => api('PUT', path, body, at);
+  const said = (thread) => d.in(thread).map((m) => m.content), has = (thread, re, what) => eventually(() => d.in(thread).find((m) => re.test(m.content)), what), reply = (x) => eventually(() => d.said.find((r) => r.to === x), 'it answers in time');
+  try {
+    await api('PUT', 'accounts/claude', { billing: 'api' }, at); await put('settings', { ...(await api('GET', 'state', null, at)).settings, skipSuggestions: true });
+    // A token that is wrong is not taken, and a right one is never shown again.
+    await assert.rejects(put('discord', { token: 'nope' }), /token/); assert.equal((await state()).on, false);
+    await put('discord', { token: `Bot ${d.token}` }); let s = await eventually(async () => { const x = await state(); return x.ready && x.places.length && x; }, 'it is connected');
+    assert.deepEqual([s.bot, s.owner, s.places.map((x) => x.name), s.channel], ['Line Bot', 'Satang', ['dev'], '']); assert.match(s.invite, /client_id=9&scope=bot\+applications\.commands&permissions=309237713920$/);
+    assert.ok(!JSON.stringify(await api('GET', 'state', null, at)).includes(d.token)); if (process.platform !== 'win32') assert.equal(statSync(join(own.INTERLINE_HOME, 'discord.json')).mode & 0o77, 0);
+    await assert.rejects(put('discord/channel/99'), /มองไม่เห็น/); d.refuse = [403, { code: 50013, message: 'Missing Permissions' }]; await assert.rejects(put('discord/channel/20'), /สิทธิ์/); d.refuse = null;
+    await put('discord/channel/20'); assert.match(said('20')[0], /Interline ของ Satang/); assert.equal(d.commands[0].name, 'interline');
+
+    // A session that is there already begins with its last answer. What goes on in it follows, once each.
+    models.brain = (c) => ({ text: /table/.test(c.prompt) ? '| a | b |\n|---|---|\n| 1 | 2 |\n\nkey sk-abcdefghijklmnopqrstuvwx @everyone' : `did ${c.prompt}` });
+    const { id } = await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'first', mode: 'ask' }, at); await eventually(async () => (await talk(id)).state === 'idle', 'done');
+    d.slow = true; await put(`discord/threads/${id}`); const [t] = d.threads; assert.equal(t.name, 'first'); assert.match((await state()).threads[id], new RegExp(`/10/${t.id}$`));
+    await has(t.id, /^did first$/, 'its last answer'); await api('POST', `talks/${id}/send`, { text: 'table' }, at);
+    const shown = await has(t.id, /^```\na {2}b\n1 {2}2\n```/, 'a table that can be read'); assert.doesNotMatch(shown.content, /sk-abc/); assert.deepEqual(shown.allowed_mentions, { parse: [] }); assert.ok(said(t.id).some((x) => /^\*\*Satang\*\*\n> table$/.test(x)));
+
+    // The person's words from there are their own, with what they attach, and are not said twice.
+    d.write(t.id, d.owner, 'from my phone', [{ url: `${d.url}/files/1`, filename: 'note.txt' }]); await has(t.id, /did from my phone/, 'an answer');
+    const sent = (await api('GET', `talks/${id}`, null, at)).items.findLast((i) => i.kind === 'user'); assert.deepEqual([sent.text, sent.detail, sent.media.length], ['from my phone', '', 1]); assert.equal(readFileSync(sent.media[0], 'utf8'), 'hello from a file'); assert.ok(!said(t.id).some((x) => /> from my phone/.test(x)));
+    // What it asks can be answered there, by nobody else.
+    models.brain = (c) => (c.after ? { text: `after ${c.result}`.slice(0, 80) } : /MAKE/.test(c.prompt) ? { call: ['Bash', { command: `echo made > ${/MAKE (\w+)/.exec(c.prompt)[1]}`, description: 'x' }] } : { text: `heard ${/(HELLO \w+)/.exec(c.prompt)?.[1]}` });
+    d.write(t.id, d.owner, 'MAKE one'); let card = await has(t.id, /ขอรันคำสั่ง[\s\S]*echo made > one/, 'a card'); assert.deepEqual(card.allowed_mentions.users, ['100']); const key = (m, act) => m.components[0].components.find((b) => b.custom_id.endsWith(`:${act}`)).custom_id;
+    assert.match((await reply(d.press(card, key(card, 'y'), ann))).data.content, /เฉพาะ Satang/); assert.ok(!existsSync(join(repo, 'one')));
+    await reply(d.press(card, key(card, 'y'), d.owner)); await eventually(() => existsSync(join(repo, 'one')), 'it may'); assert.match(card.content, /\*\*อนุญาตแล้ว\*\*$/); assert.deepEqual(card.components, []);
+    await eventually(async () => (await talk(id)).state === 'idle', 'done'); d.write(t.id, d.owner, 'MAKE two'); card = await has(t.id, /echo made > two/, 'another'); await api('POST', `talks/${id}/answer`, { id: (await talk(id)).pending[0].id, yes: false }, at); await eventually(() => /ตอบใน Interline แล้ว/.test(card.content) && !card.components.length, 'one that was answered here is closed there');
+
+    // A question has its answers to pick from, and a plan its ways to go on.
+    const ask = [{ question: 'Which *color*?', header: 'Color', multiSelect: false, options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cold' }] }, { question: 'Which sizes?', header: 'Size', multiSelect: true, options: [{ label: 'S', description: '' }, { label: 'M', description: '' }, { label: 'L', description: '' }] }];
+    models.brain = (c) => (c.after ? { text: `picked ${c.result}`.slice(0, 200) } : { call: ['AskUserQuestion', { questions: ask }] });
+    await eventually(async () => (await talk(id)).state === 'idle', 'free'); d.write(t.id, d.owner, 'ask me'); card = await has(t.id, /Which \\\*color\\\*\?/, 'a question'); assert.deepEqual(card.components.map((r) => r.components[0].max_values), [1, 3]); const pick = (n) => card.components[n].components[0].custom_id;
+    assert.equal((await reply(d.press(card, pick(0), d.owner, ['1']))).type, 6); assert.equal((await talk(id)).pending.length, 1); await reply(d.press(card, pick(1), d.owner, ['0', '2'])); const picked = await has(t.id, /^picked/, 'all of them'); assert.match(picked.content, /Blue[\s\S]*S, L/); assert.match(card.content, /Blue\nWhich sizes\?: S, L\*\*$/);
+
+    // One that is open in a terminal is shown as well. It is written to from there, and answered where it is.
+    const cc = spawn(CLAUDE, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'], { cwd: repo, env, stdio: ['pipe', 'pipe', 'ignore'] }); cc.stdout.resume();
+    try {
+      models.brain = (c) => ({ text: `term ${/(T\d)/.exec(c.prompt)?.[1]}` }); const type = (text) => cc.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`); type('T1');
+      let choice; await eventually(async () => { choice = (await reply(d.command(d.owner, 'add', [{ name: 'session', value: 't1', focused: true }], '20', 4))).data.choices[0]; if (!choice) await fetch(`http://127.0.0.1:${at}/api/live`).then((r) => r.body.cancel()); return choice; }, 'it is offered'); assert.equal(choice.name, 'T1');
+      d.command(d.owner, 'add', [{ name: 'session', value: choice.value }]); const mine = await eventually(() => d.threads.find((x) => x.name === 'T1'), 'a thread'); await has(mine.id, /^term T1$/, 'its last answer');
+      type('T2'); await has(mine.id, /^term T2$/, 'it follows'); assert.equal(said(mine.id).filter((x) => /> T2/.test(x)).length, 1); d.write(mine.id, d.owner, 'T3'); await has(mine.id, /^term T3$/, 'and takes words'); assert.ok(!said(mine.id).some((x) => /> T3/.test(x)));
+      assert.equal(said(mine.id).filter((x) => /^term T1$/.test(x)).length, 1); cc.kill(); await has(mine.id, /session ปิดไปแล้ว/, 'and says when it is closed');
+    } finally { cc.kill(); }
+
+    // Someone else waits to be let in, there or on the page, and what they say is never the person's word.
+    models.brain = (c) => ({ text: `heard ${/(HELLO \w+)/.exec(c.prompt)?.[1]}` }); await eventually(async () => (await talk(id)).state === 'idle', 'free'); d.write(t.id, ann, 'HELLO one'); card = await has(t.id, /อัญ ส่งข้อความถึง/, 'it waits'); await wait(600); assert.ok(!models.calls.some((c) => /HELLO one/.test(c.body)));
+    const [note] = (await api('GET', 'state', null, at)).people.inbox; assert.deepEqual([note.name, note.text, note.session], ['อัญ ใน Discord', 'HELLO one', id]);
+    assert.match((await reply(d.press(card, key(card, 'a'), ann))).data.content, /เฉพาะ/); await reply(d.press(card, key(card, 'a'), d.owner)); await has(t.id, /heard HELLO one/, 'let in'); assert.match(models.calls.findLast((c) => /HELLO one/.test(c.prompt)).prompt, /message from อัญ ใน Discord\][\s\S]*another person/); assert.deepEqual((await state()).trusted.map((x) => x.id), ['200']);
+    d.write(t.id, ann, 'HELLO two'); await has(t.id, /heard HELLO two/, 'without asking now'); await api('DELETE', 'discord/people/200', {}, at); d.write(t.id, ann, 'HELLO three'); card = await eventually(() => d.in(t.id).filter((m) => /อัญ ส่งข้อความถึง/.test(m.content))[1], 'and then again'); await reply(d.press(card, key(card, 'n'), d.owner)); await wait(500); assert.ok(!models.calls.some((c) => /HELLO three/.test(c.body)));
+
+    // The command: only for the person, and only with folders that are known.
+    assert.match((await reply(d.command(ann, 'new', [{ name: 'task', value: 'x' }]))).data.content, /เฉพาะ/); assert.deepEqual((await reply(d.command(ann, 'new', [{ name: 'folder', value: '', focused: true }], '20', 4))).data.choices, []);
+    assert.ok((await reply(d.command(d.owner, 'new', [{ name: 'folder', value: '', focused: true }], '20', 4))).data.choices.some((c) => c.value === realpathSync(repo)));
+    d.said.length = 0; d.command(d.owner, 'new', [{ name: 'task', value: 'HELLO there' }, { name: 'folder', value: '/etc' }]); await eventually(() => d.said.some((r) => r.after && /เลือกโฟลเดอร์/.test(r.content)), 'not any folder');
+    d.said.length = 0; d.command(d.owner, 'new', [{ name: 'task', value: 'HELLO there' }, { name: 'agent', value: 'codex' }]); await eventually(() => d.said.some((r) => r.after && r.content === `<#${d.threads.at(-1).id}>`), 'a thread of its own'); await has(d.threads.at(-1).id, /heard HELLO there/, 'and at work'); assert.ok(said(d.threads.at(-1).id).some((x) => /^\*\*Satang\*\*\n> HELLO there/.test(x)));
+
+    // The line breaks: what was missed comes after it, and nothing twice. The same after a restart.
+    const count = () => said(t.id).filter((x) => /heard HELLO/.test(x)).length, was = count(); d.drop(); await api('POST', `talks/${id}/send`, { text: 'HELLO again' }, at); await eventually(() => count() === was + 1, 'it follows'); assert.equal(d.hellos.at(-1).op, 6); assert.ok(d.beats > 1);
+    await eventually(async () => (await talk(id)).state === 'idle', 'idle'); await wait(1500); const all = d.messages.length; await quit(p); [p, at] = await start(own); await eventually(async () => (await state()).ready, 'back'); await wait(2500); assert.equal(d.messages.length, all, JSON.stringify(d.messages.slice(all).map((m) => m.content)));
+    d.write(t.id, d.owner, 'HELLO after'); await eventually(() => count() === was + 2, 'and goes on');
+
+    // The profile, by way of the Discord app: only counts, for as long as the person wants it.
+    const heard = [], sock = join(dir, 'discord-ipc-0'), app2 = net.createServer((c) => { let got = Buffer.alloc(0); c.on('data', (b) => { got = Buffer.concat([got, b]); for (;;) { if (got.length < 8 || got.length < 8 + got.readUInt32LE(4)) return; const v = JSON.parse(got.subarray(8, 8 + got.readUInt32LE(4))), op = got.readUInt32LE(0); got = got.subarray(8 + got.readUInt32LE(4)); heard.push([op, v]); const r = Buffer.from(JSON.stringify(op ? { cmd: v.cmd, nonce: v.nonce, evt: null } : { cmd: 'DISPATCH', evt: 'READY' })), h = Buffer.alloc(8); h.writeUInt32LE(1, 0); h.writeUInt32LE(r.length, 4); c.write(Buffer.concat([h, r])); } }); c.on('close', () => heard.push('gone')); c.on('error', () => {}); });
+    await put('discord/profile', { on: true }); await eventually(async () => (await state()).profile.away, 'the app is not open'); await put('discord/profile', { on: false }); await new Promise((ok) => app2.listen(sock, ok));
+    let go; models.brain = async () => { await new Promise((ok) => { go = ok; }); return { text: 'ok' }; }; await api('POST', `talks/${id}/send`, { text: 'SECRET plan' }, at); await eventually(() => go, 'at work'); await put('discord/profile', { on: true });
+    const act = (await eventually(() => heard.find(([op]) => op === 1), 'it is told'))[1].args.activity; go(); assert.deepEqual(heard[0], [0, { v: 1, client_id: '9' }]); assert.deepEqual([act.name, act.state, act.buttons[0].url], ['Interline', 'ทำงานอยู่ 1 session', 'https://github.com/jukkraputp/interline']); assert.doesNotMatch(JSON.stringify(heard), /SECRET|repo-/); await eventually(async () => (await state()).profile.shown, 'and shown');
+    await put('discord/profile', { on: false }); await eventually(() => heard.at(-1) === 'gone', 'taken away'); app2.close(); await eventually(async () => (await talk(id)).state === 'idle', 'over');
+
+    // A bot that may not read says what to do. Taken out, nothing is left of it.
+    d.close = 4014; await put('discord', {}); await eventually(async () => /Message Content Intent/.test((await state()).error), 'it says why'); d.close = null; await put('discord', {}); await eventually(async () => (await state()).ready, 'fixed');
+    await api('DELETE', `discord/threads/${id}`, {}, at); assert.equal((await state()).threads[id], undefined); await api('DELETE', 'discord', {}, at); assert.equal((await state()).on, false); assert.ok(!readFileSync(join(own.INTERLINE_HOME, 'discord.json'), 'utf8').includes(d.token));
+  } finally { await quit(p).catch(() => {}); d.stop(); }
 });
 
 it('a message goes on when its sender is cut off, is never sent twice, and is accounted for', async () => {

@@ -273,7 +273,7 @@ impl Bridge {
         }));
         let (guest, people) = (self.guest(c), self.others());
         // Someone else's request does not show them more through an agent than they see themselves.
-        if let (Some(g), Some(p)) = (&guest, &people) { all.retain(|e| e.you || e.parent.is_some() && e.parent == self.known_as(c) || p.may(g, &e.id, false)); }
+        if let Some(g) = &guest { let p = self.folk(); all.retain(|e| e.you || e.parent.is_some() && e.parent == self.known_as(c) || p.as_ref().is_some_and(|p| p.may(g, &e.id, false))); }
         let mut out = all.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?;
         let Some(p) = people else { return Ok(serde_json::to_string_pretty(&out)?) };
         let book = p.book();
@@ -285,6 +285,8 @@ impl Bridge {
     }
     /// Whether an id is that of a session at another computer.
     pub fn is_far(&self, id: &str) -> bool { self.others().is_some_and(|p| p.find(id.trim().rsplit('/').next().unwrap_or_default()).is_some()) }
+    /// Who may see what is known even while that part is off: a message can come from Discord too.
+    fn folk(&self) -> Option<Arc<crate::people::People>> { self.people.get()?.upgrade() }
     fn others(&self) -> Option<Arc<crate::people::People>> { self.people.get()?.upgrade().filter(|p| p.book().on) }
     /// The person at another computer whose message began the turn that a call comes from.
     fn guest(&self, c: &Caller) -> Option<String> {

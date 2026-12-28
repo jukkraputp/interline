@@ -494,5 +494,6 @@ pub enum Push<'a> {
     Update { update: crate::update::Status },
     Improve { improve: &'a crate::improve::Book },
     People { people: serde_json::Value },
+    Discord { discord: serde_json::Value },
     Library,
 }

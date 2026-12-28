@@ -331,6 +331,20 @@ The two computers talk to each other directly where they can, encrypted from end
 
 Work done for someone else uses your quota, and AI companies may not allow you to share an account. Read the terms of yours before you let messages in by themselves.
 
+### In a Discord channel
+
+A bot of your own can bring sessions into a channel: one thread for each. It connects out from this computer, so it needs no server and no open port, and it is online while Interline is open.
+
+1. Under Settings, Discord, follow the three steps to make the bot, and paste its token. It is kept in `~/.interline/discord.json`, readable only by you.
+2. Add the bot to a server, which takes the right Manage Server there, and pick a channel. Everyone who can read the channel can read the threads.
+3. Open a session and press Share, or pick the channel in the box where you start one. In Discord, `/interline new` starts a session, `/interline add` brings one in that is open, and `/interline stop` in a thread stops its work.
+
+What you write in a thread goes to the session as your own words, with what you attach. When an agent wants something, the bot calls you and shows buttons that only you can use. "You" is the Discord account that made the bot, so protect that account: it can start work on this computer. For a session that is open in another app, permission requests are still answered in that app.
+
+What others write waits until you let it in, there or on Interline's page. You can let someone's messages in without asking. The session then still asks you before it does anything with them. The thread shows what was said and how many steps were taken, and requests show the command or change they are about. What looks like a key or token is left out, as far as it can be told.
+
+**On your profile.** On the same page you can have Discord show Interline under your name while your agents work: the CLIs, how many sessions, for how long, and a button to this page. It never shows names of sessions or folders. This needs the Discord app on this computer, and is off until you turn it on.
+
 ### Models on your own computer
 
 Claude Code and Codex can both work with a model that runs on your computer or network. On the accounts page, add an account and pick Local model as the way to sign in. Interline finds Ollama, LM Studio, Docker Model Runner and llama.cpp when they are running at their usual address, or you give the address. Then pick the model.

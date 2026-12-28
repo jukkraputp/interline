@@ -34,14 +34,20 @@ function RightsEdit({ value: r, onChange, out, lasts }: { value: Rights; onChang
 
 /** Who else sees this session. */
 export function Share({ id, native, out }: { id: string; /** Its id in its own CLI. */ native?: string | null; out?: boolean }) {
-  const { state: { people: p }, fail } = useApp(), [open, setOpen] = useState('');
+  const { state: { people: p, discord: d }, fail } = useApp(), [open, setOpen] = useState(''), there = d.threads[id], place = d.places.find((x) => x.id === d.channel);
   const key = p.shares[id] || !native || !p.shares[native] ? id : native, with_ = p.shares[key] ?? [];
   const put = (all: Grant[]) => api('PUT', `shares/${key}`, { with: all }).catch(fail);
   const team = (to: string) => p.teams.find((t) => `t:${t.id}` === to), name = (to: string) => team(to)?.name ?? p.people.find((f) => `p:${f.id}` === to)?.name ?? tr('Someone', 'ใครบางคน');
   const rest = everyone(p).filter(([to]) => !with_.some((g) => g.to === to));
-  if (!p.on) return null;
-  return <Popover label={tr('Share', 'แชร์')} title={tr('Share with people', 'แชร์ให้คนอื่น')} end button={<><Share2 aria-hidden="true" /><span className={with_.length ? 'count' : 'button-text'}>{with_.length ? <><span className="button-text">{tr('Shared ', 'แชร์ ')}</span>{with_.length}</> : tr('Share', 'แชร์')}</span></>}>{() => <>
-    <section className="seen-by">
+  const many = with_.length + (there ? 1 : 0);
+  if (!p.on && !d.channel) return null;
+  return <Popover label={tr('Share', 'แชร์')} title={tr('Share with people', 'แชร์ให้คนอื่น')} end button={<><Share2 aria-hidden="true" /><span className={many ? 'count' : 'button-text'}>{many ? <><span className="button-text">{tr('Shared ', 'แชร์ ')}</span>{many}</> : tr('Share', 'แชร์')}</span></>}>{() => <>
+    {d.channel && <section>
+      <h3>Discord</h3>
+      {there ? <><small>{tr(`In a thread of #${place?.name ?? 'Discord'}. Everyone in the channel can read it`, `อยู่ใน thread ของ #${place?.name ?? 'Discord'} ทุกคนใน channel อ่านได้`)}</small><div className="row"><a className="button" href={there} target="_blank" rel="noreferrer">{tr('Open in Discord', 'เปิดใน Discord')}</a><Action className="quiet" run={() => api('DELETE', `discord/threads/${id}`, {}).catch(fail)}>{tr('Take out', 'เลิกแสดง')}</Action></div></>
+        : <><small>{tr('Everyone in the channel will read the conversation from its last answer on', 'ทุกคนใน channel จะอ่านบทสนทนาได้ เริ่มจากคำตอบล่าสุด')}</small><Action run={() => api('PUT', `discord/threads/${id}`, {}).catch(fail)}>{tr(`Show in #${place?.name ?? 'Discord'}`, `ส่งเข้า #${place?.name ?? 'Discord'}`)}</Action></>}
+    </section>}
+    {p.on && <><section className="seen-by">
       <h3>{tr('Who sees this session', 'ใครเห็น session นี้')}</h3>
       {!with_.length && <small>{tr('Only you', 'เฉพาะคุณ')}</small>}
       <ul>{with_.map((g) => <li key={g.to}>
@@ -51,7 +57,7 @@ export function Share({ id, native, out }: { id: string; /** Its id in its own C
     </section>
     <section>
       {rest.length ? <><h3>{tr('Share with', 'แชร์เพิ่ม')}</h3>{rest.map(([to, t, rights]) => <button key={to} type="button" className="quiet item" onClick={() => { setOpen(to); void put([...with_, { to, rights, known: [] }]); }}><Plus aria-hidden="true" /><span>{t}{to.startsWith('t:') && <> <small>{tr('team', 'ทีม')}</small></>}</span></button>)}</> : !with_.length && <small>{tr('Nobody to share with yet. ', 'ยังไม่มีใครให้แชร์ ')}<a href="#/people">{tr('Add people', 'เพิ่มคน')}</a></small>}
-    </section>
+    </section></>}
   </>}</Popover>;
 }
 
@@ -96,13 +102,16 @@ const everyone = (p: People): [string, string, Rights][] => [
   ...p.people.filter((f) => f.joining === null).map((f): [string, string, Rights] => [`p:${f.id}`, f.name, USUAL]),
 ];
 export const grantsTo = (p: People, to: string[]): Grant[] => everyone(p).filter(([k]) => to.includes(k)).map(([k, , rights]) => ({ to: k, rights, known: [] }));
+/** Stands for the channel of Discord among those a session is shown to. */
+export const CHANNEL = 'discord';
 /** Who sees a session from its first word on. */
 export function ShareFirst({ to, onPick, up }: { to: string[]; onPick: (to: string[]) => void; up: boolean }) {
-  const { people: p } = useApp().state, all = everyone(p), on = all.filter(([k]) => to.includes(k));
-  if (!p.on || !all.length) return null;
+  const { people: p, discord: d } = useApp().state, all = p.on ? everyone(p) : [], on = all.filter(([k]) => to.includes(k)), place = d.places.find((x) => x.id === d.channel)?.name ?? 'Discord', there = !!d.channel && to.includes(CHANNEL);
+  if (!d.channel && !all.length) return null;
   const part = (teams: boolean) => { const list = all.filter(([k]) => k.startsWith('t:') === teams); return !!list.length && <section className="accts"><h3>{teams ? tr('Teams', 'ทีม') : tr('People', 'คน')}</h3>{list.map(([k, name, r]) => <label key={k} className="acct pick to"><input type="checkbox" checked={to.includes(k)} onChange={() => onPick(to.includes(k) ? to.filter((x) => x !== k) : [...to, k])} /><span>{name}<small>{inShort(r)}</small></span></label>)}</section>; };
-  return <Popover label={tr('Share with', 'แชร์ให้')} title={tr('Who sees this session', 'ใครเห็น session นี้')} up={up} button={<><Share2 aria-hidden="true" /><span className="sr">{tr('Share with: ', 'แชร์ให้: ')}</span><span>{on.length ? on.map(([, name]) => name).join(', ') : tr('Only you', 'เฉพาะคุณ')}</span><ChevronDown aria-hidden="true" className="chev" /></>}>{() => <>
+  return <Popover label={tr('Share with', 'แชร์ให้')} title={tr('Who sees this session', 'ใครเห็น session นี้')} up={up} button={<><Share2 aria-hidden="true" /><span className="sr">{tr('Share with: ', 'แชร์ให้: ')}</span><span>{on.length || there ? [...on.map(([, name]) => name), ...(there ? [`#${place}`] : [])].join(', ') : tr('Only you', 'เฉพาะคุณ')}</span><ChevronDown aria-hidden="true" className="chev" /></>}>{() => <>
     {part(true)}{part(false)}
+    {d.channel && <section className="accts"><h3>Discord</h3><label className="acct pick to"><input type="checkbox" checked={there} onChange={() => onPick(there ? to.filter((x) => x !== CHANNEL) : [...to, CHANNEL])} /><span>#{place}<small>{tr('Everyone in the channel reads it, and you let in what they write', 'ทุกคนใน channel อ่านได้ คุณกดรับข้อความ')}</small></span></label></section>}
     <section><small>{tr('None picked means only you. Once it has started, Share at the top changes what each may do', 'ถ้าไม่เลือกจะเห็นเฉพาะคุณ เริ่มแล้วปรับสิทธิ์ละเอียดได้ที่ปุ่มแชร์ด้านบน')}</small></section>
   </>}</Popover>;
 }

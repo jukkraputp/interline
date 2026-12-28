@@ -3,6 +3,7 @@ mod agents;
 mod app;
 mod bridge;
 mod context;
+mod discord;
 mod disk;
 mod errand;
 mod error;
@@ -203,10 +204,14 @@ async fn serve_on(listener: tokio::net::TcpListener, up: impl FnOnce(&str)) -> R
     let hosts = host::Hosts::new(bridge.clone());
     let people = people::People::new(bridge.clone(), hosts.clone());
     let _ = bridge.people.set(Arc::downgrade(&people));
-    let all = Arc::new(http::All { people: people.clone(), errands: errand::Errands::new(bridge.clone(), remotes.clone()), remotes, hosts, updates: update::Updates::new(bridge.clone()), limits: limits::Limits::new(bridge.clone()), improve: improve::Improve::new(bridge.clone()), bridge });
+    let discord = discord::Discord::new(bridge.clone(), hosts.clone(), people.clone());
+    let _ = people.discord.set(Arc::downgrade(&discord));
+    let all = Arc::new(http::All { discord: discord.clone(), people: people.clone(), errands: errand::Errands::new(bridge.clone(), remotes.clone()), remotes, hosts, updates: update::Updates::new(bridge.clone()), limits: limits::Limits::new(bridge.clone()), improve: improve::Improve::new(bridge.clone()), bridge });
     let _ = all.bridge.limits.set(Arc::downgrade(&all.limits));
     tokio::spawn(all.bridge.clone().pick_up());
     people.follow();
+    discord.follow();
+    tokio::spawn(discord.clone().parade());
     tokio::task::spawn_blocking(files::tidy);
     tokio::spawn(all.updates.clone().watch());
     tokio::spawn(all.limits.clone().watch());
@@ -215,6 +220,7 @@ async fn serve_on(listener: tokio::net::TcpListener, up: impl FnOnce(&str)) -> R
     let app = http::router(all.clone(), port);
     up(&url);
     tokio::select! { r = axum::serve(listener, app) => r?, () = quit() => {}, () = app::QUIT.notified() => {} }
+    all.discord.close();
     tokio::join!(all.errands.shutdown(), all.bridge.shutdown(), all.remotes.shutdown(), all.hosts.shutdown(), all.improve.shutdown(), all.people.close());
     Ok(())
 }

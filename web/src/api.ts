@@ -1,11 +1,11 @@
 import { arrange, type Move } from './Arrange.tsx';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { base, cliName, homeless } from './bits.tsx';
-import type { Habit, Account, Agent, Ask, Errand, Improve, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update, Reading, Said, People } from './types.ts';
+import type { Habit, Account, Agent, Ask, Errand, Improve, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update, Reading, Said, People, Discord } from './types.ts';
 import { thai, tr } from './tr.ts';
 
 export interface AppState {
-  people: People;
+  people: People; discord: Discord;
   /** By folder: the accounts work there used last. */ habits: Record<string, Habit>;
   home: string; userHome: string; /** Editors on this computer: the start of their links, and their names. */ editors: [string, string][]; mac: boolean; windows: boolean; version: string; update: Update; improve: Improve; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; /** Sessions kept at the top, by the id in their address. */ pins: string[]; /** Sessions and folders in the order the person gave them. */ order: string[]; /** Sessions that take what comes while they work only after the turn. */ later: string[]; /** Codex accounts with the hook that lets messages into the work. */ hooks: string[]; said: Said[]; /** By account, once read. */ limits: Record<string, Reading>; talks: Talk[]; remotes: RemoteStatus[]; errands: Errand[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
   broken: { kind: string; id: string; source: string; error: string }[];
@@ -88,6 +88,7 @@ export function useAppState(): { app: App | null; error: string; notice: { text:
       if (m.t === 'remotes') setState((s) => s && { ...s, remotes: m.remotes });
       if (m.t === 'run') setState((s) => s && { ...s, runs: s.runs.some((r) => r.id === m.run.id) ? s.runs.map((r) => (r.id === m.run.id ? m.run : r)) : [m.run, ...s.runs] });
       if (m.t === 'limits') setState((s) => s && { ...s, limits: m.limits });
+      if (m.t === 'discord') setState((s) => s && { ...s, discord: m.discord });
       if (m.t === 'said') setState((s) => s && { ...s, said: m.said });
       if (m.t === 'pins') setState((s) => s && { ...s, pins: m.pins, order: m.order, later: m.later });
       if (m.t === 'sessions') setState((s) => s && { ...s, sessions: m.sessions });

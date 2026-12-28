@@ -179,7 +179,7 @@ impl Bridge {
         let t = if t.far.is_some() { Target { account: from.id.clone(), ..t } } else { t };
         if t.far.is_some() && a.task.len() > crate::people::LONGEST { return Err(user("The message is too long for a session of someone else.")); }
         // What another person asks for goes no further here than they could go themselves.
-        if t.far.is_none() && let (Some(g), Some(p)) = (self.guest(c), self.others()) && !p.may(&g, &t.id, true) && (t.by.is_none() || t.by != self.known_as(c)) { return Err(user("The one who asked for this turn is another person, and may not write to that session. Tell them so. Only the person you work for can ask for it.")); }
+        if t.far.is_none() && let Some(g) = self.guest(c) && !self.folk().is_some_and(|p| p.may(&g, &t.id, true)) && (t.by.is_none() || t.by != self.known_as(c)) { return Err(user("The one who asked for this turn is another person, and may not write to that session. Tell them so. Only the person you work for can ask for it.")); }
         let me = self.caller(c);
         if me.as_ref().is_some_and(|m| m.talk == t.id) || (c.native.is_some() && c.native == t.native) { return Err(user("That is this session itself.")); }
         // Where an answer can go: only a session that is known by an id of its own can be written to.

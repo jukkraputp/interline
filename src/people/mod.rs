@@ -114,17 +114,17 @@ const KEPT: usize = 300;
 const WAITING: usize = 10;
 pub const LONGEST: usize = 20_000;
 
-pub struct People { out: Mutex<Vec<(Out, tokio::sync::oneshot::Sender<bool>)>>, bridge: Arc<Bridge>, hosts: Arc<Hosts>, book: Mutex<Book>, notes: Mutex<Vec<Note>>, peers: Mutex<BTreeMap<String, Peer>>, net: wire::Net, looked: Mutex<Option<std::time::Instant>> }
+pub struct People { pub discord: std::sync::OnceLock<std::sync::Weak<crate::discord::Discord>>, out: Mutex<Vec<(Out, tokio::sync::oneshot::Sender<bool>)>>, bridge: Arc<Bridge>, hosts: Arc<Hosts>, book: Mutex<Book>, notes: Mutex<Vec<Note>>, peers: Mutex<BTreeMap<String, Peer>>, net: wire::Net, looked: Mutex<Option<std::time::Instant>> }
 
 /// Kept for its owner alone, from before there is anything in it.
-fn private(name: &str, text: &str) -> Result<()> {
+pub fn private(name: &str, text: &str) -> Result<()> {
     let f = at(name);
     #[cfg(unix)]
     if !f.exists() { use std::os::unix::fs::OpenOptionsExt; std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&f)?; }
     write_atomic(&f, text)
 }
 /// A name as someone gave it, on one line and of a length that can be shown.
-fn tidy(s: &str) -> String { clip(s.split_whitespace().collect::<Vec<_>>().join(" ").replace(|c: char| c.is_control(), "").trim(), 40) }
+pub fn tidy(s: &str) -> String { clip(s.split_whitespace().collect::<Vec<_>>().join(" ").replace(|c: char| c.is_control(), "").trim(), 40) }
 
 impl People {
     pub fn new(bridge: Arc<Bridge>, hosts: Arc<Hosts>) -> Arc<People> {
@@ -132,7 +132,7 @@ impl People {
         let mut notes: Vec<Note> = read("inbox.json");
         // What was under way when Interline closed is not taken up again by itself.
         for n in notes.iter_mut().filter(|n| n.stage == Stage::In) { n.stage = Stage::Lost; n.answer = "Interline was closed before the answer was there.".into(); }
-        Arc::new(People { out: Mutex::default(), bridge, hosts, book: Mutex::new(read("people.json")), notes: Mutex::new(notes), peers: Mutex::default(), net: wire::Net::default(), looked: Mutex::default() })
+        Arc::new(People { discord: std::sync::OnceLock::new(), out: Mutex::default(), bridge, hosts, book: Mutex::new(read("people.json")), notes: Mutex::new(notes), peers: Mutex::default(), net: wire::Net::default(), looked: Mutex::default() })
     }
     pub fn book(&self) -> Book { self.book.lock().unwrap().clone() }
     fn edit<T>(self: &Arc<Self>, f: impl FnOnce(&mut Book) -> Result<T>) -> Result<T> {
@@ -373,11 +373,31 @@ impl People {
         if auto { self.pass(id, match r.guard { Guard::Own => None, Guard::Ask => Some(Mode::Ask), Guard::Plan => Some(Mode::Plan) }); }
         Ok(())
     }
+    /// Someone wrote in the Discord channel that a session is shown in. It waits as any other, or goes in held back to asking first.
+    /// Gives the message's id, and whether it waits.
+    pub fn from_channel(self: &Arc<Self>, from: &str, name: &str, session: &str, text: &str, auto: bool) -> Result<(String, bool)> {
+        let f = self.faces().into_iter().find(|f| f.id == session).ok_or_else(|| user(tr("This session is closed", "session นี้ปิดไปแล้ว")))?;
+        if text.len() > LONGEST { return Err(user(tr("This message is too long", "ข้อความนี้ยาวเกินไป"))); }
+        {
+            let all = self.notes.lock().unwrap();
+            let mine = || all.iter().filter(|n| n.from == from);
+            if mine().filter(|n| n.stage == Stage::Waits).count() >= WAITING { return Err(user(tr("Too many of your messages still wait to be let in", "ข้อความของคุณที่รอกดรับมีมากเกินไปแล้ว"))); }
+            if mine().filter(|n| n.session == session && n.at + 3_600_000 > now()).count() >= 20 { return Err(user(tr("That is 20 messages in an hour to this session. Try again later", "ส่งถึง session นี้ครบ 20 ข้อความในหนึ่งชั่วโมงแล้ว ลองใหม่ทีหลัง"))); }
+        }
+        // Only a session that runs here can be held back in what it does with a message.
+        let (id, auto) = (new_id(), auto && f.hosted);
+        self.write_notes(|n| n.push(Note { id: id.clone(), from: from.into(), name: name.into(), agent: None, session: session.into(), text: text.into(), at: now(), stage: Stage::Waits, auto, ask: None, answer: String::new(), doing: String::new() }));
+        if auto { self.pass(&id, Some(Mode::Ask)); }
+        Ok((id, !auto))
+    }
+    pub fn stage(&self, id: &str) -> Option<Stage> { self.notes.lock().unwrap().iter().find(|n| n.id == id).map(|n| n.stage) }
     /// The owner lets a message in, or does not. `always` lets the next ones of the same person in by themselves.
     pub fn decide(self: &Arc<Self>, id: &str, yes: bool, note: &str, always: bool) -> Result<()> {
         let n = self.notes.lock().unwrap().iter().find(|n| n.id == id && n.stage == Stage::Waits).cloned().ok_or_else(|| user(tr("This message does not wait any more", "ข้อความนี้ไม่ได้รออยู่แล้ว")))?;
         if !yes { let note = clip(note.trim(), 1000); self.write_notes(|all| if let Some(x) = all.iter_mut().find(|x| x.id == id) { (x.stage, x.answer) = (Stage::No, note); }); return Ok(()); }
-        if always {
+        if always && let Some(who) = n.from.strip_prefix(crate::discord::FROM) {
+            if let Some(d) = self.discord.get().and_then(std::sync::Weak::upgrade) { d.trust(who, Some(&n.name))?; }
+        } else if always {
             let (b, to) = (self.book(), format!("p:{}", n.from));
             let f = self.faces().into_iter().find(|f| f.id == n.session).ok_or_else(|| user(tr("This session is closed", "session นี้ปิดไปแล้ว")))?;
             let r = self.rights_to(&b, &n.from, &f).ok_or_else(|| user(tr("This person no longer sees the session", "คนนี้ไม่เห็น session นี้แล้ว")))?;
@@ -422,7 +442,7 @@ fn cover(mut i: Item, see: See) -> Item {
     i
 }
 /// Keys and tokens are taken out of what leaves this computer, as far as they can be told by how they begin.
-fn veil(s: &str) -> String {
+pub fn veil(s: &str) -> String {
     const SIGNS: [&str; 15] = ["sk-", "ghp_", "gho_", "ghs_", "ghu_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xoxa-", "AKIA", "ASIA", "AIza", "ya29.", "eyJ"];
     let inside = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '+' | '=');
     let mut out = String::with_capacity(s.len());

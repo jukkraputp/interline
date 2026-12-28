@@ -4,7 +4,7 @@ import type { AccountStatus, Agent, Found, Mode } from './types.ts';
 import { api, useApp } from './api.ts';
 import { Action, Field, Popover, base, cliName, homeless, short as near } from './bits.tsx';
 import { AccountPick } from './AccountPick.tsx';
-import { ShareFirst, grantsTo } from './People.tsx';
+import { CHANNEL, ShareFirst, grantsTo } from './People.tsx';
 import { ModelPick, kept, useModels } from './Models.tsx';
 import { ModePick, Words } from './Session.tsx';
 import type { Row } from './Shell.tsx';
@@ -61,7 +61,7 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
     if ((!text.trim() && !files.any) || busy) return;
     setBusy(true);
     if (!parent) try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, how: mode, models, efforts, accounts: { ...was.accounts, ...(used ? { [agent]: used.id } : {}) } })); } catch { /* the choice is only a convenience */ }
-    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder: folder === NONE ? '' : folder, text: outgoing(text), files: files.paths(), mode, model, effort, helpers, parent: parent?.id ?? null }), to = grantsTo(state.people, shared); if (to.length) await api('PUT', `shares/${r.id}`, { with: to }).catch(fail); setText(''); files.take(); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
+    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder: folder === NONE ? '' : folder, text: outgoing(text), files: files.paths(), mode, model, effort, helpers, parent: parent?.id ?? null }), to = grantsTo(state.people, shared); if (to.length) await api('PUT', `shares/${r.id}`, { with: to }).catch(fail); if (shared.includes(CHANNEL)) await api('PUT', `discord/threads/${r.id}`, {}).catch(fail); setText(''); files.take(); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
   };
   const writing = !!text.trim() || files.any;
   useEffect(() => onWriting?.(writing), [writing]);

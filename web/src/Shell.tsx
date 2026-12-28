@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AccountStatus, Agent, Trail } from './types.ts';
 import { api, useApp, usePlace } from './api.ts';
 import { ordered, useArrange } from './Arrange.tsx';
+import { DiscordPage } from './Discord.tsx';
 import { About } from './About.tsx';
 import { Accounts } from './Accounts.tsx';
 import { Connections } from './Connections.tsx';
@@ -50,7 +51,7 @@ export function useSessions(): Row[] {
 
 const BOOKS = [['pipelines', 'Playbook'], ['roles', tr('Roles', 'บทบาท')], ['rules', tr('Helper rules', 'กฎของผู้ช่วย')], ['instructions', tr('Shared instructions', 'คำสั่งกลาง')], ['improve', tr('Improve', 'ปรับปรุง')]] as const;
 const KIT = [['skills', 'Skill'], ['agents', 'Agent'], ['plugins', 'Plugin'], ['connectors', 'Connector']] as const;
-const SETUP = [['projects', tr('Projects and remotes', 'โปรเจกต์และรีโมต')], ['accounts', tr('Accounts', 'บัญชี')], ['people', tr('People', 'ผู้คน')], ['memory', tr('RAM and disk', 'RAM และดิสก์')], ['connections', tr('Connections', 'การเชื่อมต่อ')], ['app', tr('App and updates', 'แอพและอัปเดต')]] as const;
+const SETUP = [['projects', tr('Projects and remotes', 'โปรเจกต์และรีโมต')], ['accounts', tr('Accounts', 'บัญชี')], ['people', tr('People', 'ผู้คน')], ['discord', 'Discord'], ['memory', tr('RAM and disk', 'RAM และดิสก์')], ['connections', tr('Connections', 'การเชื่อมต่อ')], ['app', tr('App and updates', 'แอพและอัปเดต')]] as const;
 const GROUPS = [['waiting', tr('Waiting for you', 'รอคุณ')], ['working', tr('Working', 'กำลังทำ')], ['done', tr('Done, not seen yet', 'เสร็จแล้ว ยังไม่ได้ดู')]] as const;
 
 /** Each one with its sub-sessions right under it, as far as they are in the same part of the list. */
@@ -144,7 +145,7 @@ export function Shell({ error }: { error: string }) {
       <div className="content">
         {!app.online && error && <p className="alert offline" role="alert">{error}</p>}
         {tabs && <nav className="tabs" aria-label={book ? 'Playbook' : kit ? tr('Tools', 'เครื่องมือ') : tr('Settings', 'ตั้งค่า')}>{tabs.map(([k, t]) => <a key={k} href={`#/${k}`} aria-current={page === k ? 'page' : undefined}>{t}</a>)}</nav>}
-        {page === 's' ? <TalkPage key={id} id={id} /> : page === 'n' ? <NativePage key={id} id={id} /> : page === 'routes' ? <Routes /> : page === 'projects' ? <Projects /> : page === 'pipelines' ? <Pipelines id={id} /> : page === 'roles' ? <Roles id={id} /> : page === 'accounts' ? <Accounts statuses={statuses} check={check} /> : page === 'rules' ? <Rules /> : page === 'instructions' ? <Instructions /> : page === 'improve' ? <ImprovePage /> : page === 'skills' || page === 'agents' ? <KitFiles key={page} kind={page} id={id} /> : page === 'plugins' ? <Plugins /> : page === 'connectors' ? <Connectors /> : page === 'memory' ? <MemoryPage /> : page === 'app' ? <About /> : page === 'people' ? <PeoplePage /> : page === 'p' ? <PeerPage key={id} at={id} /> : page === 'connections' ? <Connections statuses={statuses} /> : <Home key={id} statuses={statuses} under={id} rows={rows} onShown={setShown} />}
+        {page === 's' ? <TalkPage key={id} id={id} /> : page === 'n' ? <NativePage key={id} id={id} /> : page === 'routes' ? <Routes /> : page === 'projects' ? <Projects /> : page === 'pipelines' ? <Pipelines id={id} /> : page === 'roles' ? <Roles id={id} /> : page === 'accounts' ? <Accounts statuses={statuses} check={check} /> : page === 'rules' ? <Rules /> : page === 'instructions' ? <Instructions /> : page === 'improve' ? <ImprovePage /> : page === 'skills' || page === 'agents' ? <KitFiles key={page} kind={page} id={id} /> : page === 'plugins' ? <Plugins /> : page === 'connectors' ? <Connectors /> : page === 'memory' ? <MemoryPage /> : page === 'app' ? <About /> : page === 'discord' ? <DiscordPage /> : page === 'people' ? <PeoplePage /> : page === 'p' ? <PeerPage key={id} at={id} /> : page === 'connections' ? <Connections statuses={statuses} /> : <Home key={id} statuses={statuses} under={id} rows={rows} onShown={setShown} />}
       </div>
     </div>
   );

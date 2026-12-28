@@ -475,3 +475,4 @@ button.shot { cursor: zoom-in; } .shot:active:not(:disabled) { transform: none; 
 .composer small.tools { padding: 8px; overflow-wrap: anywhere; }
 .pop .seen-by ul { max-height: none; overflow: visible; } .folk .what b, .team > summary, .status.long, .composer textarea { overflow-wrap: anywhere; } .status.long { white-space: normal; min-width: 0; }
 .decide .row button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.todo { display: grid; gap: 8px; padding-inline-start: 24px; max-width: 44rem; } ol.todo { list-style: decimal; } ul.todo { list-style: disc; } .todo li::marker { color: var(--soft); } .entry > p > small, .entry > small { overflow-wrap: anywhere; }

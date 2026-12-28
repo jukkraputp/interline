@@ -67,6 +67,7 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Set { mode: Mode }
 #[derive(Deserialize)] struct Fresh { #[serde(default)] fresh: bool }
 #[derive(Deserialize)] struct Pin { on: bool }
+#[derive(Deserialize)] struct Token { #[serde(default)] token: String }
 #[derive(Deserialize)] struct Order { list: Where, ids: Vec<String> }
 #[derive(Deserialize, PartialEq)] #[serde(rename_all = "lowercase")] enum Where { Pins, Order }
 #[derive(Deserialize)] struct Look { #[serde(default)] all: bool }
@@ -96,7 +97,7 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct With { with: Vec<Grant> }
 #[derive(Deserialize)] struct Mail { id: String, text: String }
 
-pub struct All { pub people: Arc<People>, pub errands: Arc<Errands>, pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes>, pub hosts: Arc<Hosts>, pub updates: Arc<Updates>, pub limits: Arc<Limits>, pub improve: Arc<Improve> }
+pub struct All { pub discord: Arc<crate::discord::Discord>, pub people: Arc<People>, pub errands: Arc<Errands>, pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes>, pub hosts: Arc<Hosts>, pub updates: Arc<Updates>, pub limits: Arc<Limits>, pub improve: Arc<Improve> }
 
 pub fn router(all: Arc<All>, port: u16) -> Router {
     Router::new()
@@ -174,6 +175,11 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         // A session run from here by its id in Interline, one open elsewhere by its CLI's.
         .route("/api/said/{id}", delete(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.unsay(&id); done() }))
         .route("/api/order", put(|State(e): App, b: Bytes| async move { let o = body::<Order>(&b)?; e.bridge.repin(|m| m.arrange(o.list == Where::Pins, &o.ids)); done() }))
+        .route("/api/discord", put(|State(e): App, b: Bytes| async move { e.discord.connect(&body::<Token>(&b)?.token).await?; done() }).delete(|State(e): App| async move { e.discord.forget()?; done() }))
+        .route("/api/discord/profile", put(|State(e): App, b: Bytes| async move { e.discord.set_profile(body::<On>(&b)?.on)?; done() }))
+        .route("/api/discord/channel/{id}", put(|State(e): App, Seg(id): Seg<String>| async move { e.discord.set_channel(&id).await?; done() }))
+        .route("/api/discord/people/{id}", delete(|State(e): App, Seg(id): Seg<String>| async move { e.discord.trust(&id, None)?; done() }))
+        .route("/api/discord/threads/{id}", put(|State(e): App, Seg(id): Seg<String>| async move { e.discord.put(&id, false).await?; done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.discord.take_out(&id).await?; done() }))
         .route("/api/later/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.hold(&id, body::<Pin>(&b)?.on).await; done() }))
         .route("/api/pins/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.pin(&id, body::<Pin>(&b)?.on); done() }))
         .route("/api/sessions/{id}", get(|State(e): App, Seg(id): Seg<String>| async move {
@@ -331,7 +337,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
 
 async fn state(State(e): App) -> Reply {
     let mut v = serde_json::to_value(library::load(None))?;
-    let more = json!({ "home": *HOME, "userHome": user_home(), "editors": named::editors(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "people": e.people.view(), "habits": crate::habits::all(), "pins": e.bridge.pins(), "order": e.bridge.order(), "later": e.bridge.later(), "hooks": accounts::load()?.iter().filter(|a| crate::heed::installed(a)).map(|a| a.id.clone()).collect::<Vec<_>>(), "said": e.bridge.unread(), "limits": e.limits.all(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "windows": cfg!(windows), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::running(), "made": app::made() } });
+    let more = json!({ "home": *HOME, "userHome": user_home(), "editors": named::editors(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "people": e.people.view(), "discord": e.discord.view(), "habits": crate::habits::all(), "pins": e.bridge.pins(), "order": e.bridge.order(), "later": e.bridge.later(), "hooks": accounts::load()?.iter().filter(|a| crate::heed::installed(a)).map(|a| a.id.clone()).collect::<Vec<_>>(), "said": e.bridge.unread(), "limits": e.limits.all(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "windows": cfg!(windows), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::running(), "made": app::made() } });
     if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
     Ok(Json(v))
 }
