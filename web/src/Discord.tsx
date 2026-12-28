@@ -12,6 +12,7 @@ export function DiscordPage() {
   const place = d.places.find((p) => p.id === d.channel), servers = [...new Map(d.places.map((p) => [p.guild, p.server]))], server = place?.guild ?? '';
   // Discord calls the role that everybody has by the id of the server.
   const role = (x: { id: string; name: string }) => (x.id === server ? tr('Everyone in the channel', 'ทุกคนใน channel') : x.name), more = d.roles.filter((x) => !d.open.some((y) => y.id === x.id)).sort((a, b) => Number(b.id === server) - Number(a.id === server));
+  const allowed = [...d.open.map((p) => ({ p, kind: 'roles', name: p.id === server ? role(p) : `@${p.name}` })), ...d.trusted.map((p) => ({ p, kind: 'people', name: p.name }))];
   const ask = <form className="row bottom" onSubmit={(e) => { e.preventDefault(); void connect(); }}><Field label={tr('Bot token, kept only on this computer', 'Token ของบอท เก็บในเครื่องนี้เท่านั้น')}><input type="password" autoComplete="off" spellCheck={false} value={token} onChange={(e) => setToken(e.target.value)} /></Field><Action className="primary" disabled={!token.trim()} run={connect}>{tr('Connect', 'เชื่อมต่อ')}</Action></form>;
   return <main className="page">
     <h1>Discord</h1>
@@ -50,14 +51,15 @@ export function DiscordPage() {
       </ul>
     </section>}
     {d.channel && <section className="entry">
-      <div><h2>{tr('Who can write without asking', 'ใครส่งข้อความได้เลยโดยไม่ต้องขอ')}</h2><p className="muted">{tr('Their messages go straight into the session. You are still asked before the agent changes anything or runs a command for them. All of it uses your quota', 'ข้อความของเขาเข้า session ทันที แต่ก่อน agent จะแก้ไฟล์หรือรันคำสั่งจากข้อความนั้น คุณยังต้องอนุญาต ทั้งหมดใช้โควตาของคุณ')}</p></div>
-      {d.trusted.length + d.open.length > 0 && <ul className="folk">
-        {d.open.map((p) => <li key={p.id} className="row grow"><div className="what"><b>{role(p)}</b><small>{p.id === server ? '' : 'Role'}</small></div><Action className="quiet" run={() => api('DELETE', `discord/roles/${p.id}`, {}).catch(fail)}><X aria-hidden="true" />{tr('Ask me again', 'ให้ถามก่อน')}</Action></li>)}
-        {d.trusted.map((p) => <li key={p.id} className="row grow"><div className="what"><b>{p.name}</b></div><Action className="quiet" run={() => api('DELETE', `discord/people/${p.id}`, {}).catch(fail)}><X aria-hidden="true" />{tr('Ask me again', 'ให้ถามก่อน')}</Action></li>)}
+      <div><h2>{tr('Who can write without asking', 'ใครส่งข้อความได้เลยโดยไม่ต้องขอ')}</h2><p className="muted">{tr('Their messages go straight into the session and use your quota. Requests for permission are only ever yours to answer', 'ข้อความของเขาเข้า session ทันทีและใช้โควตาของคุณ ส่วนคำขออนุญาตมีแค่คุณที่ตอบได้')}</p></div>
+      {allowed.length > 0 && <ul className="folk levels">{allowed.map(({ p, kind, name }) => <li key={p.id} className="row grow"><div className="what"><b>{name}</b></div>
+        <select aria-label={tr(`What ${name} may do`, `${name} ทำได้แค่ไหน`)} value={p.full ? 'own' : 'ask'} onChange={(e) => void api('PUT', `discord/people/${p.id}`, { on: e.target.value === 'own' }).catch(fail)}><option value="ask">{tr('Ask me first', 'ถามฉันก่อนแก้')}</option><option value="own">{tr('Same as my orders', 'เหมือนฉันสั่งเอง')}</option></select>
+        <button type="button" className="quiet icon" title={tr(`Take ${name} off the list`, `เอา ${name} ออก`)} aria-label={tr(`Take ${name} off the list`, `เอา ${name} ออก`)} onClick={() => void api('DELETE', `discord/${kind}/${p.id}`, {}).catch(fail)}><X aria-hidden="true" /></button></li>)}</ul>}
+      {allowed.length > 0 && <ul className="todo">
+        <li><b>{tr('Ask me first', 'ถามฉันก่อนแก้')}</b> {tr('The agent asks you before it changes a file or runs a command for them. In sessions of other apps you let each message in first', 'agent ถามคุณก่อนแก้ไฟล์หรือรันคำสั่งจากข้อความของเขา ส่วน session ในแอพอื่น คุณกดรับทีละข้อความก่อน')}</li>
+        <li><b>{tr('Same as my orders', 'เหมือนฉันสั่งเอง')}</b> {tr('The session\'s own mode decides, in every app. In auto it changes files and runs commands on this computer without asking you, so give this only to people you would hand the keyboard to', 'ขึ้นกับโหมดของ session นั้นในทุกแอพ ถ้าเป็นโหมด auto จะแก้ไฟล์และรันคำสั่งในเครื่องนี้โดยไม่ถามคุณ ให้เฉพาะคนที่คุณยอมให้นั่งใช้เครื่องคุณได้')}</li>
       </ul>}
       <Field label={tr('Add a role', 'เพิ่มเป็น role')} hint={<>{tr('For one person, type ', 'ถ้าเพิ่มทีละคน พิมพ์ ')}<code>/interline allow</code>{tr(' in Discord', ' ใน Discord')}</>}><select value="" disabled={!more.length} onChange={(e) => void api('PUT', `discord/roles/${e.target.value}`, {}).catch(fail)}><option value="" disabled>{more.length ? tr('Pick a role', 'เลือก role') : tr('No other role in this server', 'ไม่มี role อื่นใน server นี้')}</option>{more.map((x) => <option key={x.id} value={x.id}>{role(x)}</option>)}</select></Field>
-      <label className="check"><input type="checkbox" checked={d.outside} onChange={(e) => void api('PUT', 'discord/outside', { on: e.target.checked }).catch(fail)} /><span>{tr('Also into sessions that are open in other apps', 'รวม session ที่เปิดในแอพอื่นด้วย')}</span></label>
-      <small>{tr('Interline cannot hold those back. One in auto mode does what they write without asking you', 'Interline คุมสิทธิ์ session พวกนั้นไม่ได้ ถ้าอยู่ในโหมด auto มันจะทำตามข้อความของเขาโดยไม่ถามคุณ')}</small>
     </section>}
     <section className="entry">
       <div><h2>{tr('On your profile', 'บนโปรไฟล์ของคุณ')}</h2><p className="muted">{tr('While your agents work, Discord shows Interline under your name: which CLIs, how many sessions, for how long, and a button to its page on GitHub. Names of sessions and folders are never shown', 'ระหว่างที่ agent ทำงาน Discord จะแสดง Interline ใต้ชื่อคุณ: ใช้ CLI ไหน กี่ session นานเท่าไร พร้อมปุ่มไปหน้า GitHub ชื่อ session และโฟลเดอร์ไม่ถูกแสดง')}</p></div>

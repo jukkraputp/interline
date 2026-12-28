@@ -248,13 +248,15 @@ impl Bridge {
         let t = Target { cap, late: true, ..self.target(to).await.ok_or_else(|| user("That session is closed."))? };
         if t.out && cap.is_some() { return Err(user("That session does not run in Interline, so it cannot be held back.")); }
         let id = new_id();
+        // Someone in the Discord channel gets in unread and without a limit only where the owner has said that they may give orders.
+        let lead = !read && cap.is_none() && person.starts_with(crate::discord::FROM);
         let post = Post { by: format!("person:{person}"), native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: false, told: true, read_at: None, back_at: None, who: Some(name.into()) };
         let ask = Ask { id: id.clone(), from: t.account.clone(), run: None, step: None, agent: t.agent, account: t.account.clone(), role: None, model: None, access: Access::Read, folder: t.folder.clone(),
             task: clip(text.trim(), 4000), status: AskStatus::Queued, activity: String::new(), output: String::new(), session: None, to: Some(t.id.clone()), post: Some(post), branch: None, changed: String::new(), blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None };
         { let mut all = self.asks.lock().unwrap(); all.push_front(ask); all.truncate(KEPT); }
         self.change(&id, |_| {});
         self.keep();
-        self.clone().carry(id.clone(), t, crate::people::letter(&id, name, agent.is_some(), read, text))?;
+        self.clone().carry(id.clone(), t, crate::people::letter(&id, name, agent.is_some(), read, lead, text))?;
         Ok(id)
     }
     /// The conversation of a session that is open elsewhere, from its record.

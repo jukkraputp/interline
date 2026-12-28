@@ -325,7 +325,14 @@ A bot of your own can bring sessions into a channel: one thread for each. It con
 
 What you write in a thread goes to the session as your own words, with what you attach. When an agent wants something, the bot calls you and shows buttons that only you can use. "You" is the Discord account that made the bot, so protect that account: it can start work on this computer. For a session that is open in another app, permission requests are still answered in that app.
 
-What others write waits until you let it in, there or on Interline's page. To let someone's in without asking, type `/interline allow` and pick a person or a role, or add a role under Settings, Discord. `/interline disallow` takes it back. The session then still asks you before it changes anything or runs a command for them. That holds for sessions that run in Interline. In those of other apps you are asked first even then, unless you switch that on under Settings, Discord: Interline cannot hold them back, so one in auto mode does what is written without asking. The thread shows what was said and how many steps were taken, and requests show the command or change they are about. What looks like a key or token is left out, as far as it can be told.
+What others write waits until you let it in, there or on Interline's page. To let someone's in without asking, type `/interline allow` and pick a person or a role, or add a role under Settings, Discord. `/interline disallow` takes it back. For each of them you set how far that goes, with `how` in the command or on that page:
+
+- **Ask me first**, the default. The session asks you before it changes anything or runs a command for them, whatever mode it is in. Interline cannot hold back sessions of other apps, so there you still let each message in first.
+- **Same as my orders.** The session's own mode decides, as it does for you, also in other apps. In auto it changes files and runs commands on your computer without asking you. Whoever can use that Discord account or gets that role can do so, which makes it something for people you would hand the keyboard to.
+
+What is set for a person counts before their roles, and a role before everyone. With several roles the stricter one decides. When a session asks for permission, only you can answer, for either of the two.
+
+The thread shows what was said and how many steps were taken, and requests show the command or change they are about. What looks like a key or token is left out, as far as it can be told.
 
 **On your profile.** On the same page you can have Discord show Interline under your name while your agents work: the CLIs, how many sessions, for how long, and a button to this page. It never shows names of sessions or folders. This needs the Discord app on this computer, and is off until you turn it on.
 

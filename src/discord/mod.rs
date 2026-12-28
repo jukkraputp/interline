@@ -16,7 +16,7 @@ use crate::types::*;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -41,9 +41,23 @@ struct Conf {
     auto: BTreeMap<String, String>,
     /// The same for everyone with a role in the server. The one that has the server's own id is everybody's.
     roles: BTreeMap<String, String>,
-    /** They get into sessions of other apps as well, where nothing holds the agent back. */ outside: bool,
+    /// Those of both whose words count like the owner's own: the session's mode decides what it does with them, wherever it runs.
+    full: BTreeSet<String>,
     /// By session: its thread, and up to when that has the conversation of one that runs elsewhere.
     rooms: BTreeMap<String, Link>,
+}
+impl Conf {
+    fn level(&mut self, id: &str, full: bool) { if full { self.full.insert(id.into()); } else { self.full.remove(id); } }
+    /// How the writer of a message gets in: not without asking, held back, or like the owner. What is set for the person counts
+    /// before their roles, and those before everybody. Of several roles the stricter one decides.
+    fn lets_in(&self, d: &Value) -> Option<bool> {
+        let full = |id: &str| self.full.contains(id);
+        let who = d["author"]["id"].as_str().unwrap_or_default();
+        if self.auto.contains_key(who) { return Some(full(who)); }
+        let roles: Vec<&str> = d["member"]["roles"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|r| self.roles.contains_key(*r)).collect();
+        if !roles.is_empty() { return Some(roles.into_iter().all(full)); }
+        self.roles.contains_key(&self.guild).then(|| full(&self.guild))
+    }
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Link { thread: String, #[serde(default)] at: u64 }
@@ -117,8 +131,8 @@ impl Discord {
         json!({ "on": !c.token.is_empty(), "up": l.up, "ready": l.ready, "error": l.error, "bot": c.bot, "owner": c.owner.name, "places": l.places, "channel": c.channel,
             "profile": { "on": c.profile, "can": !app_of(&c).is_empty(), "shown": matches!(l.sign, Some(Ok(true))), "away": matches!(l.sign, Some(Ok(false))), "error": match &l.sign { Some(Err(e)) => e.as_str(), _ => "" } },
             "invite": if c.app.is_empty() { String::new() } else { format!("https://discord.com/oauth2/authorize?client_id={}&scope=bot+applications.commands&permissions={may}", c.app) },
-            "trusted": c.auto.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>(), "outside": c.outside,
-            "roles": l.roles.get(&c.guild).cloned().unwrap_or_default(), "open": c.roles.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>(),
+            "trusted": c.auto.iter().map(|(id, name)| json!({ "id": id, "name": name, "full": c.full.contains(id) })).collect::<Vec<_>>(),
+            "roles": l.roles.get(&c.guild).cloned().unwrap_or_default(), "open": c.roles.iter().map(|(id, name)| json!({ "id": id, "name": name, "full": c.full.contains(id) })).collect::<Vec<_>>(),
             "threads": c.rooms.iter().map(|(s, l)| (s.clone(), json!(format!("https://discord.com/channels/{}/{}", c.guild, l.thread)))).collect::<serde_json::Map<_, _>>() })
     }
 
@@ -176,28 +190,30 @@ impl Discord {
         let p = self.line.lock().unwrap().places.iter().find(|p| p.id == id).cloned().ok_or_else(|| user(tr("The bot does not see this channel", "บอทมองไม่เห็น channel นี้")))?;
         let c = self.conf();
         call(&c.token, "POST", &format!("/channels/{id}/messages"), Some(&json!({ "allowed_mentions": { "parse": [] }, "content": say!("Interline of {} is connected to this channel. Sessions that are put here get a thread each. Everyone can read along, and what others write goes in once {} lets it in.", "Interline ของ {} ต่อกับ channel นี้แล้ว แต่ละ session ที่ส่งมาจะมี thread ของตัวเอง ทุกคนอ่านได้ ส่วนข้อความของคนอื่นจะเข้า session เมื่อ {} กดรับ", bare(&c.owner.name), bare(&c.owner.name)) }))).await.map_err(|e| wire::plain(&e))?;
-        self.edit(|c| { if c.guild != p.guild { c.roles.clear(); }
+        self.edit(|c| { if c.guild != p.guild { let old = std::mem::take(&mut c.roles); c.full.retain(|i| !old.contains_key(i)); }
             if c.channel != p.id { c.rooms.clear(); }
             (c.guild, c.channel) = (p.guild.clone(), p.id.clone()); })?;
         self.rooms.lock().unwrap().retain(|s, _| self.conf.lock().unwrap().rooms.contains_key(s));
         self.commands().await;
         Ok(())
     }
-    /// Whether messages of someone go in without asking.
-    pub fn trust(&self, id: &str, name: Option<&str>) -> Result<()> { self.edit(|c| match name { Some(n) => { c.auto.insert(id.into(), n.into()); } None => { c.auto.remove(id); } }) }
+    /// Whether messages of someone go in without asking, and with `full`, count like the owner's own.
+    pub fn trust(&self, id: &str, name: Option<&str>, full: bool) -> Result<()> {
+        self.edit(|c| { match name { Some(n) => { c.auto.insert(id.into(), n.into()); } None => { c.auto.remove(id); } } c.level(id, name.is_some() && full); })
+    }
     /// The same for a role of the server, or for everybody in it.
-    pub fn trust_role(&self, id: &str, on: bool) -> Result<()> {
+    pub fn trust_role(&self, id: &str, on: bool, full: bool) -> Result<()> {
         let c = self.conf();
-        if !on { return self.edit(|c| { c.roles.remove(id); }); }
+        if !on { return self.edit(|c| { c.roles.remove(id); c.level(id, false); }); }
         let all = self.line.lock().unwrap().roles.get(&c.guild).cloned().unwrap_or_default();
         let role = all.into_iter().find(|x| x.id == id).ok_or_else(|| user(tr("This role is not in the server", "ไม่มี role นี้ใน server")))?;
-        self.edit(|c| { c.roles.insert(role.id, role.name); })
+        self.edit(|c| { c.level(&role.id, full); c.roles.insert(role.id, role.name); })
     }
-    pub fn set_outside(&self, on: bool) -> Result<()> { self.edit(|c| c.outside = on) }
-    fn lets_in(&self, d: &Value) -> bool {
+    /// Changes how far the words of someone go who is let in already.
+    pub fn set_level(&self, id: &str, full: bool) -> Result<()> {
         let c = self.conf();
-        let has = |id: &str| c.roles.contains_key(id);
-        c.auto.contains_key(d["author"]["id"].as_str().unwrap_or_default()) || has(&c.guild) || d["member"]["roles"].as_array().into_iter().flatten().filter_map(Value::as_str).any(has)
+        if !c.auto.contains_key(id) && !c.roles.contains_key(id) { return Err(user(tr("They are not on the list", "ไม่มีในรายการแล้ว"))); }
+        self.edit(|c| c.level(id, full))
     }
 
     fn face(&self, session: &str) -> Option<Face> {
@@ -311,7 +327,7 @@ impl Discord {
                 let (r, guild) = (&d["role"], s(&d["guild_id"]));
                 let id = Some(s(&d["role_id"])).filter(|i| !i.is_empty()).unwrap_or_else(|| s(&r["id"]));
                 { let mut l = self.line.lock().unwrap(); let all = l.roles.entry(guild).or_default(); all.retain(|x| x.id != id); if t != "GUILD_ROLE_DELETE" && r["managed"] != true { all.push(Who { id: id.clone(), name: s(&r["name"]) }); } }
-                if t == "GUILD_ROLE_DELETE" && self.conf().roles.contains_key(&id) { let _ = self.trust_role(&id, false); }
+                if t == "GUILD_ROLE_DELETE" && self.conf().roles.contains_key(&id) { let _ = self.trust_role(&id, false, false); }
                 self.push();
             }
             "MESSAGE_CREATE" => { tokio::spawn(async move { me.heard(d).await; }); }
@@ -332,7 +348,10 @@ impl Discord {
             { "type": 1, "name": "add", "description": tr("Show a session here that is open already", "เอา session ที่เปิดอยู่มาแสดงที่นี่"), "options": [
                 { "type": 3, "name": "agent", "description": tr("Whose session it is", "session ของตัวไหน"), "required": true, "choices": agents },
                 { "type": 3, "name": "session", "description": tr("Pick one from the list", "เลือกจากรายการ"), "required": true, "autocomplete": true }] },
-            { "type": 1, "name": "allow", "description": tr("Let someone write to sessions without asking you", "ให้คนนี้ส่งข้อความเข้า session ได้เลยโดยไม่ต้องขอ"), "options": [{ "type": 9, "name": "who", "description": tr("A person or a role", "คนหรือ role"), "required": true }] },
+            { "type": 1, "name": "allow", "description": tr("Let someone write to sessions without asking you", "ให้คนนี้ส่งข้อความเข้า session ได้เลยโดยไม่ต้องขอ"), "options": [
+                { "type": 9, "name": "who", "description": tr("A person or a role", "คนหรือ role"), "required": true },
+                { "type": 3, "name": "how", "description": tr("You are asked before changes and commands when left out", "ไม่ใส่คือถามคุณก่อนแก้ไฟล์หรือรันคำสั่ง"), "choices": [
+                    { "name": tr("Ask me first, before changes and commands", "ถามฉันก่อนแก้ไฟล์หรือรันคำสั่ง"), "value": "ask" }, { "name": tr("Same as my own orders", "ทำได้เหมือนฉันสั่งเอง"), "value": "own" }] }] },
             { "type": 1, "name": "disallow", "description": tr("Ask you again before their messages go in", "กลับไปถามคุณก่อนรับข้อความของคนนี้"), "options": [{ "type": 9, "name": "who", "description": tr("A person or a role", "คนหรือ role"), "required": true }] },
             { "type": 1, "name": "stop", "description": tr("Stop what the session of this thread is doing", "หยุดงานของ session ใน thread นี้") }] }]);
         if let Err(e) = call(&c.token, "PUT", &format!("/applications/{}/guilds/{}/commands", c.app, c.guild), Some(&all)).await { eprintln!("discord: {e:#}"); }
@@ -350,7 +369,7 @@ impl Discord {
         if text.is_empty() && files.is_empty() { return; }
         let r = if who == c.owner.id { self.mine(session, &text, &files).await } else {
             let name = tidy(d["member"]["nick"].as_str().or(d["author"]["global_name"].as_str()).or(d["author"]["username"].as_str()).unwrap_or("?"));
-            self.theirs(session, thread, msg, (who, &name), &text, (!files.is_empty(), self.lets_in(&d))).await
+            self.theirs(session, thread, msg, (who, &name), &text, (!files.is_empty(), c.lets_in(&d))).await
         };
         if let Err(e) = r { let _ = self.post(thread, &format!("{e:#}"), Some(json!({ "message_reference": { "message_id": msg, "fail_if_not_exists": false } }))).await; }
     }
@@ -374,9 +393,9 @@ impl Discord {
     }
     fn echo(&self, session: &str, text: &str) { if let Some(r) = self.rooms.lock().unwrap().get_mut(session) { r.echo.push(text.trim().into()); if r.echo.len() > 50 { r.echo.remove(0); } } }
     /// The words of someone else. They wait for the person, unless that was settled for this one before.
-    async fn theirs(self: &Arc<Self>, session: &str, thread: &str, msg: &str, (id, name): (&str, &str), text: &str, (files, auto): (bool, bool)) -> Result<()> {
+    async fn theirs(self: &Arc<Self>, session: &str, thread: &str, msg: &str, (id, name): (&str, &str), text: &str, (files, auto): (bool, Option<bool>)) -> Result<()> {
         if text.is_empty() { return Err(user(tr("Only text can be passed on. Files of others stay here", "ส่งต่อได้เฉพาะข้อความ ไฟล์ของคนอื่นไม่ถูกส่งเข้า session"))); }
-        let (note, waits) = self.people.from_channel(&format!("{FROM}{id}"), &say!("{name} on Discord", "{name} ใน Discord"), session, text, auto, self.conf().outside)?;
+        let (note, waits) = self.people.from_channel(&format!("{FROM}{id}"), &say!("{name} on Discord", "{name} ใน Discord"), session, text, auto)?;
         self.echo(session, text);
         if !waits { return Ok(()); }
         let (key, owner) = (new_id(), self.conf().owner.id);
@@ -410,7 +429,7 @@ impl Discord {
                             None => whisper(tr("Use this in the thread of a session", "ใช้คำสั่งนี้ใน thread ของ session")),
                             Some((s, _)) => match self.hosts.stop(s) { Ok(()) => json!({ "type": 4, "data": { "content": tr("Stopping", "กำลังหยุด") } }), Err(_) => whisper(tr("A session that is open in another app is stopped there", "session ที่เปิดในแอพอื่นต้องหยุดในแอพนั้น")) },
                         },
-                        Some(what @ ("allow" | "disallow")) => self.allow(&d, &arg("who"), what == "allow"),
+                        Some(what @ ("allow" | "disallow")) => self.allow(&d, &arg("who"), what == "allow", arg("how") == "own"),
                         what => {
                             // Starting takes longer than Discord waits.
                             let _ = call("", "POST", &format!("/interactions/{id}/{token}/callback"), Some(&json!({ "type": 5, "data": { "flags": QUIET } }))).await;
@@ -444,19 +463,20 @@ impl Discord {
         all
     }
     /// `/interline allow` and its opposite. Discord sends along who was meant.
-    fn allow(&self, d: &Value, id: &str, on: bool) -> Value {
-        let (c, all) = (self.conf(), &d["data"]["resolved"]);
-        if id == c.owner.id { return whisper(tr("Your own messages always go in", "ข้อความของคุณเข้าได้เสมออยู่แล้ว")); }
-        let (r, name) = if let Some(n) = all["roles"][id]["name"].as_str() { (self.trust_role(id, on), n.to_string()) } else {
+    fn allow(&self, d: &Value, id: &str, on: bool, full: bool) -> Value {
+        let all = &d["data"]["resolved"];
+        if id == self.conf().owner.id { return whisper(tr("Your own messages always go in", "ข้อความของคุณเข้าได้เสมออยู่แล้ว")); }
+        let (r, name) = if let Some(n) = all["roles"][id]["name"].as_str() { (self.trust_role(id, on, full), n.to_string()) } else {
             let u = &all["users"][id];
             if u["bot"] == true { return whisper(tr("Messages of bots never go in", "ข้อความของบอทไม่ถูกส่งเข้า session")); }
             let Some(n) = all["members"][id]["nick"].as_str().or(u["global_name"].as_str()).or(u["username"].as_str()) else { return whisper(tr("Pick someone from the list", "เลือกคนจากรายการ")) };
-            (self.trust(id, on.then_some(&tidy(n))), n.to_string())
+            (self.trust(id, on.then_some(&tidy(n)), full), n.to_string())
         };
         let name = bare(&tidy(&name));
         whisper(&match r {
             Err(e) => format!("{e:#}"),
-            Ok(()) if on => say!("Messages of {name} now go in without asking. What the agent wants to do with them still needs your yes", "ข้อความของ {name} เข้า session ได้เลยแล้ว ส่วนสิ่งที่ agent จะทำจากข้อความนั้นยังต้องให้คุณอนุญาต") + if c.outside { tr(". In sessions of other apps their own mode decides", " ส่วนในแอพอื่นขึ้นกับโหมดของ session นั้น") } else { tr(". In sessions of other apps you are still asked first", " ส่วน session ที่เปิดในแอพอื่นยังถามคุณก่อน") },
+            Ok(()) if on && full => say!("{name} can now give orders like you. A session in auto mode changes files and runs commands on your computer for them without asking you. When a session does ask, only you can answer", "{name} สั่งงานได้เหมือนคุณแล้ว session ที่อยู่ในโหมด auto จะแก้ไฟล์และรันคำสั่งในเครื่องคุณให้โดยไม่ถามคุณ ถ้า session ขออนุญาต มีแค่คุณที่ตอบได้"),
+            Ok(()) if on => say!("Messages of {name} now go in without asking. You are still asked before the agent changes anything or runs a command for them. In sessions of other apps you are asked first", "ข้อความของ {name} เข้า session ได้เลยแล้ว ก่อน agent จะแก้ไฟล์หรือรันคำสั่งจากข้อความนั้นยังถามคุณ ส่วน session ที่เปิดในแอพอื่นยังต้องกดรับก่อน"),
             Ok(()) => say!("You are asked before messages of {name} go in", "จะถามคุณก่อนรับข้อความของ {name}"),
         })
     }
