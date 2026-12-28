@@ -1,7 +1,7 @@
 /** Other people: who they are, what each may see of a session here, and what they wrote. */
-import { Check, Copy, Plus, UserPlus, Users, X } from 'lucide-react';
+import { Check, ChevronDown, Copy, Plus, Share2, UserPlus, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import type { Friend, Grant, Note, People, Rights, Team } from './types.ts';
+import type { Friend, Grant, Note, Out, People, Rights, Team } from './types.ts';
 import { api, useApp } from './api.ts';
 import { Action, Field, Linked, Popover, ago } from './bits.tsx';
 import { clock } from './turn.ts';
@@ -38,11 +38,9 @@ export function Share({ id, native, out }: { id: string; /** Its id in its own C
   const key = p.shares[id] || !native || !p.shares[native] ? id : native, with_ = p.shares[key] ?? [];
   const put = (all: Grant[]) => api('PUT', `shares/${key}`, { with: all }).catch(fail);
   const team = (to: string) => p.teams.find((t) => `t:${t.id}` === to), name = (to: string) => team(to)?.name ?? p.people.find((f) => `p:${f.id}` === to)?.name ?? tr('Someone', 'ใครบางคน');
-  const rest: [string, string][] = [...p.teams.map((t): [string, string] => [`t:${t.id}`, t.name]), ...p.people.filter((f) => f.joining === null).map((f): [string, string] => [`p:${f.id}`, f.name])].filter(([to]) => !with_.some((g) => g.to === to));
-  // What another person put in their team is a start, but never lets anyone in unseen.
-  const first = (to: string): Rights => { const t = team(to); return t ? { ...t.rights, until: null, receive: t.mine ? t.rights.receive : 'ask' } : USUAL; };
+  const rest = everyone(p).filter(([to]) => !with_.some((g) => g.to === to));
   if (!p.on) return null;
-  return <Popover label={tr('Share', 'แชร์')} title={tr('Share with people', 'แชร์ให้คนอื่น')} end button={<><Users aria-hidden="true" /><span className={with_.length ? 'count' : 'button-text'}>{with_.length ? <><span className="button-text">{tr('Shared ', 'แชร์ ')}</span>{with_.length}</> : tr('Share', 'แชร์')}</span></>}>{() => <>
+  return <Popover label={tr('Share', 'แชร์')} title={tr('Share with people', 'แชร์ให้คนอื่น')} end button={<><Share2 aria-hidden="true" /><span className={with_.length ? 'count' : 'button-text'}>{with_.length ? <><span className="button-text">{tr('Shared ', 'แชร์ ')}</span>{with_.length}</> : tr('Share', 'แชร์')}</span></>}>{() => <>
     <section className="seen-by">
       <h3>{tr('Who sees this session', 'ใครเห็น session นี้')}</h3>
       {!with_.length && <small>{tr('Only you', 'เฉพาะคุณ')}</small>}
@@ -52,7 +50,7 @@ export function Share({ id, native, out }: { id: string; /** Its id in its own C
       </li>)}</ul>
     </section>
     <section>
-      {rest.length ? <><h3>{tr('Share with', 'แชร์เพิ่ม')}</h3>{rest.map(([to, t]) => <button key={to} type="button" className="quiet item" onClick={() => { setOpen(to); void put([...with_, { to, rights: first(to), known: [] }]); }}><Plus aria-hidden="true" /><span>{t}{to.startsWith('t:') && <> <small>{tr('team', 'ทีม')}</small></>}</span></button>)}</> : !with_.length && <small>{tr('Nobody to share with yet. ', 'ยังไม่มีใครให้แชร์ ')}<a href="#/people">{tr('Add people', 'เพิ่มคน')}</a></small>}
+      {rest.length ? <><h3>{tr('Share with', 'แชร์เพิ่ม')}</h3>{rest.map(([to, t, rights]) => <button key={to} type="button" className="quiet item" onClick={() => { setOpen(to); void put([...with_, { to, rights, known: [] }]); }}><Plus aria-hidden="true" /><span>{t}{to.startsWith('t:') && <> <small>{tr('team', 'ทีม')}</small></>}</span></button>)}</> : !with_.length && <small>{tr('Nobody to share with yet. ', 'ยังไม่มีใครให้แชร์ ')}<a href="#/people">{tr('Add people', 'เพิ่มคน')}</a></small>}
     </section>
   </>}</Popover>;
 }
@@ -67,12 +65,46 @@ export function Incoming({ ids }: { ids: (string | null)[] }) {
 function Knocking({ n, more, say }: { n: Note; more: number; say: (body: object) => Promise<unknown> }) {
   const [no, setNo] = useState<string | null>(null);
   return <section className="decide" aria-label={tr(`Message from ${n.name}`, `ข้อความจาก ${n.name}`)}>
-    <h2>{tr(`${n.name} wrote to this session`, `${n.name} ส่งข้อความถึง session นี้`)}{more > 0 && <em>{tr(`, ${more} more waiting`, ` และอีก ${more} ข้อความรออยู่`)}</em>}</h2>
+    <h2>{n.agent ? tr(`${n.name}'s ${n.agent} wrote to this session`, `${n.agent} ของ ${n.name} ส่งข้อความถึง session นี้`) : tr(`${n.name} wrote to this session`, `${n.name} ส่งข้อความถึง session นี้`)}{more > 0 && <em>{tr(`, ${more} more waiting`, ` และอีก ${more} ข้อความรออยู่`)}</em>}</h2>
     <div className="box pre"><Linked text={n.text} /></div>
     <small>{ago(n.at)}{tr('. The session gets it as a request from another person, and the answer goes back to them', ' session จะเห็นว่าเป็นคำขอจากคนอื่น แล้วส่งคำตอบกลับไปให้เขา')}</small>
     {no !== null ? <form className="row grow" onSubmit={(e) => { e.preventDefault(); void say({ yes: false, note: no }); }}><input autoFocus aria-label={tr('Why not', 'เหตุผล')} placeholder={tr('Why not, if you want to say', 'เหตุผล ถ้าอยากบอก')} value={no} maxLength={500} onChange={(e) => setNo(e.target.value)} /><button className="danger">{tr('Do not let in', 'ไม่รับ')}</button><button type="button" className="quiet" onClick={() => setNo(null)}>{tr('Back', 'กลับ')}</button></form>
       : <div className="row"><Action className="primary" run={() => say({ yes: true })}>{tr('Let in', 'รับ')}</Action><Action run={() => say({ yes: true, always: true })}>{tr(`Always from ${n.name}`, `รับจาก ${n.name} ทุกครั้ง`)}</Action><button type="button" onClick={() => setNo('')}>{tr('Do not let in', 'ไม่รับ')}</button></div>}
   </section>;
+}
+
+/** What an agent here wants to say to a session of someone else. Nothing leaves before the person has seen it, unless they said so. */
+export function Outgoing({ ids }: { ids: (string | null)[] | null }) {
+  const { state } = useApp(), known = [...state.talks.flatMap((t) => [t.id, t.native]), ...state.sessions.map((s) => s.id)];
+  const all = state.people.outbox.filter((o) => (ids ? ids.includes(o.by) : !known.includes(o.by)));
+  return all[0] ? <Leaving key={all[0].id} o={all[0]} more={all.length - 1} /> : null;
+}
+function Leaving({ o, more }: { o: Out; more: number }) {
+  const { fail } = useApp(), say = (body: object) => api('POST', `outbox/${o.id}`, body).catch(fail);
+  return <section className="decide" aria-label={tr(`Message to ${o.name}`, `ข้อความถึง ${o.name}`)}>
+    <h2>{tr(`${o.agent} wants to write to ${o.name}`, `${o.agent} ขอส่งข้อความถึง ${o.name}`)}{more > 0 && <em>{tr(`, ${more} more waiting`, ` และอีก ${more} ข้อความรออยู่`)}</em>}</h2>
+    <div className="box pre"><Linked text={o.text} /></div>
+    <small>{tr(`Goes to the session "${o.title}" at their computer`, `ส่งถึง session "${o.title}" ที่เครื่องของเขา`)}</small>
+    <div className="row"><Action className="primary" run={() => say({ yes: true })}>{tr('Send', 'ส่ง')}</Action><Action run={() => say({ yes: true, always: true })}>{tr(`Always to ${o.name}`, `ส่งถึง ${o.name} ได้ทุกครั้ง`)}</Action><Action run={() => say({ yes: false })}>{tr('Do not send', 'ไม่ส่ง')}</Action></div>
+  </section>;
+}
+
+/** Everyone that a session can be shared with, and what each may do to begin with. */
+const everyone = (p: People): [string, string, Rights][] => [
+  // What another person put in their team is a start, but never lets anyone in unseen.
+  ...p.teams.map((t): [string, string, Rights] => [`t:${t.id}`, t.name, { ...t.rights, until: null, receive: t.mine ? t.rights.receive : 'ask' }]),
+  ...p.people.filter((f) => f.joining === null).map((f): [string, string, Rights] => [`p:${f.id}`, f.name, USUAL]),
+];
+export const grantsTo = (p: People, to: string[]): Grant[] => everyone(p).filter(([k]) => to.includes(k)).map(([k, , rights]) => ({ to: k, rights, known: [] }));
+/** Who sees a session from its first word on. */
+export function ShareFirst({ to, onPick, up }: { to: string[]; onPick: (to: string[]) => void; up: boolean }) {
+  const { people: p } = useApp().state, all = everyone(p), on = all.filter(([k]) => to.includes(k));
+  if (!p.on || !all.length) return null;
+  const part = (teams: boolean) => { const list = all.filter(([k]) => k.startsWith('t:') === teams); return !!list.length && <section className="accts"><h3>{teams ? tr('Teams', 'ทีม') : tr('People', 'คน')}</h3>{list.map(([k, name, r]) => <label key={k} className="acct pick to"><input type="checkbox" checked={to.includes(k)} onChange={() => onPick(to.includes(k) ? to.filter((x) => x !== k) : [...to, k])} /><span>{name}<small>{inShort(r)}</small></span></label>)}</section>; };
+  return <Popover label={tr('Share with', 'แชร์ให้')} title={tr('Who sees this session', 'ใครเห็น session นี้')} up={up} button={<><Share2 aria-hidden="true" /><span className="sr">{tr('Share with: ', 'แชร์ให้: ')}</span><span>{on.length ? on.map(([, name]) => name).join(', ') : tr('Only you', 'เฉพาะคุณ')}</span><ChevronDown aria-hidden="true" className="chev" /></>}>{() => <>
+    {part(true)}{part(false)}
+    <section><small>{tr('None picked means only you. Once it has started, Share at the top changes what each may do', 'ถ้าไม่เลือกจะเห็นเฉพาะคุณ เริ่มแล้วปรับสิทธิ์ละเอียดได้ที่ปุ่มแชร์ด้านบน')}</small></section>
+  </>}</Popover>;
 }
 
 function CopyCode({ code }: { code: string }) {
@@ -109,6 +141,7 @@ export function PeoplePage() {
       {p.on && <div className="row grow"><p role="status">{p.error ? <span className="bad">{p.error}</span> : p.ready ? <><span className="status s-done">{tr('On', 'เปิดอยู่')}</span> <small>{tr('Your code ', 'รหัสเครื่องคุณ ')}<code>{mark(p.id ?? '')}</code></small></> : tr('Turning on', 'กำลังเปิด')}</p><Action className="quiet" run={() => me(false)}>{tr('Turn off', 'ปิดใช้')}</Action></div>}
     </section>
     {p.on && <>
+      <Outgoing ids={null} />
       {p.knocks.length > 0 && <section className="entry"><h2 className="you">{tr('Wants to join', 'ขอเข้าร่วม')}</h2><ul className="folk">{p.knocks.map((k) => <li key={k.id} className="row grow"><div className="what"><b>{k.name}</b><small>{k.team ? tr(`For the team ${p.teams.find((t) => t.id === k.team)?.name ?? ''}. `, `เข้าทีม ${p.teams.find((t) => t.id === k.team)?.name ?? ''} `) : ''}{tr('Their code is ', 'รหัสเครื่อง ')}<code>{mark(k.id)}</code>{tr('. Ask them whether theirs is the same', ' ถามเขาว่าตรงกันไหม')}</small></div><Action className="primary" run={() => api('POST', `people/knocks/${k.id}`, { yes: true }).catch(fail)}>{tr('Let in', 'รับเข้า')}</Action><Action run={() => api('POST', `people/knocks/${k.id}`, { yes: false }).catch(fail)}>{tr('No', 'ไม่รับ')}</Action></li>)}</ul></section>}
       <section className="entry">
         <div><h2>{tr('People', 'คน')}</h2><p className="muted">{tr('To show someone a session, open it and press Share', 'ถ้าจะให้ใครเห็น session ให้เปิด session นั้นแล้วกดแชร์')}</p></div>
@@ -125,11 +158,11 @@ export function PeoplePage() {
   </main>;
 }
 function Person({ f }: { f: Friend }) {
-  const { fail } = useApp(), [name, setName] = useState<string | null>(null);
+  const { state: { people: { agents } }, fail } = useApp(), [name, setName] = useState<string | null>(null);
   return <li className="row grow">
     {name !== null ? <form className="row grow" onSubmit={(e) => { e.preventDefault(); void api('PUT', `people/${f.id}`, { name }).then(() => setName(null), fail); }}><input autoFocus aria-label={tr('Name', 'ชื่อ')} value={name} maxLength={40} onChange={(e) => setName(e.target.value)} /><button>{tr('Save', 'บันทึก')}</button></form>
       : <div className="what"><b>{f.name}</b><small>{f.online ? <span className="status s-done">{tr('Online', 'ออนไลน์')}</span> : f.why || tr('Offline', 'ออฟไลน์')}{f.online && f.sessions.length > 0 && tr(`, shows you ${qty(f.sessions.length, 'session')}`, ` แชร์ให้คุณ ${f.sessions.length} session`)}</small></div>}
-    {name === null && <>{!f.online && <Action className="quiet" run={() => api('POST', 'people/retry', {}).catch(fail)}>{tr('Try again', 'ลองใหม่')}</Action>}<button type="button" className="quiet" onClick={() => setName(f.name)}>{tr('Rename', 'เปลี่ยนชื่อ')}</button><Sure say={tr('Remove', 'เอาออก')} sure={tr(`Remove ${f.name}`, `เอา ${f.name} ออก`)} run={() => api('DELETE', `people/${f.id}`).catch(fail)} /></>}
+    {name === null && <>{f.joining === null && agents.includes(f.id) && <Action className="quiet" title={tr('Agents write to them without asking you', 'agent ส่งข้อความถึงเขาได้โดยไม่ถามคุณ')} run={() => api('PUT', `people/${f.id}/agents`, { on: false }).catch(fail)}>{tr('Ask me before agents write', 'ให้ agent ถามก่อนส่ง')}</Action>}{!f.online && <Action className="quiet" run={() => api('POST', 'people/retry', {}).catch(fail)}>{tr('Try again', 'ลองใหม่')}</Action>}<button type="button" className="quiet" onClick={() => setName(f.name)}>{tr('Rename', 'เปลี่ยนชื่อ')}</button><Sure say={tr('Remove', 'เอาออก')} sure={tr(`Remove ${f.name}`, `เอา ${f.name} ออก`)} run={() => api('DELETE', `people/${f.id}`).catch(fail)} /></>}
   </li>;
 }
 function TeamCard({ t, p }: { t: Team; p: People }) {
@@ -160,6 +193,7 @@ export function Theirs({ current }: { current: string }) {
 }
 /** Someone stands at the door. */
 export function AtDoor() {
-  const { knocks } = useApp().state.people;
+  const { state } = useApp(), { knocks, outbox } = state.people, known = [...state.talks.flatMap((t) => [t.id, t.native]), ...state.sessions.map((s) => s.id)], lost = outbox.find((o) => !known.includes(o.by));
+  if (lost) return <a className="newer you" href="#/people"><Share2 aria-hidden="true" />{tr(`${lost.agent} wants to write to ${lost.name}`, `${lost.agent} ขอส่งข้อความถึง ${lost.name}`)}</a>;
   return knocks.length ? <a className="newer you" href="#/people"><UserPlus aria-hidden="true" />{knocks.length > 1 ? tr(`${knocks.length} people want to join`, `มี ${knocks.length} คนขอเข้าร่วม`) : tr(`${knocks[0]!.name} wants to join`, `${knocks[0]!.name} ขอเข้าร่วม`)}</a> : null;
 }

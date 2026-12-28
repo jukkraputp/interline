@@ -36,10 +36,10 @@ fn works(t: &Talk) -> Option<String> {
     let jobs = t.jobs.iter().filter(|j| j.running()).count();
     if t.state == TalkState::Working { Some(tr("working", "กำลังทำ").into()) } else if jobs > 0 && waits(t).is_none() { Some(say!("{jobs} in the background", "เบื้องหลัง {jobs} งาน")) } else { None }
 }
-/// `wrote` has the sessions that someone else sent a message to, which waits to be let in, with their name.
+/// `wrote` has the sessions that someone else sent a message to, which waits to be let in, with what to say of it.
 pub fn of(talks: &[Talk], wrote: &[(String, String)], on: bool, newer: Option<String>) -> Glance {
     let row = |t: &Talk, why: &str| Row { id: t.id.clone(), text: format!("{} ({why})", crate::proc::headline(&t.title, 48)) };
-    let from = |t: &Talk| wrote.iter().find(|(s, _)| *s == t.id || Some(s) == t.native.as_ref()).map(|(_, n)| say!("{n} sent a message", "{n} ส่งข้อความมา"));
+    let from = |t: &Talk| wrote.iter().find(|(s, _)| *s == t.id || Some(s) == t.native.as_ref()).map(|(_, n)| n.clone());
     let waiting: Vec<Row> = talks.iter().filter_map(|t| from(t).or_else(|| waits(t).map(String::from)).map(|w| row(t, &w))).collect();
     let working: Vec<Row> = talks.iter().filter_map(|t| works(t).filter(|_| from(t).is_none()).map(|w| row(t, &w))).collect();
     Glance { on, waiting: waiting.len(), working: working.len(), rows: waiting.into_iter().take(NAMED).chain(working.into_iter().take(NAMED)).collect(), newer, thai: crate::lang::thai() }

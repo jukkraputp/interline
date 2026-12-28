@@ -189,10 +189,12 @@ export interface Rights { see: 'no' | 'status' | 'talk' | 'all'; write: boolean;
 export interface Grant { to: string; rights: Rights; known: string[] }
 export interface Shown { id: string; title: string; agent: Agent; state: 'working' | 'waiting' | 'idle'; see: Rights['see']; write: boolean; auto: boolean }
 /** A message from one person to a session of another. */
-export interface Note { id: string; from: string; name: string; session: string; text: string; at: number; stage: 'waits' | 'no' | 'in' | 'done' | 'lost'; auto: boolean; answer: string; doing: string }
+/** What an agent here wants to say to a session of someone else. */
+export interface Out { id: string; by: string; agent: string; to: string; name: string; title: string; text: string; at: number }
+export interface Note { id: string; from: string; name: string; /** The CLI, when an agent of theirs wrote it. */ agent?: string | null; session: string; text: string; at: number; stage: 'waits' | 'no' | 'in' | 'done' | 'lost'; auto: boolean; answer: string; doing: string }
 export interface Friend { id: string; name: string; /** Added one by one, and not only through a team. */ friend: boolean; /** An invitation of theirs was used here, for this team or none. null when that is settled. */ joining: string | null; online: boolean; why: string; sessions: Shown[]; mine: Note[] }
 export interface Team { id: string; name: string; admin: string; mine: boolean; rights: Rights; members: { id: string; name: string }[] }
-export interface People { on: boolean; ready: boolean; error: string | null; id: string | null; name: string; people: Friend[]; teams: Team[]; knocks: { id: string; name: string; team: string | null; at: number }[]; shares: Record<string, Grant[]>; inbox: Note[] }
+export interface People { on: boolean; ready: boolean; error: string | null; id: string | null; name: string; people: Friend[]; teams: Team[]; knocks: { id: string; name: string; team: string | null; at: number }[]; shares: Record<string, Grant[]>; inbox: Note[]; outbox: Out[]; /** Those whose sessions agents here may write to unasked. */ agents: string[] }
 export type Push = { t: 'people'; people: People } | { t: 'said'; said: Said[] } | { t: 'limits'; limits: Record<string, Reading> } | { t: 'errands'; errands: Errand[] } | { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'pins'; pins: string[]; order: string[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'improve'; improve: Improve } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
 
 /** A skill or an agent, as an account's CLI finds it. */

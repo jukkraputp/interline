@@ -1598,7 +1598,9 @@ it('a message for after the turn: it waits, can be put in or taken out, and a st
 it('people: an invitation, a team, what each may see and write, and nothing beyond that', async () => {
   const two = join(base, 'home-two'), three = join(base, 'home-three'), local = { INTERLINE_PEERS: 'local' };
   await quit(app); [app, port] = await start(local);
-  const [b, bp] = await start({ ...local, INTERLINE_HOME: two }), [c, cp] = await start({ ...local, INTERLINE_HOME: three });
+  // Bob has a computer of his own: his own CLI, and the tools in it that are his Interline's.
+  const his = join(base, 'claude-two'); mkdirSync(his);
+  const [b, bp] = await start({ ...local, INTERLINE_HOME: two, CLAUDE_CONFIG_DIR: his }), [c, cp] = await start({ ...local, INTERLINE_HOME: three });
   const as = (at) => (m, p, body) => api(m, p, body, at), bob = as(bp), cat = as(cp), me = as(port);
   const people = async (who) => (await who('GET', 'state')).people, friend = async (who, name) => (await people(who)).people.find((p) => p.name === name);
   try {
@@ -1647,14 +1649,47 @@ it('people: an invitation, a team, what each may see and write, and nothing beyo
     await bob('POST', `peers/${ann}/${id}`, { id: 'm2', text: 'and this' }); await me('POST', 'inbox/m2', { yes: false, note: 'busy' });
     await eventually(async () => (await mine('m2'))?.stage === 'no', 'refused'); assert.equal((await mine('m2')).answer, 'busy');
 
+    // An agent of Bob's finds what Ann shares, and is told what to do about what it does not find.
+    const agent = client('claude', { INTERLINE_HOME: two, INTERLINE_TALK: '' }), said = async () => (await agent.tool('sessions', {})).text, listed = async () => { const t = await said(), i = t.indexOf('\n\nOther people'); return JSON.parse(i < 0 ? t : t.slice(0, i)); };
+    const far = `${ann.slice(0, 10)}.${id}`, out = async () => (await people(bob)).outbox, gone = async (n) => (await out()).length === n;
+    assert.deepEqual((await listed()).filter((s) => s.belongs_to).map((s) => [s.id, s.belongs_to, s.takes_messages]), [[far, 'Ann', true]]); assert.match(await said(), /Ann \(online, shares 1\)[\s\S]*do not open a new session in its place/);
+    assert.ok((await listed()).filter((s) => s.belongs_to).every((s) => !('folder' in s)));
+    // Nothing leaves before Bob has said yes, and then Ann decides as for any message.
+    const inbox = async () => (await people(me)).inbox, asks = (task, more) => agent.tool('ask', { task, folder: repo, session: far, ...more });
+    let going = asks('How far is it?'); await eventually(() => gone(1), 'Bob is asked'); await wait(700); assert.equal((await inbox()).length, 0);
+    const o = (await out())[0]; assert.deepEqual([o.name, o.agent, o.text], ['Ann', 'Claude', 'How far is it?']);
+    await assert.rejects(me('POST', `outbox/${o.id}`, { yes: true }), /ไม่ได้รอ/); await bob('POST', `outbox/${o.id}`, { yes: false });
+    let back = await going; assert.ok(back.bad); assert.match(back.text, /did not allow sending this to Ann/); assert.equal((await inbox()).length, 0);
+    going = asks('How far is it now?'); await eventually(() => gone(1), 'asked again'); await bob('POST', `outbox/${(await out())[0].id}`, { yes: true, always: true });
+    const note = await eventually(async () => (await inbox())[0], 'Ann has it'); assert.deepEqual([note.name, note.agent, note.text], ['Bob', 'Claude', 'How far is it now?']);
+    await me('POST', `inbox/${note.id}`, { yes: true }); back = await going; assert.ok(!back.bad, back.text); assert.match(back.text, /by the agent of Ann[\s\S]*heard/); assert.match(JSON.stringify(models.calls.at(-1)), /message from Claude for Bob\]\\+nThis was written by the agent of another person/);
+    // From then on Bob is not asked, until he takes that back. One that Ann refuses says so.
+    back = await asks('One more', { wait: false }); assert.match(back.text, /is with Ann, who may have to let it in/); assert.ok(await gone(0));
+    const last = await eventually(async () => (await inbox())[0], 'it is there'); await me('POST', `inbox/${last.id}`, { yes: false, note: 'later' });
+    await eventually(async () => /later/.test((await agent.tool('messages', {})).text), 'refused, and why');
+    assert.ok((await people(bob)).agents.includes(ann)); await bob('PUT', `people/${ann}/agents`, { on: false }); going = asks('And this'); await eventually(() => gone(1), 'asked once more'); await bob('POST', `outbox/${(await out())[0].id}`, { yes: false }); await going;
+
+    // A session of Bob's own on the page asks him once, by name, and not a second time for the tool.
+    models.brain = (x) => (x.after ? { text: `told: ${x.result}` } : /pass on/.test(x.prompt) ? { call: ['mcp__interline__ask', { task: 'PASSED', folder: repo, session: far }] } : { text: 'got it' });
+    await bob('PUT', 'accounts/claude', { billing: 'api' }); await bob('PUT', 'accounts/claude/bridge', { on: true }); const own = await bob('POST', 'talks', { agent: 'claude', folder: repo, text: 'pass on', mode: 'ask' }); await eventually(() => gone(1), 'asked with the name');
+    assert.equal((await out())[0].by, own.id); assert.deepEqual((await bob('GET', 'state')).talks.find((t) => t.id === own.id).pending, []); assert.match(JSON.stringify(await bob('GET', 'glance')), /ขอส่งข้อความถึง Ann/);
+    await bob('POST', `outbox/${(await out())[0].id}`, { yes: true }); const passed = await eventually(async () => (await inbox())[0], 'there'); await me('POST', `inbox/${passed.id}`, { yes: true });
+    await eventually(async () => (await bob('GET', 'state')).talks.find((t) => t.id === own.id).state === 'idle', 'over'); assert.match((await bob('GET', `talks/${own.id}`)).items.at(-1).text, /told: [\s\S]*got it/);
+    // While Ann's session works on something of Bob's, it shows him no more of hers than he sees himself.
+    models.brain = (x) => (x.after ? { text: `list: ${x.result}` } : { call: ['mcp__interline__sessions', {}] });
+    await bob('POST', `peers/${ann}/${id}`, { id: 'g1', text: 'What else is open?' }); await me('POST', 'inbox/g1', { yes: true });
+    await eventually(async () => { const t = (await me('GET', 'state')).talks.find((x) => x.id === id); if (t.pending[0]) await me('POST', `talks/${id}/answer`, { id: t.pending[0].id, yes: true }).catch(() => {}); return ['done', 'lost'].includes((await mine('g1'))?.stage); }, 'answered');
+    assert.match((await mine('g1')).answer, /list:/); assert.doesNotMatch((await mine('g1')).answer, /private one/);
+    agent.close();
+
     // Let in by themselves, they still cannot do more than Ann allowed, and only so many of them.
     models.brain = (x) => (x.after ? { text: 'did it' } : { call: ['Bash', { command: 'touch by-bob.txt' }] });
-    await share({ receive: 'auto', perHour: 3 }); await eventually(async () => (await shown())[0]?.auto, 'known there');
+    await share({ receive: 'auto', perHour: 7 }); await eventually(async () => (await shown())[0]?.auto, 'known there');
     await bob('POST', `peers/${ann}/${id}`, { id: 'm3', text: 'touch it' });
     const asked = await eventually(async () => (await me('GET', 'state')).talks.find((t) => t.id === id).pending[0], 'the session asks Ann first, though it is in Auto');
     assert.ok(!existsSync(join(repo, 'by-bob.txt'))); await me('POST', `talks/${id}/answer`, { id: asked.id, yes: false, note: '' });
     await eventually(async () => (await mine('m3'))?.stage === 'done', 'over'); await eventually(async () => (await me('GET', 'state')).talks.find((t) => t.id === id).mode === 'auto', 'its own mode is back');
-    await assert.rejects(bob('POST', `peers/${ann}/${id}`, { id: 'm4', text: 'more' }), /3 messages an hour/);
+    await assert.rejects(bob('POST', `peers/${ann}/${id}`, { id: 'm4', text: 'more' }), /7 messages an hour/);
     await share({ write: false }); await assert.rejects(bob('POST', `peers/${ann}/${id}`, { id: 'm5', text: 'more' }), /may not write/);
     await share(null); await eventually(async () => !(await shown()).length, 'gone again'); await assert.rejects(bob('GET', `peers/${ann}/${id}`), /ไม่ได้แชร์/);
 

@@ -5,10 +5,10 @@
 import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, ExternalLink, Eye, FilePen, FileText, Image, List, ListPlus, ListTree, ListChecks, Pencil, Pin, PinOff, Plus, Search, Slash, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { matches, token, useCalls } from './calls.ts';
-import type { Agent, Ask, Call, Item, Mode, Native, Needs, Pending, Talk, Said } from './types.ts';
+import type { Agent, Ask, Call, Item, Mode, Native, Needs, Pending, People, Talk, Said } from './types.ts';
 import { AccountPick } from './AccountPick.tsx';
 import { running, useHelpers } from './Jobs.tsx';
-import { Incoming, Share } from './People.tsx';
+import { Incoming, Outgoing, Share } from './People.tsx';
 import { ModelPick } from './Models.tsx';
 import { LimitWarning, until } from './Limits.tsx';
 import { Questions } from './Questions.tsx';
@@ -162,7 +162,7 @@ export function NativePage({ id }: { id: string }) {
     <main className={`session${side ? ' with-side' : ''}`}>
       <Head id={id} agent={s.agent} account={s.account} title={s.name ?? s.asked ?? tr('New session', 'session ใหม่')} folder={s.folder} state={n ? standing(s) : 'idle'} jobs={n ? running(s.jobs) : 0}><SideButton side={sides} />{n && <Share id={id} out />}</Head>
       <Conversation native={id} agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} unread={unread.map((m) => <Unread key={m.id} m={m} s={s} open={!!n} again={() => fork(m.text + (m.media.length ? `\n\n${m.media.join('\n')}` : ''))} />)} trouble={null} mark={undefined} dock={<>
-        <Incoming ids={[id]} />
+        <Incoming ids={[id]} /><Outgoing ids={[id]} />
         {n && s.state === 'idle' && s.needs && <Left why={s.needs} done={() => api('POST', `sessions/${id}/seen`, {}).catch(fail)} />}
         {!n ? <div className="outside"><Eye aria-hidden="true" /><p>{tr('This session is closed', 'session นี้ปิดไปแล้ว')}</p></div> : <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
           <Tray a={files} />
@@ -318,6 +318,7 @@ export const canEnd = (a: Ask) => !a.post || a.post.waits || (a.post.got === 'no
 /** The session that a message went to, on this page or elsewhere. */
 export function To({ id, title }: { id: string; title?: string | undefined }) {
   const { state } = useApp(), t = state.talks.find((x) => x.id === id), n = state.sessions.find((x) => x.id === id);
+  if (id.includes('.')) { const f = state.people.people.find((x) => id.startsWith(`${x.id}.`)); return <><a href={`#/p/${id}`}>{title ?? tr('a session', 'session')}</a>{f && tr(` of ${f.name}`, ` ของ ${f.name}`)}</>; }
   return t ? <a href={`#/s/${id}`}>{t.title}</a> : n ? <a href={`#/n/${id}`}>{n.name ?? n.asked ?? tr('another session', 'session อื่น')}</a> : <>{title ?? tr('a session that is closed', 'session ที่ปิดไปแล้ว')}</>;
 }
 /** A job on the helper's line, drawn from where it left to where it came back. */
@@ -370,7 +371,7 @@ function Dock({ talk }: { talk: Talk }) {
     {talk.full && !busy ? <Quota at={talk.full} on={goesOn} set={goOn} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />
       : <LimitWarning id={talk.account} model={talk.model ?? talk.using}>{busy && <> <Action className="quiet inline" run={() => goOn(!goesOn)}>{goesOn ? tr('Goes on by itself after the reset. Press to cancel', 'จะทำต่อเองเมื่อรีเซ็ต กดเพื่อยกเลิก') : tr('Go on by itself after the reset', 'ถ้าหมด ให้ทำต่อเองเมื่อรีเซ็ต')}</Action></>}</LimitWarning>}
     {!busy && !talk.full && talk.needs && talk.needs !== 'look' && <Left why={talk.needs} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />}
-    <Incoming ids={[talk.id, talk.native]} />
+    <Incoming ids={[talk.id, talk.native]} /><Outgoing ids={[talk.id, talk.native]} />
     {p && <Decide key={p.id} p={p} talk={talk} more={talk.pending.length - 1} answer={answer} />}
     <Queue talk={talk} busy={busy} back={(t) => { if (!text.trim()) setText(t); }} />
     <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
@@ -475,10 +476,12 @@ export function Words({ files, value, onChange, onSend, onLater, label, placehol
   </div>;
 }
 
+/** A session of someone else, by the short id that an agent is given for it. */
+const theirs = (p: People, at: string) => { const [who = '', id] = at.split('.'), f = id && who.length >= 10 ? p.people.find((x) => x.id.startsWith(who)) : undefined, s = f?.sessions.find((x) => x.id === id); return f && s && { title: tr(`${s.title}, ${f.name}`, `${s.title} ของ ${f.name}`) }; };
 /** The one thing that needs the person, with everything needed to decide on it. */
 function Decide({ p, talk, more, answer }: { p: Pending; talk: Talk; more: number; answer: (a: object) => Promise<unknown> }) {
   // A call with a session of this page is a message to it, not a job for a helper.
-  const { state } = useApp(), room = p.kind === 'helper' ? state.talks.find((t) => p.why && [t.id, t.native].includes(p.why.split('/').at(-1)!)) : undefined;
+  const { state } = useApp(), at = p.kind === 'helper' ? p.why.split('/').at(-1)! : '', room = at ? state.talks.find((t) => [t.id, t.native].includes(at)) ?? theirs(state.people, at) : undefined;
   const who = cliName(talk.agent), rest = more > 0 && <em>{tr(', ', ' และอีก ')}{more}{tr(' more waiting', ' อย่างรออยู่')}</em>;
   const short = (s: string) => inside(s, talk.folder);
   if (p.kind === 'question') return <Questions p={p} who={who} answer={answer} />;

@@ -193,6 +193,7 @@ async fn serve_on(listener: tokio::net::TcpListener, up: impl FnOnce(&str)) -> R
     let remotes = remote::Remotes::new(bridge.clone());
     let hosts = host::Hosts::new(bridge.clone());
     let people = people::People::new(bridge.clone(), hosts.clone());
+    let _ = bridge.people.set(Arc::downgrade(&people));
     let all = Arc::new(http::All { people: people.clone(), errands: errand::Errands::new(bridge.clone(), remotes.clone()), remotes, hosts, updates: update::Updates::new(bridge.clone()), limits: limits::Limits::new(bridge.clone()), improve: improve::Improve::new(bridge.clone()), bridge });
     let _ = all.bridge.limits.set(Arc::downgrade(&all.limits));
     tokio::spawn(all.bridge.clone().pick_up());

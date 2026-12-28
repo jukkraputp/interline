@@ -18,7 +18,7 @@ It does five things:
 
 Everything stays between this computer and the CLIs you signed in to. The one thing Interline itself asks the internet is whether there is a newer version, unless you turn on [working with others](#work-with-others). In `~/.interline` it keeps the jobs and reports that cross the bridge, and for each session you run from its page the folder and the first line of your request. The conversations themselves stay in the CLIs' own records, which Interline reads to show them. You can turn that off for sessions opened elsewhere. The page, the app and the command line are in English. Settings, then App and updates, changes them to Thai.
 
-> **Status:** tested on macOS and Linux with Claude Code 2.1.357 and Codex 0.180.0, against fake model APIs. On Windows it has only been run under Wine, with the real Windows versions of Claude Code 2.1.358 and Codex 0.180.0, and not yet on a Windows computer. Remote access has not been tried with real accounts, and neither has starting at login. Signing Claude Code in to a connector from the page has been tested on Linux only.
+> **Status:** tested on macOS and Linux with Claude Code 2.1.357 and Codex 0.180.0, against fake model APIs. On Windows it has been run under Wine, with the real Windows versions of Claude Code 2.1.358 and Codex 0.180.0, and on one Windows computer, where opening a session and a message between two computers worked. Remote access has not been tried with real accounts, and neither has starting at login. Signing Claude Code in to a connector from the page has been tested on Linux only.
 
 ## Install
 
@@ -306,7 +306,7 @@ You can write to a session that is open elsewhere yourself, in the message box o
 You can show single sessions to other people who use Interline, and let them write to those sessions. It is off until you turn it on under Settings, People.
 
 1. Invite someone. The code works once, for three days, and you still confirm who used it. Both of you can compare a short code to be sure.
-2. Open a session and press Share. Pick a person or a team, and what they may do. Everything you do not share stays unseen: they are not even told that it is there.
+2. Pick a team or people in the box where you start a session, or open a session and press Share. Share also sets what each may do. Everything you do not share stays unseen: they are not even told that it is there.
 3. What they share with you stands in your list of sessions, under their name.
 
 | For each person or team | Choices |
@@ -318,6 +318,8 @@ You can show single sessions to other people who use Interline, and let them wri
 | Lasts | No end, an hour, a day or a week |
 
 A team has rights to start from, which whoever made it sets. They are filled in when you share a session with that team, and then it is yours to change. Later changes to the team do not touch what is shared already, and someone who joins later never gets in without you, even where others do. A setting for one person counts before those of their teams. With two teams, the stricter one decides what gets in.
+
+Your agents see those sessions too: tell one to write to Ann's session about the login page, and it finds it with `sessions` and writes to it with `ask`. You are asked before the message leaves this computer, each time or only the first time for that person, and Ann decides on her side as she does for any message. The answer comes back to your agent. When a turn was begun by another person's message, the agent sees and writes to no more of your sessions than that person may.
 
 The agent is told that such a message comes from another person and is never your approval, and its last words go back to them. Permission requests are only ever yours to answer. Pictures, files, folders, accounts and quotas are not sent, and what looks like a key or token is left out. That last one goes by how known keys begin, so do not rely on it: share what the other person may read.
 

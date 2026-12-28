@@ -101,9 +101,12 @@ pub struct Bridge {
     waits: Mutex<Vec<(String, String)>>,
     /// Who wrote to whom of late.
     sent: Mutex<VecDeque<(String, String, u64)>>,
+    /// Messages to others that the person is asked about, whatever they said before.
+    asked: Mutex<std::collections::HashSet<String>>,
     /// When the sessions on this computer were last looked for.
     looked: std::sync::atomic::AtomicU64,
     pub limits: OnceLock<Weak<Limits>>,
+    pub people: OnceLock<Weak<crate::people::People>>,
     /// Messages that stand in line here, as they will be sent. Kept, so that closing Interline does not lose them.
     unsent: Mutex<BTreeMap<String, String>>,
     /// Those that were under way when Interline last ended.
@@ -140,7 +143,7 @@ impl Bridge {
         for r in runs.iter_mut().filter(|r| r.closed_at.is_none()) { r.closed_at = Some(now()); } // one that is still open says so again
         let peaks: Vec<_> = asks.iter().rev().filter_map(|a| Some((a.agent.id(), a.peak_mb?))).collect();
         let settings = std::fs::read_to_string(at("bridge.yaml")).ok().and_then(|t| serde_yaml_ng::from_str(&t).ok()).unwrap_or_default();
-        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), natives: Mutex::default(), marks: Mutex::new(Marks::load()), spent: Mutex::default(), hosted: Mutex::default(), live: Mutex::default(), hosts: OnceLock::new(), waits: Mutex::default(), sent: Mutex::default(), looked: Default::default(), limits: OnceLock::new(), unsent: Mutex::new(std::fs::read_to_string(at("letters.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()), cut: Mutex::new(cut), closing: Default::default(), said: Default::default(), settings: Mutex::new(settings) })
+        Arc::new(Bridge { memory: Memory::new(peaks), bus: broadcast::channel(256).0, asks: Mutex::new(asks), runs: Mutex::new(runs), here: Mutex::default(), natives: Mutex::default(), marks: Mutex::new(Marks::load()), spent: Mutex::default(), hosted: Mutex::default(), live: Mutex::default(), hosts: OnceLock::new(), waits: Mutex::default(), sent: Mutex::default(), looked: Default::default(), limits: OnceLock::new(), asked: Mutex::default(), people: OnceLock::new(), unsent: Mutex::new(std::fs::read_to_string(at("letters.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()), cut: Mutex::new(cut), closing: Default::default(), said: Default::default(), settings: Mutex::new(settings) })
     }
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> { self.bus.subscribe() }
     pub fn push(&self, m: &Push) {
@@ -263,10 +266,29 @@ impl Bridge {
             parent: None, children: vec![], agent: n.agent, folder: n.folder, open_in: Some(n.app.unwrap_or_else(|| "another app or a terminal".into())),
             state: match n.state { NativeState::Idle => "free", NativeState::Working => "working", NativeState::Waiting => "waiting for the person" }, id: n.id,
         }));
-        Ok(serde_json::to_string_pretty(&all)?)
+        let (guest, people) = (self.guest(c), self.others());
+        // Someone else's request does not show them more through an agent than they see themselves.
+        if let (Some(g), Some(p)) = (&guest, &people) { all.retain(|e| e.you || e.parent.is_some() && e.parent == self.known_as(c) || p.may(g, &e.id, false)); }
+        let mut out = all.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?;
+        let Some(p) = people else { return Ok(serde_json::to_string_pretty(&out)?) };
+        let book = p.book();
+        let seen = |peer: &str| guest.as_ref().is_none_or(|g| book.mates(g, peer));
+        out.extend(p.theirs().into_iter().filter(|t| seen(&t.peer)).map(|t| json!({ "id": crate::people::far_id(&t.peer, &t.session.id), "title": t.session.title, "belongs_to": t.name, "agent": t.session.agent, "state": if t.online { t.session.state.as_str() } else { "offline" }, "takes_messages": t.online && t.session.write, "you": false })));
+        let known: Vec<String> = p.known().into_iter().filter(|(id, ..)| seen(id)).map(|(_, name, online, n)| format!("{name} ({}, {})", if online { "online" } else { "offline" }, match n { 0 => "shares no session with this person".into(), n => format!("shares {n}") })).collect();
+        let more = if known.is_empty() { String::new() } else { format!("\n\nOther people whose sessions can be listed here, once they share them: {}. If the one you look for is not listed, that person has to open it, press Share in Interline and pick this person or a team of both. Say so, and do not open a new session in its place.", known.join(", ")) };
+        Ok(serde_json::to_string_pretty(&out)? + &more)
+    }
+    /// Whether an id is that of a session at another computer.
+    pub fn is_far(&self, id: &str) -> bool { self.others().is_some_and(|p| p.find(id.trim().rsplit('/').next().unwrap_or_default()).is_some()) }
+    fn others(&self) -> Option<Arc<crate::people::People>> { self.people.get()?.upgrade().filter(|p| p.book().on) }
+    /// The person at another computer whose message began the turn that a call comes from.
+    fn guest(&self, c: &Caller) -> Option<String> {
+        let (me, native) = (self.known_as(c), c.native.as_ref());
+        self.asks.lock().unwrap().iter().filter(|a| a.ended_at.is_none() && a.to.is_some() && (a.to == me || a.to.as_ref() == native)).find_map(|a| a.post.as_ref().filter(|p| p.got == Got::Yes)?.by.strip_prefix("person:").map(String::from))
     }
     /// The person's accounts and how much of each plan is used, for whoever is told to choose by that.
     pub async fn accounts(&self, c: &Caller) -> Result<String> {
+        if self.guest(c).is_some() { return Err(user("Another person asked for this turn, and accounts and quotas are not shown to others.")); }
         let (usual, may) = (self.settings().accounts, self.allowed(c));
         let read = match self.limits.get().and_then(Weak::upgrade) { Some(l) => l.fresh().await, None => Default::default() };
         let all: Vec<Value> = accounts::load()?.iter().filter(|a| may.as_ref().is_none_or(|ids| ids.contains(&a.id))).map(|a| json!({

@@ -45,7 +45,7 @@ fn place(v: &Value) -> Result<EndpointAddr> { serde_json::from_value(v.clone()).
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", tag = "ask")]
-enum Ask { Join { secret: String, name: String, addr: Value }, News { addr: Value, seen: String }, Read { session: String, seen: String }, Say { session: String, id: String, text: String } }
+enum Ask { Join { secret: String, name: String, addr: Value }, News { addr: Value, seen: String }, Read { session: String, seen: String }, Say { session: String, id: String, text: String, /** The name of the CLI, when an agent wrote it and not the person. */ #[serde(default, skip_serializing_if = "Option::is_none")] agent: Option<String> } }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", tag = "is")]
 enum Reply { News { seen: String, sessions: Vec<Shown>, mine: Vec<Note>, teams: Vec<Team> }, Talk { seen: String, items: Vec<Item>, words: String }, Same, Done, /** `wait` when the other person has yet to decide. */ No { why: String, #[serde(default)] wait: bool } }
@@ -245,7 +245,7 @@ impl People {
                 if since.elapsed() > HOLD { return Reply::Same; }
                 tokio::time::sleep(beat).await;
             },
-            Ask::Say { session, id, text } => match self.take_in(peer, &id, &session, &text) { Ok(()) => Reply::Done, Err(e) => no(&format!("{e:#}")) },
+            Ask::Say { session, id, text, agent } => match self.take_in(peer, &id, &session, &text, agent.as_deref()) { Ok(()) => Reply::Done, Err(e) => no(&format!("{e:#}")) },
         }
     }
     fn knock(self: &Arc<Self>, peer: &str, secret: &str, name: &str, addr: &Value) -> Reply {
@@ -269,8 +269,8 @@ impl People {
             Err(_) => Err(user(tr("The other computer is not online", "อีกเครื่องไม่ได้ออนไลน์อยู่"))),
         }
     }
-    pub async fn write_to(&self, peer: &str, session: &str, id: &str, text: &str) -> Result<()> {
-        match call(&self.net.line(peer)?, &Ask::Say { session: session.into(), id: id.into(), text: text.into() }).await {
+    pub async fn write_to(&self, peer: &str, session: &str, id: &str, text: &str, agent: Option<&str>) -> Result<()> {
+        match call(&self.net.line(peer)?, &Ask::Say { session: session.into(), id: id.into(), text: text.into(), agent: agent.map(String::from) }).await {
             Ok(Reply::Done) => Ok(()),
             Ok(Reply::No { why, .. }) => Err(user(why)),
             _ => Err(user(tr("The message did not get through. Send it again", "ส่งไม่ถึง ลองส่งอีกครั้ง"))),

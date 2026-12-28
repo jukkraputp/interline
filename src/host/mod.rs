@@ -695,6 +695,8 @@ impl Hosts {
                             _ => {}
                         }
                         let begun = matches!(c, Change::Native(_));
+                        // A message to someone else's session is asked about where it leaves this computer, with who gets it. Once is enough.
+                        if let Change::Ask(p) = &c && p.kind == PendingKind::Helper && self.bridge.is_far(&p.why) { driver.answer(&Answer { id: p.id.clone(), yes: true, ..Answer::default() }, &say); continue; }
                         self.apply(id, c);
                         if begun && let Ok(t) = self.get(id) && t.naming == Some(Naming::Mine) { driver.name(&t.title, &say); self.change(id, |t| t.naming = Some(Naming::Set)); self.save(); }
                     } } buf.clear(); }

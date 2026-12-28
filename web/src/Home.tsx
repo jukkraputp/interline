@@ -4,6 +4,7 @@ import type { AccountStatus, Agent, Found, Mode } from './types.ts';
 import { api, useApp } from './api.ts';
 import { Action, Field, Popover, base, cliName, homeless, short as near } from './bits.tsx';
 import { AccountPick } from './AccountPick.tsx';
+import { ShareFirst, grantsTo } from './People.tsx';
 import { ModelPick, kept, useModels } from './Models.tsx';
 import { ModePick, Words } from './Session.tsx';
 import type { Row } from './Shell.tsx';
@@ -49,7 +50,7 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
   const [chosen, setHelpers] = useState<string[] | null | undefined>(parent ? parent.helpers : undefined);
   // Work in a folder goes on with the accounts it used there last, until others are picked.
   const habit = state.habits[folder], helpers = chosen !== undefined ? chosen : habit?.helpers?.filter((id) => state.accounts.some((a) => a.id === id)) ?? null;
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [shared, setShared] = useState<string[]>([]);
   const mine = state.accounts.filter((a) => a.agent === agent), used = mine.find((a) => a.id === account) ?? mine.find((a) => a.id === habit?.accounts[agent]) ?? mine.find((a) => a.id === was.accounts?.[agent]) ?? mine.find((a) => a.id === state.settings.accounts[agent]) ?? mine[0];
   const { list } = useModels(used?.id);
   // One remembered from another account, or since retired, is not sent.
@@ -60,7 +61,7 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
     if ((!text.trim() && !files.any) || busy) return;
     setBusy(true);
     if (!parent) try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, how: mode, models, efforts, accounts: { ...was.accounts, ...(used ? { [agent]: used.id } : {}) } })); } catch { /* the choice is only a convenience */ }
-    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder: folder === NONE ? '' : folder, text: outgoing(text), files: files.paths(), mode, model, effort, helpers, parent: parent?.id ?? null }); setText(''); files.take(); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
+    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder: folder === NONE ? '' : folder, text: outgoing(text), files: files.paths(), mode, model, effort, helpers, parent: parent?.id ?? null }), to = grantsTo(state.people, shared); if (to.length) await api('PUT', `shares/${r.id}`, { with: to }).catch(fail); setText(''); files.take(); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
   };
   const writing = !!text.trim() || files.any;
   useEffect(() => onWriting?.(writing), [writing]);
@@ -78,6 +79,7 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
         <div className="row where">
           <Picker up={!!docked} folder={folder} onPick={(f) => { setFolder(f); if (state.habits[f]) { setAccount(''); setHelpers(undefined); } }} />
           <AccountPick up={!!docked} agent={agent} own={used?.id} helpers={helpers} onOwn={setAccount} onHelpers={setHelpers} note={habit && !account && chosen === undefined && habit.accounts[agent] === used?.id ? tr('As in this folder last time', 'ตามที่ใช้กับโฟลเดอร์นี้ครั้งก่อน') : ''} />
+          <ShareFirst up={!!docked} to={shared} onPick={setShared} />
         </div>
         <Tray a={files} />
         <Words files={files} up={!!docked} agent={agent} account={used?.id} folder={folder === NONE ? '' : folder} value={text} onChange={setText} onSend={() => void go()} rows={docked ? 1 : 3} label={tr('What to do', 'งานที่จะให้ทำ')} placeholder={tr(`What should ${cliName(agent)} do`, `ให้ ${cliName(agent)} ทำอะไร`)} />

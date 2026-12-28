@@ -53,7 +53,7 @@ export function Row({ j, talk }: { j: Job; talk: string | undefined }) {
 /** A helper at work, or a message that has yet to be answered. */
 export function Helper({ a }: { a: Ask }) {
   const { state, fail } = useApp(), line = a.task.trim().split('\n')[0]!, first = line.length > 90 ? `${line.slice(0, 88).trimEnd()}…` : line, post = a.to ? a.post : null;
-  const to = post && (state.talks.find((t) => t.id === a.to || t.native === a.to) ?? state.sessions.find((n) => n.id === a.to));
+  const to = post && !a.to?.includes('.') && (state.talks.find((t) => t.id === a.to || t.native === a.to) ?? state.sessions.find((n) => n.id === a.to));
   const name = !to ? post?.title : 'title' in to ? to.title : to.name ?? to.asked ?? post?.title, since = took(a.startedAt, Date.now());
   const says = !post ? tr(`Called through Interline, ${since}`, `เรียกผ่าน Interline ${since}`) : post.got === 'yes' ? tr(`Read, at work on it, ${since}`, `อ่านแล้ว กำลังทำ ${since}`) : tr(`Not read yet, ${since}`, `ยังไม่ได้อ่าน ${since}`);
   return (
