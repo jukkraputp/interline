@@ -271,10 +271,13 @@ impl Bridge {
             parent: None, children: vec![], agent: n.agent, folder: n.folder, open_in: Some(n.app.unwrap_or_else(|| "another app or a terminal".into())),
             state: match n.state { NativeState::Idle => "free", NativeState::Working => "working", NativeState::Waiting => "waiting for the person" }, id: n.id,
         }));
-        let (guest, people) = (self.guest(c), self.others());
+        let kept = self.kept_in(c);
+        if kept { all.retain(|e| e.you || self.is_shown(&e.id)); for e in &mut all { e.parent = e.parent.take().filter(|p| self.is_shown(p)); } }
+        let (guest, people) = (self.guest(c), self.others().filter(|_| !kept));
         // Someone else's request does not show them more through an agent than they see themselves.
-        if let Some(g) = &guest { let p = self.folk(); all.retain(|e| e.you || e.parent.is_some() && e.parent == self.known_as(c) || p.as_ref().is_some_and(|p| p.may(g, &e.id, false))); }
+        if let Some(g) = &guest { let p = self.folk(); all.retain(|e| e.you || e.parent.is_some() && e.parent == self.known_as(c) || g.starts_with(crate::discord::FROM) && self.is_shown(&e.id) || p.as_ref().is_some_and(|p| p.may(g, &e.id, false))); }
         let mut out = all.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?;
+        if kept { return Ok(serde_json::to_string_pretty(&out)? + "\n\nThis session is shown in a Discord channel, so only sessions that are shown there too are listed. The person can bring in others with `/interline add` in Discord."); }
         let Some(p) = people else { return Ok(serde_json::to_string_pretty(&out)?) };
         let book = p.book();
         let seen = |peer: &str| guest.as_ref().is_none_or(|g| book.mates(g, peer));
@@ -289,10 +292,28 @@ impl Bridge {
     fn folk(&self) -> Option<Arc<crate::people::People>> { self.people.get()?.upgrade() }
     fn others(&self) -> Option<Arc<crate::people::People>> { self.people.get()?.upgrade().filter(|p| p.book().on) }
     /// The person at another computer whose message began the turn that a call comes from.
-    fn guest(&self, c: &Caller) -> Option<String> {
+    fn guest(&self, c: &Caller) -> Option<String> { self.guest_of(c).map(|(who, _)| who) }
+    /// With it, whether their words count like the owner's.
+    fn guest_of(&self, c: &Caller) -> Option<(String, bool)> {
         let (me, native) = (self.known_as(c), c.native.as_ref());
-        self.asks.lock().unwrap().iter().filter(|a| a.ended_at.is_none() && a.to.is_some() && (a.to == me || a.to.as_ref() == native)).find_map(|a| a.post.as_ref().filter(|p| p.got == Got::Yes)?.by.strip_prefix("person:").map(String::from))
+        self.asks.lock().unwrap().iter().filter(|a| a.ended_at.is_none() && a.to.is_some() && (a.to == me || a.to.as_ref() == native)).find_map(|a| { let p = a.post.as_ref().filter(|p| p.got == Got::Yes)?; Some((p.by.strip_prefix("person:")?.to_string(), p.lead)) })
     }
+    /// Whether a session has a thread in the Discord channel, or is a part of one that has.
+    fn is_shown(&self, id: &str) -> bool {
+        let Some(d) = self.folk().and_then(|p| p.discord.get()?.upgrade()) else { return false };
+        let (hosts, mut at) = (self.hosts(), Some(id.to_string()));
+        for _ in 0..50 {
+            let Some(x) = at else { return false };
+            if d.shows(&x) { return true; }
+            // It may be known by the id of its CLI here, and by that of Interline's page there.
+            let Some(t) = hosts.as_ref().and_then(|h| h.find(&x)) else { return false };
+            if d.shows(&t.id) { return true; }
+            at = t.parent;
+        }
+        false
+    }
+    /// Whether the session that calls is one of those, and so reaches no others.
+    fn kept_in(&self, c: &Caller) -> bool { self.known_as(c).is_some_and(|m| self.is_shown(&m)) || c.native.as_deref().is_some_and(|n| self.is_shown(n)) }
     /// The person's accounts and how much of each plan is used, for whoever is told to choose by that.
     pub async fn accounts(&self, c: &Caller) -> Result<String> {
         if self.guest(c).is_some() { return Err(user("Another person asked for this turn, and accounts and quotas are not shown to others.")); }

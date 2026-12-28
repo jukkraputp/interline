@@ -201,7 +201,9 @@ impl Hosts {
         if n.folder.is_empty() { std::fs::create_dir_all(&place)?; }
         let folder = place.real()?;
         let helpers = n.helpers.clone();
-        let id = self.add(&account, &folder.to_string_lossy(), if n.text.trim().is_empty() { tr("Attachments", "ไฟล์แนบ") } else { &n.text }, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty()), n.effort.filter(|e| !e.trim().is_empty())), None);
+        // What someone else asked for is named after their words, not after what is written around them.
+        let theirs = letters::unwrap(&n.text).map(|(_, t)| t);
+        let id = self.add(&account, &folder.to_string_lossy(), if n.text.trim().is_empty() { tr("Attachments", "ไฟล์แนบ") } else { theirs.as_deref().unwrap_or(&n.text) }, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty()), n.effort.filter(|e| !e.trim().is_empty())), None);
         if !n.folder.is_empty() { for f in [n.folder.as_str(), &folder.to_string_lossy()] { habits::note(f, account.agent, &account.id, &helpers); } }
         if n.parent.is_some() { self.put_under(&id, n.parent)?; }
         self.send(&id, text)?;

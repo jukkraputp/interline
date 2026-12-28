@@ -150,6 +150,9 @@ pub enum Got { #[default] No, /** The other CLI has it in its own line. */ Hande
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Post {
+    /// Written by someone in the Discord channel whose words the owner lets count like their own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
     /// The sender's id, and the receiver's own in its CLI.
     pub by: String,
     pub native: Option<String>,

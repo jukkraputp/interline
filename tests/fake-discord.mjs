@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 export async function fakeDiscord(dir) {
   const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost', '-addext', 'basicConstraints=critical,CA:FALSE', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { stdio: 'ignore' }).status === 0;
-  const me = { token: 'tok.en-1', owner: { id: '100', username: 'satang', global_name: 'Satang' }, messages: [], threads: [], said: [], edits: 0, hellos: [], refuse: null, close: null };
+  const me = { token: 'tok.en-1', owner: { id: '100', username: 'satang', global_name: 'Satang' }, messages: [], threads: [], said: [], past: {}, read: [], edits: 0, hellos: [], refuse: null, close: null };
   let n = 1000, socks = new Set(), seq = 0;
   const id = () => String(++n), tell = (t, d) => { for (const s of socks) s.send({ op: 0, t, s: ++seq, d }); };
   const channels = [{ id: '20', name: 'dev', type: 0 }, { id: '21', name: 'voice', type: 2 }];
@@ -22,6 +22,7 @@ export async function fakeDiscord(dir) {
     if (is('PUT', /^\/applications\/9\/guilds\/10\/commands$/)) { me.commands = body; return [200, body]; }
     if ((m = is('POST', /^\/channels\/(\d+)\/threads$/))) { const t = { id: id(), name: body.name, parent: m[1] }; me.threads.push(t); return [201, t]; }
     if ((m = is('PATCH', /^\/channels\/(\d+)$/))) { const t = me.threads.find((x) => x.id === m[1]); Object.assign(t, body); return [200, t]; }
+    if ((m = is('GET', /^\/channels\/(\d+)\/messages\?limit=(\d+)$/))) { me.read.push([m[1], +m[2]]); return me.deaf ? [403, { code: 50013, message: 'Missing Permissions' }] : [200, (me.past[m[1]] ?? []).slice(0, +m[2])]; }
     if ((m = is('POST', /^\/channels\/(\d+)\/messages$/))) {
       if (me.refuse) return me.refuse;
       if (me.slow) { me.slow = false; return [429, { retry_after: 0.1, message: 'You are being rate limited.' }]; }
@@ -64,7 +65,7 @@ export async function fakeDiscord(dir) {
     in: (thread) => me.messages.filter((x) => x.channel === thread),
     write: (thread, u, content, attachments = [], roles = []) => tell('MESSAGE_CREATE', { id: id(), channel_id: thread, guild_id: '10', type: 0, content, attachments, author: user(u), member: { nick: null, roles } }),
     press: (msg, custom_id, u, values) => { me.pressed = msg.id; const x = id(); tell('INTERACTION_CREATE', { id: x, token: 'tk', type: 3, guild_id: '10', channel_id: msg.channel, member: { user: user(u) }, data: { custom_id, values } }); return x; },
-    command: (u, name, options = [], channel_id = '20', type = 2, resolved = undefined) => { const x = id(); tell('INTERACTION_CREATE', { id: x, token: 'tk', type, guild_id: '10', channel_id, member: { user: user(u) }, data: { name: 'interline', resolved, options: [{ name, type: 1, options }] } }); return x; },
+    command: (u, name, options = [], channel_id = '20', type = 2, resolved = undefined, roles = [], channel = { type: 0 }) => { const x = id(); tell('INTERACTION_CREATE', { id: x, token: 'tk', type, guild_id: '10', channel_id, channel: { id: channel_id, ...channel }, member: { user: user(u), roles }, data: { name: 'interline', resolved, options: [{ name, type: 1, options }] } }); return x; },
     drop: () => { for (const s of socks) s.cut(); }, stop: () => { for (const s of socks) s.cut(); server.closeAllConnections(); server.close(); },
   });
 }

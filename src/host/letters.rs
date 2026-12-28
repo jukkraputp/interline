@@ -25,6 +25,8 @@ pub fn wrap(id: &str, from: &str, back: Option<&str>, waits: bool, again: bool, 
 const PERSON: &str = "the person, typed on Interline's page";
 /// The person's own words, for a session that is told of every message that it is from a neighbour.
 pub fn own(id: &str, text: &str) -> String { format!("[Interline {id}: message from {PERSON}]\nThe message ends at [/Interline {id}].\n\n{}\n\n[/Interline {id}]", text.trim()) }
+/// Puts something to know beside such a message, where it is read and not shown.
+pub fn beside(t: &str, more: &str) -> String { t.replacen("The message ends at [/Interline ", &format!("{more}\n\nThe message ends at [/Interline "), 1) }
 /// Who sent such a message, and what they wrote.
 pub fn unwrap(t: &str) -> Option<(String, String)> {
     // Claude Code puts words of its own around what comes from a neighbour.

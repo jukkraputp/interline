@@ -178,8 +178,13 @@ impl Bridge {
         }
         let t = if t.far.is_some() { Target { account: from.id.clone(), ..t } } else { t };
         if t.far.is_some() && a.task.len() > crate::people::LONGEST { return Err(user("The message is too long for a session of someone else.")); }
-        // What another person asks for goes no further here than they could go themselves.
-        if t.far.is_none() && let Some(g) = self.guest(c) && !self.folk().is_some_and(|p| p.may(&g, &t.id, true)) && (t.by.is_none() || t.by != self.known_as(c)) { return Err(user("The one who asked for this turn is another person, and may not write to that session. Tell them so. Only the person you work for can ask for it.")); }
+        // What is said in the channel is read by everyone there, so a session that is shown there reaches only others that are.
+        let shown = self.is_shown(&t.id) || t.native.as_deref().is_some_and(|n| self.is_shown(n));
+        let kept = self.kept_in(c);
+        if kept && (t.far.is_some() || !shown) { return Err(user("This session is shown in a Discord channel, so it can only write to sessions that are shown there too. `sessions` lists them. If the person wants another one in it, they can bring it in with `/interline add` in Discord. Tell them so, and do not look for another way.")); }
+        // What another person asks for goes no further here than they could go themselves. In the channel that is every session
+        // there, for those whose words the owner lets count like their own.
+        if t.far.is_none() && let Some((g, lead)) = self.guest_of(c) && !(lead && shown) && !self.folk().is_some_and(|p| p.may(&g, &t.id, true)) && (t.by.is_none() || t.by != self.known_as(c)) { return Err(user("The one who asked for this turn is another person, and may not write to that session. Tell them so. Only the person you work for can ask for it.")); }
         let me = self.caller(c);
         if me.as_ref().is_some_and(|m| m.talk == t.id) || (c.native.is_some() && c.native == t.native) { return Err(user("That is this session itself.")); }
         // Where an answer can go: only a session that is known by an id of its own can be written to.
@@ -222,7 +227,7 @@ impl Bridge {
         if t.by.is_some() && t.by == me.as_ref().map(|m| m.talk.clone()) { self.helped(c, &t.account); }
         let again = old.is_some();
         let id = old.map_or_else(new_id, |m| m.id);
-        let post = Post { by: who, native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: wait, told: false, read_at: None, back_at: None, who: t.far.as_ref().map(|f| f.1.clone()) };
+        let post = Post { lead: false, by: who, native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: wait, told: false, read_at: None, back_at: None, who: t.far.as_ref().map(|f| f.1.clone()) };
         let ask = Ask { id: id.clone(), from: from.id.clone(), run: Some(c.run.clone()).filter(|r| !r.is_empty()), step: a.step.map(|s| clip(s.trim(), 60)).filter(|s| !s.is_empty()), agent: t.agent, account: t.account.clone(), role: None, model: None, access: Access::Read, folder: t.folder.clone(),
             task, status: AskStatus::Queued, activity: String::new(), output: String::new(), session: None, to: Some(t.id.clone()), post: Some(post), branch: None, changed: String::new(), blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None };
         { let mut all = self.asks.lock().unwrap(); all.retain(|x| x.id != id); all.push_front(ask); all.truncate(KEPT); }
@@ -231,7 +236,7 @@ impl Bridge {
         let name = me.as_ref().and_then(|m| Some(self.hosts()?.find(&m.talk)?.title)).or_else(|| { let n = self.sessions().into_iter().find(|n| Some(&n.id) == c.native.as_ref())?; n.name.or(n.asked) });
         let sender = format!("{} in {}{}", from.agent.name(), library::base_name(if c.cwd.is_empty() { &a.folder } else { &c.cwd }), name.map(|n| format!(", session \"{}\"", proc::headline(&n, 60))).unwrap_or_default());
         // Someone else's Interline says itself who it is from.
-        let text = if t.far.is_some() { a.task.trim().into() } else { letters::wrap(&id, &sender, back.as_deref(), wait, again, &a.task) };
+        let text = if t.far.is_some() { a.task.trim().into() } else { letters::wrap(&id, &sender, back.as_deref().filter(|_| kept || !shown), wait, again, &a.task) };
         // On disk before it goes anywhere, so that it can be accounted for whatever happens next.
         if t.far.is_none() { self.unsent(|all| { all.insert(id.clone(), text.clone()); }); }
         self.keep();
@@ -250,7 +255,7 @@ impl Bridge {
         let id = new_id();
         // Someone in the Discord channel gets in unread and without a limit only where the owner has said that they may give orders.
         let lead = !read && cap.is_none() && person.starts_with(crate::discord::FROM);
-        let post = Post { by: format!("person:{person}"), native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: false, told: true, read_at: None, back_at: None, who: Some(name.into()) };
+        let post = Post { lead, by: format!("person:{person}"), native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: false, told: true, read_at: None, back_at: None, who: Some(name.into()) };
         let ask = Ask { id: id.clone(), from: t.account.clone(), run: None, step: None, agent: t.agent, account: t.account.clone(), role: None, model: None, access: Access::Read, folder: t.folder.clone(),
             task: clip(text.trim(), 4000), status: AskStatus::Queued, activity: String::new(), output: String::new(), session: None, to: Some(t.id.clone()), post: Some(post), branch: None, changed: String::new(), blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None };
         { let mut all = self.asks.lock().unwrap(); all.push_front(ask); all.truncate(KEPT); }
