@@ -1,0 +1,32 @@
+name: Something is broken
+description: Tell what you did and what happened
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what came instead. Leave out keys, tokens and private conversations.
+    validations:
+      required: true
+  - type: input
+    id: interline
+    attributes:
+      label: Version of Interline
+      description: Settings, App and updates
+      placeholder: 0.41.0
+    validations:
+      required: true
+  - type: input
+    id: clis
+    attributes:
+      label: Versions of the CLIs
+      description: "`claude --version` and `codex --version`"
+      placeholder: Claude Code 2.1.357, Codex 0.180.0
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [macOS (Apple silicon), macOS (Intel), Windows, Linux]
+    validations:
+      required: true

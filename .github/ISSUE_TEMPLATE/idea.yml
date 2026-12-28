@@ -1,0 +1,15 @@
+name: An idea
+description: Something Interline should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: when
+    attributes:
+      label: When would you use it
+      description: What you are trying to get done, and what you do today instead
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you have in mind
