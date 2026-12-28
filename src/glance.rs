@@ -36,10 +36,12 @@ fn works(t: &Talk) -> Option<String> {
     let jobs = t.jobs.iter().filter(|j| j.running()).count();
     if t.state == TalkState::Working { Some(tr("working", "กำลังทำ").into()) } else if jobs > 0 && waits(t).is_none() { Some(say!("{jobs} in the background", "เบื้องหลัง {jobs} งาน")) } else { None }
 }
-pub fn of(talks: &[Talk], on: bool, newer: Option<String>) -> Glance {
+/// `wrote` has the sessions that someone else sent a message to, which waits to be let in, with their name.
+pub fn of(talks: &[Talk], wrote: &[(String, String)], on: bool, newer: Option<String>) -> Glance {
     let row = |t: &Talk, why: &str| Row { id: t.id.clone(), text: format!("{} ({why})", crate::proc::headline(&t.title, 48)) };
-    let waiting: Vec<Row> = talks.iter().filter_map(|t| waits(t).map(|w| row(t, w))).collect();
-    let working: Vec<Row> = talks.iter().filter_map(|t| works(t).map(|w| row(t, &w))).collect();
+    let from = |t: &Talk| wrote.iter().find(|(s, _)| *s == t.id || Some(s) == t.native.as_ref()).map(|(_, n)| say!("{n} sent a message", "{n} ส่งข้อความมา"));
+    let waiting: Vec<Row> = talks.iter().filter_map(|t| from(t).or_else(|| waits(t).map(String::from)).map(|w| row(t, &w))).collect();
+    let working: Vec<Row> = talks.iter().filter_map(|t| works(t).filter(|_| from(t).is_none()).map(|w| row(t, &w))).collect();
     Glance { on, waiting: waiting.len(), working: working.len(), rows: waiting.into_iter().take(NAMED).chain(working.into_iter().take(NAMED)).collect(), newer, thai: crate::lang::thai() }
 }
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -62,12 +64,12 @@ mod tests {
     #[test]
     fn says_who_waits_before_who_works() {
         let mut all = vec![talk(0, TalkState::Working, None), talk(1, TalkState::Idle, None), talk(2, TalkState::Idle, Some(Needs::Look)), talk(3, TalkState::Waiting, None)];
-        let g = of(&all, true, None);
+        let g = of(&all, &[], true, None);
         assert_eq!((g.head().as_str(), g.more()), ("2 waiting for you, 1 working", 0));
         assert_eq!(g.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["Job 2 (done, not seen yet)", "Job 3 (waiting for your answer)", "Job 0 (working)"]);
         all.extend((4..12).map(|i| talk(i, TalkState::Working, None)));
-        assert_eq!(of(&all, true, None).more(), 3);
+        assert_eq!(of(&all, &[], true, None).more(), 3);
         all.iter_mut().for_each(|t| { t.state = TalkState::Idle; t.needs = None; });
-        assert_eq!(of(&all, true, None).head(), "Nothing at work");
+        assert_eq!(of(&all, &[], true, None).head(), "Nothing at work");
     }
 }

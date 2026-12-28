@@ -3,6 +3,7 @@
 //! The session belongs to the vendor's own app: that is where the person talks, approves and sees
 //! the work. A helper has nobody to ask, so it runs shut in: it reads, or it writes inside one
 //! folder without network. Whatever needs more than that is handed back to the session.
+use crate::paths::Real;
 use crate::lang::tr;
 use crate::say;
 use crate::marks::Marks;
@@ -187,7 +188,7 @@ impl Bridge {
     }
     fn helped(&self, c: &Caller, account: &str) { if let (Some(me), Some(h)) = (self.caller(c), self.hosts()) { h.helped(&me.talk, account); } }
     fn allowed(&self, c: &Caller) -> Option<Vec<String>> { self.caller(c)?.helpers }
-    fn hosts(&self) -> Option<Arc<Hosts>> { self.hosts.get()?.upgrade() }
+    pub fn hosts(&self) -> Option<Arc<Hosts>> { self.hosts.get()?.upgrade() }
     /// The sessions elsewhere as they are now. With no page open nobody else looks for them.
     pub async fn around(self: &Arc<Self>) -> Vec<Native> {
         if now().saturating_sub(self.looked.load(std::sync::atomic::Ordering::Relaxed)) > 6000 { crate::sessions::once(self).await; }
@@ -319,8 +320,8 @@ impl Bridge {
             Some(s) => Some(self.asks.lock().unwrap().iter().find(|x| x.session.as_ref() == Some(s)).cloned().ok_or_else(|| user(format!("No helper with session \"{s}\" is known, and no session on Interline's page has that id. Leave `session` out to start a new helper. `sessions` lists the ones that are open.")))?),
         };
         let agent = earlier.as_ref().map(|e| e.agent).or(a.agent).unwrap_or(match from.agent { Agent::Claude => Agent::Codex, _ => Agent::Claude });
-        let folder = Path::new(&a.folder).canonicalize().ok().filter(|p| Path::new(&a.folder).is_absolute() && p.is_dir()).ok_or_else(|| user("`folder` must be the absolute path of an existing folder."))?;
-        if folder.parent().is_none() || user_home().canonicalize().is_ok_and(|h| h.starts_with(&folder)) { return Err(user("`folder` is too wide. Use the project's own folder.")); }
+        let folder = Path::new(&a.folder).real().ok().filter(|p| Path::new(&a.folder).is_absolute() && p.is_dir()).ok_or_else(|| user("`folder` must be the absolute path of an existing folder."))?;
+        if folder.parent().is_none() || user_home().real().is_ok_and(|h| h.starts_with(&folder)) { return Err(user("`folder` is too wide. Use the project's own folder.")); }
         let repo = git::inspect(&folder.to_string_lossy()).await.ok();
 
         let lib = library::load(repo.as_ref().map(|r| Path::new(&r.root)));
@@ -329,7 +330,7 @@ impl Bridge {
         let judge = role.is_some_and(|r| r.output == OutputKind::Verdict);
         let access = if judge { Access::Read } else if a.isolated { Access::Write } else { a.access.or(earlier.as_ref().map(|e| e.access)).or(role.map(|r| r.access)).unwrap_or(Access::Read) };
         if (a.diff_from.is_some() || a.isolated) && repo.is_none() { return Err(user("This folder is not a git repository with a commit, which `diff_from` and `isolated` need. A helper can still work in it with `access`: \"write\".")); }
-        if access == Access::Write && repo.is_none() && watch::too_wide(&folder, &user_home().canonicalize().unwrap_or_else(|_| user_home())) { return Err(user("A helper may not write in this folder: it is not a git repository, and it holds much more than one project. Use the folder of the project itself.")); }
+        if access == Access::Write && repo.is_none() && watch::too_wide(&folder, &user_home().real().unwrap_or_else(|_| user_home())) { return Err(user("A helper may not write in this folder: it is not a git repository, and it holds much more than one project. Use the folder of the project itself.")); }
         if a.isolated && a.session.is_some() { return Err(user("`isolated` starts fresh, so it cannot go with `session`.")); }
         let account = self.account_for(from, c, agent, a.account.clone().or_else(|| earlier.as_ref().map(|e| e.account.clone()))).await?;
         let project = library::load_projects().into_iter().find(|p| repo.as_ref().is_some_and(|r| r.root == p.path));
@@ -402,9 +403,9 @@ impl Bridge {
         if h.is_guest(&me.talk) { return Err(user("What you are doing now was asked by another session, so you cannot open further ones for it. Answer here instead.")); }
         let mine = h.find(&me.talk).ok_or_else(|| user("This session has been closed in Interline."))?;
         // The same rights in another place would be more than this session has.
-        let folder = Path::new(&a.folder).canonicalize().ok().filter(|p| Path::new(&a.folder).is_absolute() && p.is_dir()).ok_or_else(|| user("`folder` must be the absolute path of an existing folder."))?;
+        let folder = Path::new(&a.folder).real().ok().filter(|p| Path::new(&a.folder).is_absolute() && p.is_dir()).ok_or_else(|| user("`folder` must be the absolute path of an existing folder."))?;
         let root = git::inspect(&mine.folder).await.map_or_else(|_| mine.folder.clone(), |r| r.root);
-        if !Path::new(&root).canonicalize().is_ok_and(|r| folder.starts_with(r)) { return Err(user(format!("A sub-session works in this session's own project, {root}. The person can open one for another folder on Interline's page."))); }
+        if !Path::new(&root).real().is_ok_and(|r| folder.starts_with(r)) { return Err(user(format!("A sub-session works in this session's own project, {root}. The person can open one for another folder on Interline's page."))); }
         let agent = a.agent.unwrap_or(mine.agent);
         let account = self.account_for(from, c, agent, a.account.clone().or_else(|| (agent == mine.agent).then(|| mine.account.clone()))).await?;
         let clean = |s: &Option<String>| s.clone().filter(|s| !s.trim().is_empty());
@@ -440,7 +441,7 @@ impl Bridge {
 
         let tree = match (&j.repo, j.isolated) { (Some(repo), true) => Some(Worktree::add(repo, j.id).await?), _ => None };
         // An isolated helper works in the same subfolder of its own copy.
-        let cwd = match (&tree, &j.repo) { (Some(t), Some(repo)) => t.path.join(j.folder.strip_prefix(repo.canonicalize()?).unwrap_or(Path::new(""))), _ => j.folder.clone() };
+        let cwd = match (&tree, &j.repo) { (Some(t), Some(repo)) => t.path.join(j.folder.strip_prefix(repo.real()?).unwrap_or(Path::new(""))), _ => j.folder.clone() };
         let r = self.turn(&j, &cwd, tree.as_ref(), tell, stop, &permit).await;
         self.change(j.id, |a| a.peak_mb = permit.peak());
         if let Some(t) = tree { t.close(r.is_ok()).await; }
@@ -508,7 +509,7 @@ struct Worktree { repo: PathBuf, path: PathBuf, branch: String }
 impl Worktree {
     async fn add(repo: &Path, id: &str) -> Result<Worktree> {
         // The real path: a sandbox may refuse to write through a link, such as a ~/.interline kept elsewhere.
-        let t = Worktree { repo: repo.into(), path: at("helpers").canonicalize()?.join(id), branch: format!("interline/{id}") };
+        let t = Worktree { repo: repo.into(), path: at("helpers").real()?.join(id), branch: format!("interline/{id}") };
         git::add_worktree(repo, &t.path, &t.branch, "HEAD").await?;
         Ok(t)
     }

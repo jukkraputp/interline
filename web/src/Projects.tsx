@@ -2,11 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { DiskEstimate, Found, Project, Remote, RemoteStatus, What } from './types.ts';
 import { api, useApp } from './api.ts';
 import { ErrandBox, startErrand } from './Errand.tsx';
-import { Action, Field, ago, ram } from './bits.tsx';
+import { Action, Field, ago, ram, short as near } from './bits.tsx';
 import { agentName } from './LineMap.tsx';
 import { tr } from './tr.ts';
 
-const useShort = () => { const { userHome } = useApp().state; return (p: string) => (p.startsWith(`${userHome}/`) ? `~${p.slice(userHome.length)}` : p); };
+const useShort = () => { const { userHome } = useApp().state; return (p: string) => near(p, userHome); };
 
 export function Projects() {
   const { state } = useApp();
@@ -38,7 +38,7 @@ function Finder() {
     setError('');
     try { await api('PUT', 'projects', { path, setup: '', test: '', copy: [], spawn: 'same-dir' }); setQ(''); setWalking(false); } catch (e) { setError((e as Error).message); }
   };
-  const path = /^(\/|~\/|[A-Za-z]:\\)/.test(q.trim()) ? q.trim() : '';
+  const path = /^(\/|~[\\/]|[A-Za-z]:[\\/])/.test(q.trim()) ? q.trim() : '';
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const left = (found ?? []).filter((f) => !state.projects.some((p) => p.path === f.path));
   const match = path ? left.filter((f) => f.path.startsWith(path.replace(/^~/, state.userHome))) : left.filter((f) => words.every((w) => short(f.path).toLowerCase().includes(w)));

@@ -1,12 +1,13 @@
 import { arrange, type Move } from './Arrange.tsx';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { base, cliName, homeless } from './bits.tsx';
-import type { Habit, Account, Agent, Ask, Errand, Improve, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update, Reading, Said } from './types.ts';
+import type { Habit, Account, Agent, Ask, Errand, Improve, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update, Reading, Said, People } from './types.ts';
 import { thai, tr } from './tr.ts';
 
 export interface AppState {
+  people: People;
   /** By folder: the accounts work there used last. */ habits: Record<string, Habit>;
-  home: string; userHome: string; /** Editors on this computer: the start of their links, and their names. */ editors: [string, string][]; mac: boolean; version: string; update: Update; improve: Improve; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; /** Sessions kept at the top, by the id in their address. */ pins: string[]; /** Sessions and folders in the order the person gave them. */ order: string[]; said: Said[]; /** By account, once read. */ limits: Record<string, Reading>; talks: Talk[]; remotes: RemoteStatus[]; errands: Errand[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
+  home: string; userHome: string; /** Editors on this computer: the start of their links, and their names. */ editors: [string, string][]; mac: boolean; windows: boolean; version: string; update: Update; improve: Improve; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; /** Sessions kept at the top, by the id in their address. */ pins: string[]; /** Sessions and folders in the order the person gave them. */ order: string[]; said: Said[]; /** By account, once read. */ limits: Record<string, Reading>; talks: Talk[]; remotes: RemoteStatus[]; errands: Errand[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
   broken: { kind: string; id: string; source: string; error: string }[];
 }
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
@@ -77,6 +78,7 @@ export function useAppState(): { app: App | null; error: string; notice: { text:
       const m = JSON.parse(ev.data) as Push;
       for (const f of listeners) f(m);
       if (m.t === 'library') void reload();
+      if (m.t === 'people') setState((s) => s && { ...s, people: m.people });
       if (m.t === 'improve') setState((s) => s && { ...s, improve: m.improve });
       if (m.t === 'errands') setState((s) => s && { ...s, errands: m.errands });
       if (m.t === 'update') setState((s) => s && { ...s, update: m.update });

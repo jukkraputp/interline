@@ -33,7 +33,7 @@ fn inbox(home: &Path, id: &str) -> Option<PathBuf> {
 }
 /// Whether a message can get to it now.
 pub fn reachable(a: &Account, id: &str) -> bool {
-    match a.agent { Agent::Codex => true, Agent::Claude => inbox(&accounts::home(a), id).is_some(), Agent::Agy => false }
+    match a.agent { Agent::Codex => true, Agent::Claude => cfg!(unix) && inbox(&accounts::home(a), id).is_some(), Agent::Agy => false }
 }
 /// Hands the text over. Codex reads it when it is free, Claude Code also between two steps of its work.
 /// An error means that it did not arrive, and false that this is not known.

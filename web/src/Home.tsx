@@ -2,7 +2,7 @@ import { ArrowUp, ChevronDown, Folder, FolderPlus, MessageSquare } from 'lucide-
 import { useEffect, useRef, useState } from 'react';
 import type { AccountStatus, Agent, Found, Mode } from './types.ts';
 import { api, useApp } from './api.ts';
-import { Action, Field, Popover, base, cliName, homeless } from './bits.tsx';
+import { Action, Field, Popover, base, cliName, homeless, short as near } from './bits.tsx';
 import { AccountPick } from './AccountPick.tsx';
 import { ModelPick, kept, useModels } from './Models.tsx';
 import { ModePick, Words } from './Session.tsx';
@@ -104,15 +104,15 @@ const Place = ({ folder }: { folder: string }) => <>{folder === NONE ? <MessageS
 function Picker({ folder, onPick, up }: { up: boolean; folder: string; onPick: (p: string) => void }) {
   return <Popover up={up} label={tr('Pick a folder', 'เลือกโฟลเดอร์')} title={folder === NONE ? tr('Pick a folder', 'เลือกโฟลเดอร์') : folder} button={<><Place folder={folder} /><ChevronDown aria-hidden="true" className="chev" /></>}>{(close) => <Folders folder={folder} onPick={(p) => { onPick(p); close(); }} />}</Popover>;
 }
-const above = (p: string) => p.replace(/[\\/][^\\/]+[\\/]?$/, '') || '/';
+const above = (p: string) => p.replace(/[\\/][^\\/]+[\\/]?$/, '').replace(/^[A-Za-z]:$/, '$&\\') || '/';
 function Folders({ folder, onPick }: { folder: string; onPick: (p: string) => void }) {
   const { state } = useApp();
   const [q, setQ] = useState('');
   const [making, setMaking] = useState(false);
   const [found, setFound] = useState<Found[]>([]);
   useEffect(() => { api<Found[]>('GET', 'projects/found').then(setFound, () => {}); }, []);
-  const short = (p: string) => (p === state.userHome ? '~' : p.startsWith(`${state.userHome}/`) ? `~${p.slice(state.userHome.length)}` : p);
-  const typed = q.trim(), path = /^(\/|~\/|[A-Za-z]:\\)/.test(typed) ? typed.replace(/^~/, state.userHome) : '';
+  const short = (p: string) => (p === state.userHome ? '~' : near(p, state.userHome));
+  const typed = q.trim(), path = /^(\/|~[\\/]|[A-Za-z]:[\\/])/.test(typed) ? typed.replace(/^~/, state.userHome) : '';
   const all = [...new Set([...state.projects.map((p) => p.path), ...state.talks.map((t) => t.folder), ...state.sessions.map((s) => s.folder), ...found.map((f) => f.path)])].filter((p) => !homeless(p));
   if (making) return <Making name={path ? '' : typed} around={[...(folder === NONE ? [] : [folder]), ...all].map(above)} short={short} onMade={onPick} onBack={() => setMaking(false)} />;
   const match = [...(path && !all.includes(path) ? [path] : []), ...all.filter((p) => typed.toLowerCase().split(/\s+/).every((w) => short(p).toLowerCase().includes(w) || p.toLowerCase().includes(w)))].slice(0, 40);

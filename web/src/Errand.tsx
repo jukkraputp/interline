@@ -21,6 +21,10 @@ export function ErrandBox({ what, claude, onDone, terminal }: { what: What; clau
   const say = (t: string) => api('POST', `errands/${e.id}`, { text: t }).then(() => { setText(''); setSent(true); }, fail);
   const end = () => api('DELETE', `errands/${e.id}`, {}).catch(fail);
   const screen = <pre className="box">{e.screen || tr('Nothing printed yet', 'ยังไม่มีข้อความ')}</pre>, last = e.screen.trimEnd().split('\n').pop() ?? '';
+  if (e.state === 'away') return (
+    <div className="stuck"><p role="status"><b>{tr('A terminal window has opened', 'เปิดหน้าต่าง terminal ให้แล้ว')}</b>{tr('. Do it there, then come back', ' ทำต่อที่นั่นแล้วกลับมาหน้านี้')}</p><p className="hint">{tr('If no window appeared, run this command yourself: ', 'ถ้าไม่มีหน้าต่างขึ้นมา รันคำสั่งนี้เอง ')}<code>{e.screen}</code></p>
+      <div className="row"><Action className="primary" run={async () => { await done.current(); await end(); }}>{tr('Done', 'เรียบร้อย')}</Action></div></div>
+  );
   if (e.state === 'failed') return (
     <div className="stuck" role="alert">
       <p><b>{what.what === 'remote' ? tr('The remote could not open', 'ยังเปิดรีโมตไม่ได้') : tr('Sign-in failed', 'ล็อกอินไม่สำเร็จ')}</b>{tr('. The CLI says', ' CLI ตอบว่า')}</p>{screen}

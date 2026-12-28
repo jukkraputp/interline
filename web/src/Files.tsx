@@ -10,6 +10,8 @@ import { Zoom } from './Zoom.tsx';
 export interface Found { path: string; kind: 'image' | 'video' | 'text' | 'folder' | 'other'; size: number; /** What to call it, when the file is a copy with a name of its own. */ title?: string }
 /** The folder that short names are meant from. Without one, names stay words. */
 export const Folder = createContext<string | null>(null);
+/** The conversation is about another computer, where a file of the same name here is not the one that is meant. */
+export const Foreign = createContext(false);
 export const mediaUrl = (path: string) => `/api/files/media?path=${encodeURIComponent(path)}`;
 
 // Every name is asked for once, and all of one moment together. A file that is not there may still come.
@@ -35,7 +37,7 @@ async function ask(folder: string) {
   }
 }
 function useFound(names: string[]): (Found | null)[] {
-  const folder = useContext(Folder), [, more] = useState(0), all = names.join('\0');
+  const here = useContext(Folder), far = useContext(Foreign), folder = far ? null : here, [, more] = useState(0), all = names.join('\0');
   useEffect(() => {
     if (!folder || !all) return;
     let on = true;
@@ -135,7 +137,7 @@ export function FileView() {
         <Action className="quiet" run={() => start('folder')}><FolderOpen aria-hidden="true" />{state.mac ? tr('Show in Finder', 'แสดงใน Finder') : tr('Show in folder', 'แสดงในโฟลเดอร์')}</Action></div></header>
     {f.kind === 'image' || f.kind === 'video' ? <Zoom key={f.path} video={f.kind === 'video'} {...(many ? { go } : {})} sides={many && <>{turn(-1)}{turn(1)}</>}><Media file={f} large from={open!.from} /></Zoom> : <div className="file-body" ref={body} tabIndex={0}>
       {error ? <p className="alert" role="alert">{error}</p> : !text ? <p className="empty">{tr('Opening the file', 'กำลังเปิดไฟล์')}</p>
-        : written && !raw ? <Folder.Provider value={f.path.slice(0, f.path.lastIndexOf('/')) || '/'}><Markdown text={text.text} files /></Folder.Provider>
+        : written && !raw ? <Folder.Provider value={f.path.replace(/[\\/][^\\/]*$/, '') || '/'}><Markdown text={text.text} files /></Folder.Provider>
         : <div className="numbered"><pre aria-hidden="true">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre><pre>{text.text}</pre>{open!.line !== null && open!.line <= lines && <span ref={mark} className="mark" style={{ top: `${(open!.line - 1) * 1.25}rem` }}><span className="sr">{tr('Line ', 'บรรทัด ')}{open!.line}</span></span>}</div>}
       {text?.cut && <p className="note">{tr('Only the first 1 MB is shown', 'แสดงแค่ 1 MB แรก')}</p>}
     </div>}</div>}</dialog>;

@@ -12,6 +12,7 @@ pub mod line;
 pub mod models;
 pub mod trail;
 
+use crate::paths::Real;
 use crate::lang::tr;
 use crate::say;
 use crate::marks::{Needs, asks};
@@ -198,7 +199,7 @@ impl Hosts {
         let account = accounts::get_for(n.account.as_deref().unwrap_or(n.agent.id()), n.agent)?;
         accounts::ready(&account).await?;
         if n.folder.is_empty() { std::fs::create_dir_all(&place)?; }
-        let folder = place.canonicalize()?;
+        let folder = place.real()?;
         let helpers = n.helpers.clone();
         let id = self.add(&account, &folder.to_string_lossy(), if n.text.trim().is_empty() { tr("Attachments", "ไฟล์แนบ") } else { &n.text }, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty()), n.effort.filter(|e| !e.trim().is_empty())), None);
         if !n.folder.is_empty() { for f in [n.folder.as_str(), &folder.to_string_lossy()] { habits::note(f, account.agent, &account.id, &helpers); } }
@@ -216,7 +217,7 @@ impl Hosts {
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, helped: vec![], using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, quiet: None, snag: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), trail: Default::default(), created_at: now(), last_at: now() };
+        let talk = Talk { id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, queue: vec![], helped: vec![], using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, quiet: None, snag: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), trail: Default::default(), created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
         self.all.lock().unwrap().insert(id.clone(), Live::new(talk, items));
@@ -250,6 +251,31 @@ impl Hosts {
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { (l.halted, l.guest) = (false, false); }
         self.save();
         self.hand(id, Do::Send(text))
+    }
+    /// Keeps a message for when the turn that runs is over. With none running it goes at once.
+    pub fn queue(self: &Arc<Self>, id: &str, text: String) -> Result<()> {
+        let text = text.trim().to_string();
+        if text.is_empty() { return Err(user(tr("There is nothing typed yet", "ยังไม่ได้พิมพ์อะไร"))); }
+        let t = self.get(id)?;
+        if t.state == TalkState::Idle && t.queue.is_empty() { return self.send(id, text); }
+        if t.queue.len() >= 50 { return Err(user(tr("There is no room for more messages in the queue", "คิวเต็มแล้ว"))); }
+        self.change(id, |t| t.queue.push(Queued { id: new_id(), text }));
+        self.save();
+        if t.state == TalkState::Idle { self.next(id); }
+        Ok(())
+    }
+    /// Takes a message out of the queue. With `now` it is said at once, also in the middle of a turn.
+    pub fn unqueue(self: &Arc<Self>, id: &str, which: &str, now: bool) -> Result<()> {
+        let q = self.get(id)?.queue.into_iter().find(|q| q.id == which).ok_or_else(|| user(tr("This message was sent already", "ข้อความนี้ส่งไปแล้ว")))?;
+        self.change(id, |t| t.queue.retain(|q| q.id != which));
+        self.save();
+        if now && let Err(e) = self.send(id, q.text.clone()) { self.change(id, |t| t.queue.insert(0, q)); self.save(); return Err(e); }
+        Ok(())
+    }
+    /// Says the first message of the queue, if the session is free.
+    fn next(self: &Arc<Self>, id: &str) {
+        let Some(q) = self.get(id).ok().filter(|t| t.state == TalkState::Idle).and_then(|t| t.queue.into_iter().next()) else { return };
+        if let Err(e) = self.unqueue(id, &q.id, true) { eprintln!("queue: {e:#}"); }
     }
     /// Whether a session goes on by itself when its quota is back. It stays on the same account.
     pub fn go_on(&self, id: &str, on: bool) -> Result<()> {
@@ -377,7 +403,7 @@ impl Hosts {
         let gone = self.all.lock().unwrap().remove(id);
         if let Some(l) = gone {
             // Its own folder goes with it when nothing was made there. This removes only an empty one.
-            if at(NO_FOLDER).canonicalize().is_ok_and(|d| Path::new(&l.talk.folder).parent() == Some(&d)) { let _ = std::fs::remove_dir(&l.talk.folder); }
+            if at(NO_FOLDER).real().is_ok_and(|d| Path::new(&l.talk.folder).parent() == Some(&d)) { let _ = std::fs::remove_dir(&l.talk.folder); }
             if let Some(tx) = l.tx { let _ = tx.send(Do::Close); }
             // What stood under it moves up to where it stood.
             let below: Vec<String> = self.all.lock().unwrap().values().filter(|x| x.talk.parent.as_deref() == Some(id)).map(|x| x.talk.id.clone()).collect();
@@ -518,6 +544,8 @@ impl Hosts {
         let open: Vec<Item> = self.all.lock().unwrap().get(id).and_then(|l| Some((l, l.items.as_ref()?))).map(|(l, i)| i.iter().filter(|i| i.state == StepState::Running && !l.talk.jobs.iter().any(|j| j.running() && j.id == i.id)).cloned().collect()).unwrap_or_default();
         for i in open { self.item(id, Item { state: StepState::Failed, ..i }); }
         if let Ok(t) = self.get(id) { self.bridge.spend(&t.account); }
+        // What the person stopped, or what broke, does not go on with the queue by itself.
+        let mut goes = false;
         let (mut halted, mut asked, mut recent, always) = (false, false, String::new(), self.bridge.settings().go_on);
         if let Some(l) = self.all.lock().unwrap().get_mut(id) {
             l.words.clear();
@@ -528,7 +556,8 @@ impl Hosts {
         }
         self.change(id, |t| {
             if why.is_none() { (t.full, t.go_on) = (None, None); }
-            t.needs = if t.full.is_some() { (!t.go_on.unwrap_or(always)).then_some(Needs::Quota) } else if why.is_some() { Some(Needs::Error) } else if halted { None } else if asked { Some(Needs::Answer) }
+            goes = why.is_none() && !halted && !t.queue.is_empty();
+            t.needs = if goes { None } else if t.full.is_some() { (!t.go_on.unwrap_or(always)).then_some(Needs::Quota) } else if why.is_some() { Some(Needs::Error) } else if halted { None } else if asked { Some(Needs::Answer) }
                 else if t.mode == Mode::Plan && t.agent != Agent::Claude { Some(Needs::Plan) }
                 // With something still running beside it, it comes back by itself.
                 else if t.jobs.iter().any(Job::running) { None } else { Some(Needs::Look) };
@@ -538,6 +567,8 @@ impl Hosts {
         });
         // Last, so that whoever waits for the end finds all of it.
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.turns += 1; }
+        // Not from in here: whoever called this may still have something to put in order.
+        if goes && let Some(h) = self.bridge.hosts() { let id = id.to_string(); tokio::spawn(async move { h.next(&id); }); }
     }
 
     async fn run(self: Arc<Self>, id: String, talk: Talk, mut rx: mpsc::UnboundedReceiver<Do>) {

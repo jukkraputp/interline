@@ -26,7 +26,7 @@ pub struct Repo { pub root: String, pub sha: String, pub branch: String, pub dir
 pub async fn inspect(path: &str) -> Result<Repo> {
     let p = Path::new(path);
     if !p.is_absolute() || !p.is_dir() { return Err(user(say!("The folder {path} was not found", "ไม่พบโฟลเดอร์ {path}"))); }
-    let root = git(p, &["rev-parse", "--show-toplevel"]).await.map_err(|_| user(tr("This folder is not a git repository yet. Run git init and make a first commit", "โฟลเดอร์นี้ยังไม่เป็น git repository รัน git init แล้ว commit ครั้งแรกก่อน")))?.trim().to_string();
+    let root = crate::paths::native(git(p, &["rev-parse", "--show-toplevel"]).await.map_err(|_| user(tr("This folder is not a git repository yet. Run git init and make a first commit", "โฟลเดอร์นี้ยังไม่เป็น git repository รัน git init แล้ว commit ครั้งแรกก่อน")))?.trim());
     let r = Path::new(&root);
     let sha = git(r, &["rev-parse", "--verify", "HEAD"]).await.map_err(|_| user(tr("This repository has no commit yet. Make the first one before you start", "repository นี้ยังไม่มี commit สร้าง commit แรกก่อน แล้วค่อยเริ่มงาน")))?.trim().to_string();
     let branch = git(r, &["rev-parse", "--abbrev-ref", "HEAD"]).await?.trim().to_string();
@@ -188,6 +188,17 @@ pub async fn begin(at: &Path) -> Result<()> {
 }
 /// Copies a folder whole. Where the disk can share the blocks, it does.
 pub async fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    // Windows has no `cp`.
+    if cfg!(windows) {
+        fn all(from: &Path, to: &Path) -> std::io::Result<()> {
+            if !from.is_dir() { return fs::copy(from, to).map(drop); }
+            fs::create_dir_all(to)?;
+            for f in fs::read_dir(from)? { let f = f?; all(&f.path(), &to.join(f.file_name()))?; }
+            Ok(())
+        }
+        let (a, b) = (from.to_path_buf(), to.to_path_buf());
+        return tokio::task::spawn_blocking(move || all(&a, &b)).await?.map_err(Into::into);
+    }
     let tries: &[&[&str]] = if cfg!(target_os = "macos") { &[&["-cR"], &["-R"]] } else { &[&["-a", "--reflink=auto"], &["-R"]] };
     let mut last = String::new();
     for t in tries {

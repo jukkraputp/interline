@@ -1,5 +1,6 @@
 //! Looks for a newer Interline and puts it in place: on a Mac the ready-made program of that release, and
 //! else one built here with the person's own cargo.
+use crate::paths::Real;
 use crate::lang::tr;
 use crate::say;
 use crate::bridge::Bridge;
@@ -50,12 +51,15 @@ fn newest(listed: &str) -> Option<String> {
 fn cargo_home() -> PathBuf { std::env::var_os("CARGO_HOME").map_or_else(|| paths::user_home().join(".cargo"), PathBuf::from) }
 /// Where the program is kept: with what cargo installs, or where install.sh puts it on a computer without Rust.
 fn installed() -> PathBuf {
-    let (cargos, own) = (cargo_home().join("bin").join(if cfg!(windows) { "interline.exe" } else { "interline" }), paths::user_home().join(".local/bin/interline"));
+    #[cfg(windows)] let own = crate::windows::place();
+    #[cfg(not(windows))] let own = paths::user_home().join(".local/bin/interline");
+    let cargos = cargo_home().join("bin").join(NAME);
     if !cargos.exists() && own.exists() { own } else { cargos }
 }
-/// The ready-made program of a release, and where releases keep theirs. Only made for Macs.
-const FILE: &str = "interline-macos.tar.gz";
-fn downloads() -> Option<String> { std::env::var("INTERLINE_DOWNLOADS").ok().or_else(|| Some(format!("{}/releases/download", repo())).filter(|u| cfg!(target_os = "macos") && u.starts_with("https://github.com/"))) }
+/// The ready-made program of a release, and where releases keep theirs. Made for Macs and Windows.
+const FILE: &str = if cfg!(windows) { "interline-windows.tar.gz" } else { "interline-macos.tar.gz" };
+const NAME: &str = if cfg!(windows) { "interline.exe" } else { "interline" };
+fn downloads() -> Option<String> { std::env::var("INTERLINE_DOWNLOADS").ok().or_else(|| Some(format!("{}/releases/download", repo())).filter(|u| cfg!(any(target_os = "macos", windows)) && u.starts_with("https://github.com/"))) }
 async fn tool(dir: &Path, program: &str, args: &[&str], limit: u64) -> Result<proc::Done> {
     let mut c = proc::command(program, dir, &quiet_env());
     c.args(args);
@@ -70,8 +74,8 @@ async fn said_version(program: &Path) -> Result<String> {
 fn cargo() -> Option<PathBuf> { which::which("cargo").ok().or_else(|| Some(cargo_home().join("bin/cargo")).filter(|p| p.exists())) }
 
 fn blocked() -> Option<String> {
-    let same = |a: &Path, b: &Path| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b);
-    if app::bundle().is_none() && !std::env::current_exe().is_ok_and(|e| same(&e, &installed())) { return Some(tr("This one was not installed the way the README says, so it cannot update itself", "ตัวนี้ไม่ได้ติดตั้งด้วยวิธีใน README จึงอัปเดตตัวเองไม่ได้").into()); }
+    let same = |a: &Path, b: &Path| a.real().ok().zip(b.real().ok()).is_some_and(|(a, b)| a == b);
+    if app::bundle().is_none() && !crate::windows::me().is_ok_and(|e| same(&e, &installed())) { return Some(tr("This one was not installed the way the README says, so it cannot update itself", "ตัวนี้ไม่ได้ติดตั้งด้วยวิธีใน README จึงอัปเดตตัวเองไม่ได้").into()); }
     if cargo().is_none() && downloads().is_none() { return Some(tr("cargo was not found on this computer. Install Rust first, for example with brew install rust", "ไม่พบ cargo ในเครื่อง ติดตั้ง Rust ก่อน เช่น brew install rust").into()); }
     None
 }
@@ -135,6 +139,8 @@ impl Updates {
         let new = installed();
         let says = said_version(&new).await?;
         if says != format!("interline {version}") { return Err(user(say!("What was installed says its version is {says}", "ตัวที่ติดตั้งได้บอกเวอร์ชันว่า {says}"))); }
+        // The one without a console is made from it.
+        #[cfg(windows)] if new.with_file_name(crate::windows::SILENT).exists() { crate::windows::make_silent(&new)?; }
         for b in [app::bundle(), Some(app::place()).filter(|p| p.exists())].into_iter().flatten().collect::<std::collections::BTreeSet<_>>() { app::install(&new, &b, version)?; }
         Ok(())
     }
@@ -152,15 +158,16 @@ impl Updates {
             if name == sum && matches!(d.code, 22 | 37) { return Ok(false); }
             if d.code != 0 { return Err(user(say!("The download failed. What you use now is unchanged\n{}", "ดาวน์โหลดไม่สำเร็จ ตัวที่ใช้อยู่ยังเหมือนเดิม\n{}", d.err.trim()))); }
         }
-        if tool(&dir, "shasum", &["-a", "256", "-c", &sum], 60).await?.code != 0 { return Err(user(tr("The downloaded file is incomplete or not the one announced. What you use now is unchanged", "ไฟล์ที่ดาวน์โหลดมาไม่ครบหรือไม่ตรงกับที่ประกาศไว้ ตัวที่ใช้อยู่ยังเหมือนเดิม"))); }
-        let got = dir.join("interline");
-        if tool(&dir, "tar", &["-xzf", FILE, "interline"], 60).await?.code != 0 || said_version(&got).await? != format!("interline {version}") { return Err(user(tr("The downloaded file does not run on this computer. What you use now is unchanged", "ไฟล์ที่ดาวน์โหลดมาเปิดบนเครื่องนี้ไม่ได้ ตัวที่ใช้อยู่ยังเหมือนเดิม"))); }
+        if !self::same(&dir, &sum).await? { return Err(user(tr("The downloaded file is incomplete or not the one announced. What you use now is unchanged", "ไฟล์ที่ดาวน์โหลดมาไม่ครบหรือไม่ตรงกับที่ประกาศไว้ ตัวที่ใช้อยู่ยังเหมือนเดิม"))); }
+        let got = dir.join(NAME);
+        if tool(&dir, "tar", &["-xzf", FILE, NAME], 60).await?.code != 0 || said_version(&got).await? != format!("interline {version}") { return Err(user(tr("The downloaded file does not run on this computer. What you use now is unchanged", "ไฟล์ที่ดาวน์โหลดมาเปิดบนเครื่องนี้ไม่ได้ ตัวที่ใช้อยู่ยังเหมือนเดิม"))); }
         // Swapped in whole: one that is running keeps the file it was started from.
         let to = installed();
         let beside = to.with_extension("new");
         if let Some(d) = to.parent() { std::fs::create_dir_all(d)?; }
         std::fs::copy(&got, &beside)?;
-        std::fs::rename(&beside, &to)?;
+        #[cfg(windows)] crate::windows::swap(&beside, &to)?;
+        #[cfg(not(windows))] std::fs::rename(&beside, &to)?;
         let _ = std::fs::remove_dir_all(&dir);
         Ok(true)
     }
@@ -184,8 +191,18 @@ impl Updates {
         Ok(())
     }
 }
+/// Whether the file is the one that was announced with it.
+async fn same(dir: &Path, sum: &str) -> Result<bool> {
+    if !cfg!(windows) { return Ok(tool(dir, "shasum", &["-a", "256", "-c", sum], 60).await?.code == 0); }
+    let want = std::fs::read_to_string(dir.join(sum))?.split_whitespace().next().unwrap_or_default().to_lowercase();
+    let said = tool(dir, "certutil", &["-hashfile", FILE, "SHA256"], 60).await?.out;
+    Ok(want.len() == 64 && said.lines().any(|l| l.replace(' ', "").trim().eq_ignore_ascii_case(&want)))
+}
 /// The program to go on as, after an update in a terminal or at login.
-pub fn successor() -> PathBuf { let p = installed(); if p.exists() { p } else { std::env::current_exe().unwrap_or(p) } }
+pub fn successor() -> PathBuf {
+    // One that was opened without a console goes on without.
+    #[cfg(windows)] if let Ok(e) = std::env::current_exe() && e.file_name().is_some_and(|n| n.eq_ignore_ascii_case(crate::windows::SILENT)) { return e; }
+    let p = installed(); if p.exists() { p } else { std::env::current_exe().unwrap_or(p) } }
 
 #[cfg(test)]
 mod tests {

@@ -1,5 +1,6 @@
 //! Files that a conversation names: whether they are there, what is in them, and opening them on this computer.
 //! Only what lies where agents work can be read from the page, and nothing is ever run by opening it.
+use crate::paths::Real;
 use crate::lang::tr;
 use crate::error::user;
 use crate::paths::{at, user_home};
@@ -31,7 +32,7 @@ pub fn media(p: &Path) -> Option<&'static str> {
         _ => return None,
     })
 }
-fn real(p: &Path) -> Option<PathBuf> { p.canonicalize().ok() }
+fn real(p: &Path) -> Option<PathBuf> { p.real().ok() }
 /// Where agents put things besides the project: what is only there for a while, and what tools handed over.
 fn shared() -> Vec<PathBuf> { [std::env::temp_dir(), "/tmp".into(), at("media"), at(ATTACHED)].iter().filter_map(|p| real(p)).collect() }
 /// The file itself, when the page may show it. `folders` are the ones that sessions work in.
@@ -46,7 +47,7 @@ fn open_to(p: &Path, folders: &[PathBuf]) -> Option<PathBuf> {
 /// What Codex draws is the exception.
 fn personal(p: &Path) -> bool {
     let has = |f: fn(&str) -> bool| p.components().any(|c| f(&c.as_os_str().to_string_lossy()));
-    media(p).is_some() && (!has(|c| c.starts_with('.')) || has(|c| c == "generated_images"))
+    media(p).is_some() && (!has(|c| c.starts_with('.') || cfg!(windows) && c == "AppData") || has(|c| c == "generated_images"))
 }
 fn kind(p: &Path) -> Option<(Kind, u64)> {
     let m = p.metadata().ok()?;
@@ -62,8 +63,10 @@ fn kind(p: &Path) -> Option<(Kind, u64)> {
 /// Looks up one name out of a conversation. A short one is meant from the session's folder.
 pub fn look(folder: &str, name: &str, folders: &[PathBuf]) -> Option<Found> {
     let name = name.strip_prefix("file://").unwrap_or(name);
+    // file:///C:/code
+    let name = name.strip_prefix('/').filter(|n| cfg!(windows) && n.as_bytes().get(1) == Some(&b':')).unwrap_or(name);
     if name.is_empty() || name.len() > 1000 { return None; }
-    let p = match name.strip_prefix("~/") { Some(r) => user_home().join(r), None => Path::new(folder).join(name) };
+    let p = match name.strip_prefix("~/").or_else(|| name.strip_prefix("~\\")) { Some(r) => user_home().join(r), None => Path::new(folder).join(name) };
     if !p.is_absolute() { return None; }
     // macOS puts a narrow space before AM and PM in the names of its recordings, which comes back as a plain one.
     let p = if p.exists() { p } else { PathBuf::from(p.to_string_lossy().replace(" AM", "\u{202f}AM").replace(" PM", "\u{202f}PM")) };
@@ -102,6 +105,10 @@ pub fn part(path: &str, range: Option<&str>, folders: &[PathBuf]) -> Result<Part
 /// Editors that take a file and a line as a link: how the link begins, and the name of the app.
 const EDITORS: [(&str, &str); 5] = [("cursor", "Cursor"), ("vscode", "Visual Studio Code"), ("windsurf", "Windsurf"), ("zed", "Zed"), ("vscode-insiders", "Visual Studio Code - Insiders")];
 pub fn editors() -> Vec<(&'static str, &'static str)> {
+    if cfg!(windows) {
+        let Some(d) = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs")) else { return vec![] };
+        return [(EDITORS[0], "cursor/Cursor.exe"), (EDITORS[1], "Microsoft VS Code/Code.exe"), (EDITORS[2], "Windsurf/Windsurf.exe")].into_iter().filter(|(_, p)| d.join(p).exists()).map(|(e, _)| e).collect();
+    }
     if !cfg!(target_os = "macos") { return vec![]; }
     EDITORS.into_iter().filter(|(_, name)| [PathBuf::from("/Applications"), user_home().join("Applications")].iter().any(|d| d.join(format!("{name}.app")).exists())).collect()
 }
@@ -110,7 +117,8 @@ pub fn open(path: &str, with: &str, line: Option<u32>, folders: &[PathBuf]) -> R
     let p = allowed(path, folders)?;
     let (kind, _) = kind(&p).ok_or_else(|| user(tr("This file is gone", "ไม่พบไฟล์นี้แล้ว")))?;
     if let Some((scheme, _)) = EDITORS.iter().find(|(s, _)| *s == with) {
-        let place: String = p.to_string_lossy().split('/').map(crate::accounts::escaped).collect::<Vec<_>>().join("/");
+        let place = p.to_string_lossy().replace('\\', "/");
+        let place: String = if place.starts_with('/') { place } else { format!("/{place}") }.split('/').map(crate::accounts::escaped).collect::<Vec<_>>().join("/");
         return crate::accounts::open_link(&format!("{scheme}://file{place}{}", line.map(|l| format!(":{l}")).unwrap_or_default()));
     }
     if std::env::var_os("INTERLINE_NO_WINDOWS").is_some() { return Ok(false); } // the tests set this
@@ -119,7 +127,7 @@ pub fn open(path: &str, with: &str, line: Option<u32>, folders: &[PathBuf]) -> R
         let mut c = std::process::Command::new("open");
         match (with, kind) { ("app", Kind::Image | Kind::Video) => c.arg(&p), ("app", Kind::Text) => c.arg("-t").arg(&p), _ => c.arg("-R").arg(&p) };
         c
-    } else if cfg!(windows) { let mut c = std::process::Command::new("explorer"); c.arg(format!("/select,{}", p.display())); c }
+    } else if cfg!(windows) { show_in_folder(&p, with == "app" && kind != Kind::Other) }
     else { let mut c = std::process::Command::new("xdg-open"); c.arg(if with == "app" && matches!(kind, Kind::Image | Kind::Video) { &p } else { &folder }); c };
     use std::process::Stdio;
     let mut child = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
@@ -127,6 +135,14 @@ pub fn open(path: &str, with: &str, line: Option<u32>, folders: &[PathBuf]) -> R
     Ok(true)
 }
 
+/// Explorer wants the quotes around the path alone.
+fn show_in_folder(p: &Path, open: bool) -> std::process::Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut c = std::process::Command::new(if open { "rundll32" } else { "explorer" });
+    if open { c.arg("url.dll,FileProtocolHandler").arg(p); return c; }
+    #[cfg(windows)] { use std::os::windows::process::CommandExt; c.raw_arg(format!("/select,\"{}\"", p.display())); }
+    c
+}
 /// Pictures that a tool handed over inside its answer, put into files so that the page can show them.
 pub fn pictures(answer: &Value) -> Vec<String> {
     let one = |c: &Value| {
@@ -181,8 +197,8 @@ pub fn apart(text: &str) -> (String, Vec<String>) {
     let (mut words, mut files, mut listing) = (vec![], vec![], false);
     let mut lines = text.lines().peekable();
     while let Some(l) = lines.next() {
-        if l == HEAD && lines.peek().is_some_and(|n| n.starts_with("- /")) { listing = true; continue; }
-        if listing && let Some(p) = l.strip_prefix("- ").filter(|p| p.starts_with('/')) { files.push(p.to_string()); continue; }
+        if l == HEAD && lines.peek().and_then(|n| n.strip_prefix("- ")).is_some_and(|p| Path::new(p).is_absolute()) { listing = true; continue; }
+        if listing && let Some(p) = l.strip_prefix("- ").filter(|p| Path::new(p).is_absolute()) { files.push(p.to_string()); continue; }
         listing = false;
         words.push(l);
     }
@@ -222,6 +238,8 @@ mod tests {
     use super::*;
     #[test]
     fn takes_attached_files_apart_again() {
+        #[cfg(windows)] assert_eq!(apart("see\n\n[Attached files]\n- C:\\a b\\x.png"), ("see".into(), vec!["C:\\a b\\x.png".into()]));
+        if cfg!(windows) { return; }
         let t = "look at this\n\n[Attached files]\n- /a/b-1.png\n- /a/c.mov\n\nand this\n\n[Attached files]\n- /a/d.pdf";
         assert_eq!(apart(t), ("look at this\n\n\nand this".into(), vec!["/a/b-1.png".into(), "/a/c.mov".into(), "/a/d.pdf".into()]));
         assert_eq!(apart("[Attached files]\n- /x.png"), (String::new(), vec!["/x.png".into()]));

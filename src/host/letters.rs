@@ -37,7 +37,11 @@ pub fn unwrap(t: &str) -> Option<(String, String)> {
 }
 
 /// The turn that a message began: the line of the conversation it stands on, and how many turns had ended by then.
-struct Begun { item: String, turns: u64, stops: u64, before: Option<Needs> }
+struct Begun { item: String, turns: u64, stops: u64, before: Option<Needs>, _held: Option<Held> }
+/// A session that is held back for one turn. It has its own mode again when this is dropped, unless the person chose another meanwhile.
+struct Held { hosts: Arc<Hosts>, id: String, own: Mode, cap: Mode }
+impl Drop for Held { fn drop(&mut self) { if self.hosts.get(&self.id).is_ok_and(|t| t.mode == self.cap) { let _ = self.hosts.mode(&self.id, self.own); } } }
+fn reach(m: Mode) -> u8 { match m { Mode::Plan => 0, Mode::Ask => 1, Mode::Edit => 2, Mode::Auto => 3 } }
 
 impl Hosts {
     /// A session by its id here, by the CLI's own, or by the end of its address in the browser.
@@ -56,7 +60,7 @@ impl Hosts {
     }
     fn stops(&self, id: &str) -> u64 { self.all.lock().unwrap().get(id).map_or(0, |l| l.stops) }
     /// Begins a turn with it, unless the session is at work.
-    fn begin(self: &Arc<Self>, id: &str, text: &str) -> Result<Option<Begun>> {
+    fn begin(self: &Arc<Self>, id: &str, text: &str, cap: Option<Mode>) -> Result<Option<Begun>> {
         let begun = {
             let mut all = self.all.lock().unwrap();
             let Some(l) = all.get_mut(id) else { return Err(user("That session has been closed in Interline.")) };
@@ -65,18 +69,21 @@ impl Hosts {
             let t = &mut l.talk;
             (t.state, t.error, t.needs, t.suggestion, t.full) = (TalkState::Working, None, None, None, None);
             (l.halted, l.guest) = (false, true);
-            Begun { item: String::new(), turns: l.turns, stops: l.stops, before }
+            Begun { item: String::new(), turns: l.turns, stops: l.stops, before, _held: None }
         };
+        let own = self.get(id)?.mode;
+        let held = cap.filter(|c| reach(*c) < reach(own)).map(|cap| Held { hosts: self.clone(), id: id.into(), own, cap });
+        if let Some(h) = &held { self.mode(id, h.cap)?; }
         self.change(id, |_| {});
         let item = Item::user(text);
-        let begun = Begun { item: item.id.clone(), ..begun };
+        let begun = Begun { item: item.id.clone(), _held: held, ..begun };
         self.item(id, item);
         if let Err(e) = self.hand(id, Do::Send(text.into())) { self.over(id, Some(format!("{e:#}"))); return Err(e); }
         Ok(Some(begun))
     }
     /// Sends one message, once the session is free, and hears its answer. `doing` hears how far it is, and `begun` that it has arrived.
-    /// `stop` takes it back, which is possible only until then.
-    pub async fn letter(self: &Arc<Self>, id: &str, text: &str, doing: impl Fn(&str), begun: impl FnOnce(), stop: &CancellationToken) -> Result<String> {
+    /// `stop` takes it back, which is possible only until then. With `cap` the session goes no further than that mode for this one turn.
+    pub async fn letter(self: &Arc<Self>, id: &str, text: &str, cap: Option<Mode>, doing: impl Fn(&str), begun: impl FnOnce(), stop: &CancellationToken) -> Result<String> {
         self.takes(id)?;
         // What the person stopped stays stopped, and so does what stood in line behind it.
         let (line, stops) = { let all = self.all.lock().unwrap(); let l = all.get(id).ok_or_else(|| user("That session has been closed in Interline."))?; (l.line.clone(), l.stops) };
@@ -89,7 +96,7 @@ impl Hosts {
             self.takes(id)?;
             if self.stops(id) != stops { return Err(stopped()); }
             self.read(id)?; // brings the earlier conversation in before the first new line
-            if let Some(b) = self.begin(id, text)? { break b; }
+            if let Some(b) = self.begin(id, text, cap)? { break b; }
             doing(tr("Waiting for that session to be free", "รอ session นั้นว่าง"));
             tokio::select! { () = stop.cancelled() => return Err(Stopped.into()), () = tokio::time::sleep(BEAT) => {} }
         };

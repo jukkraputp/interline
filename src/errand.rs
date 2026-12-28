@@ -10,7 +10,8 @@ use crate::paths::HOME;
 use crate::proc;
 use crate::remote::{self, Remotes};
 use crate::types::*;
-use anyhow::{Context, Result};
+#[cfg(unix)] use anyhow::Context;
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -34,7 +35,7 @@ pub enum What {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum State { Running, Done, Failed }
+pub enum State { Running, Done, Failed, /** It goes on in a terminal that has just opened. */ Away }
 #[derive(Debug, Clone, Serialize)]
 pub struct Errand {
     pub id: String,
@@ -72,13 +73,21 @@ impl Errands {
         })
     }
     pub fn start(self: &Arc<Self>, what: What) -> Result<Errand> {
-        if !cfg!(unix) { return Err(user(tr("On this system it has to be done in a terminal", "ระบบนี้ต้องทำใน terminal"))); }
         let plan = self.plan(&what)?;
         // Asking again starts over. Two sign-ins at once would wait for the same port.
         let old: Vec<String> = self.all.lock().unwrap().values().filter(|l| l.errand.what == what).map(|l| l.errand.id.clone()).collect();
         for id in old { self.end(&id); }
         let (say, said) = mpsc::unbounded_channel();
         let stop = CancellationToken::new();
+        // Only where a terminal can be had behind the page.
+        if !cfg!(unix) && plan.terminal {
+            let line = accounts::own_command(&match &what { What::Login { account } => vec!["login", account], What::Connector { account, name } => vec!["connect", account, name], What::Remote { .. } => vec!["remote", &plan.account.id, plan.cwd.to_str().unwrap_or(".")] });
+            accounts::open_terminal(&line)?;
+            let errand = Errand { id: crate::bridge::new_id(), what, state: State::Away, screen: line, url: None, key: false };
+            self.all.lock().unwrap().insert(errand.id.clone(), Live { errand: errand.clone(), say, stop });
+            self.tell();
+            return Ok(errand);
+        }
         let errand = Errand { id: crate::bridge::new_id(), what, state: State::Running, screen: String::new(), url: None, key: plan.key };
         let run = Cli::open(&plan)?;
         self.all.lock().unwrap().insert(errand.id.clone(), Live { errand: errand.clone(), say, stop: stop.clone() });
@@ -224,8 +233,19 @@ impl Cli {
         drop(c); // and with it our copies of its end, so that the end is seen
         Ok(Cli { child, out, input })
     }
+    /// Without a terminal, which is enough for Codex.
     #[cfg(not(unix))]
-    fn open(_: &Plan) -> Result<Cli> { Err(user(tr("On this system it has to be done in a terminal", "ระบบนี้ต้องทำใน terminal"))) }
+    fn open(p: &Plan) -> Result<Cli> {
+        use std::os::windows::io::OwnedHandle;
+        let mut c = proc::command(bin(p.account.agent), &p.cwd, &env_for(&p.account));
+        let ((out_r, out_w), (in_r, in_w)) = (std::io::pipe()?, std::io::pipe()?);
+        c.args(&p.args).stdin(if p.key { Stdio::from(in_r) } else { Stdio::null() }).stdout(Stdio::from(out_w.try_clone()?)).stderr(Stdio::from(out_w));
+        let child = c.spawn().map_err(|_| user(say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {} ในเครื่อง", p.account.agent.id())))?;
+        drop(c);
+        let (tx, out) = mpsc::channel(64);
+        std::thread::spawn(move || { let (mut f, mut b) = (out_r, [0u8; 8192]); while let Ok(n @ 1..) = f.read(&mut b) { let _ = tx.blocking_send(b[..n].to_vec()); } });
+        Ok(Cli { child, out, input: p.key.then(|| File::from(OwnedHandle::from(in_w))) })
+    }
 }
 
 #[cfg(test)]

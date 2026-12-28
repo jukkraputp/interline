@@ -1,5 +1,6 @@
 //! Tells every session about the bridge, through the file each CLI reads at the start: CLAUDE.md or
 //! AGENTS.md in the account's own folder. Only the part between the two marks belongs to Interline.
+use crate::paths::Real;
 use crate::lang::tr;
 use crate::say;
 use crate::accounts;
@@ -36,7 +37,7 @@ fn file(a: &Account) -> PathBuf {
         Agent::Agy => home.join("AGENTS.md"), // never asked for: it only helps
     };
     // Written through a link, such as one into a folder of dotfiles, and not over it.
-    f.canonicalize().unwrap_or(f)
+    f.real().unwrap_or(f)
 }
 /// Where the part stands in a text. An opened part that is never closed is an error: its end cannot be known.
 fn find(text: &str) -> Result<Option<(usize, usize)>, ()> {

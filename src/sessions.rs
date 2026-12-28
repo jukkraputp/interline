@@ -5,6 +5,7 @@
 //! no such command, so its sessions are the record files its programs hold open. What a session is
 //! doing is read from the end of either CLI's record. Their form is not promised to stay the same, so
 //! anything that cannot be read is left out rather than guessed.
+use crate::paths::Real;
 use crate::lang::tr;
 use crate::accounts;
 use crate::bridge::Bridge;
@@ -81,17 +82,24 @@ async fn claude(a: &Account, read: &mut Reader) -> Vec<Native> {
 }
 
 async fn codex(all: &[Account], read: &mut Reader) -> Vec<Native> {
-    let homes: Vec<(PathBuf, &Account)> = all.iter().filter(|a| a.agent == Agent::Codex).filter_map(|a| Some((accounts::home(a).canonicalize().ok()?.join("sessions"), a))).collect();
+    let homes: Vec<(PathBuf, &Account)> = all.iter().filter(|a| a.agent == Agent::Codex).filter_map(|a| Some((accounts::home(a).real().ok()?.join("sessions"), a))).collect();
     if homes.is_empty() { return vec![]; }
-    // Where macOS keeps it, which a program started at login may not search.
-    let lsof = if Path::new("/usr/sbin/lsof").exists() { "/usr/sbin/lsof" } else { "lsof" };
-    let mut c = proc::command(lsof, &HOME, &vec![]);
-    c.args(["-w", "-n", "-P", "-F", "pn", "-c", "codex"]);
-    let Ok(Ok(d)) = tokio::time::timeout(Duration::from_secs(8), proc::run(c, Keep::Head(4_000_000))).await else { return vec![] };
+    #[cfg(not(windows))]
+    let open = {
+        // Where macOS keeps it, which a program started at login may not search.
+        let lsof = if Path::new("/usr/sbin/lsof").exists() { "/usr/sbin/lsof" } else { "lsof" };
+        let mut c = proc::command(lsof, &HOME, &vec![]);
+        c.args(["-w", "-n", "-P", "-F", "pn", "-c", "codex"]);
+        let Ok(Ok(d)) = tokio::time::timeout(Duration::from_secs(8), proc::run(c, Keep::Head(4_000_000))).await else { return vec![] };
+        open_records(&d.out)
+    };
+    // Windows has no `lsof`. Only what was written to of late is asked about.
+    #[cfg(windows)]
+    let open = { let dirs: Vec<PathBuf> = homes.iter().map(|(h, _)| h.clone()).collect(); tokio::task::spawn_blocking(move || crate::windows::held(dirs.iter().flat_map(|d| lately(d, 3)))).await.unwrap_or_default() };
     let names: HashMap<PathBuf, HashMap<String, String>> = homes.iter().filter_map(|(h, _)| h.parent()).map(|h| (h.into(), index(h))).collect();
     // Sessions that others started are their work, and are shown with them.
     let mut parts: Vec<(String, Job)> = vec![];
-    let mut found: Vec<Native> = open_records(&d.out).into_iter().filter_map(|(pid, file)| {
+    let mut found: Vec<Native> = open.into_iter().filter_map(|(pid, file)| {
         let (h, a) = homes.iter().find(|(h, _)| file.starts_with(h))?;
         let seen = read.last(&file, codex_record);
         let head = first_line(&file).filter(|v| v["type"] == "session_meta")?;
@@ -107,7 +115,7 @@ async fn codex(all: &[Account], read: &mut Reader) -> Vec<Native> {
         Some(Native {
             id: m["id"].as_str()?.into(), agent: Agent::Codex, account: a.id.clone(), folder: seen.folder.or_else(|| m["cwd"].as_str().map(String::from))?, name: h.parent().and_then(|h| names.get(h)?.get(m["id"].as_str()?).cloned()), asked: seen.asked,
             state: if seen.working { NativeState::Working } else { NativeState::Idle }, doing: if seen.working { seen.doing } else { None }, waiting: None,
-            pid: Some(pid), app: None, place: None, started_at, background: false, jobs: vec![],
+            pid: Some(pid).filter(|p| *p > 0), app: None, place: None, started_at, background: false, jobs: vec![],
             needs: seen.last.and_then(|l| l.1).filter(|_| !seen.working), said: seen.last.map_or(0, |l| l.0),
         })
     }).collect();
@@ -133,7 +141,17 @@ pub fn title(a: &Account, id: &str, folder: &str) -> Option<String> {
         Agent::Agy => None,
     }
 }
+/// The records below a folder that were written to in the last two days.
+#[cfg(windows)]
+fn lately(dir: &Path, deep: u8) -> Vec<PathBuf> {
+    dir.read_dir().into_iter().flatten().flatten().flat_map(|f| {
+        let p = f.path();
+        let new = || f.metadata().ok().and_then(|m| m.modified().ok()).is_some_and(|t| t.elapsed().is_ok_and(|e| e < Duration::from_secs(2 * 86_400)));
+        if p.is_dir() { if deep > 0 { lately(&p, deep - 1) } else { vec![] } } else if p.extension().is_some_and(|e| e == "jsonl") && new() { vec![p] } else { vec![] }
+    }).collect()
+}
 /// Process and file, out of what `lsof -F pn` prints.
+#[cfg_attr(windows, allow(dead_code))]
 fn open_records(out: &str) -> Vec<(u32, PathBuf)> {
     let (mut pid, mut found) = (0, vec![]);
     for l in out.lines() {

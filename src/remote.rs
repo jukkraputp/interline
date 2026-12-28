@@ -1,5 +1,6 @@
 //! Keeps each vendor's own remote access running, so sessions on this computer show up in the
 //! Claude app and the ChatGPT app. Interline starts and watches them. It never sees what is said.
+use crate::paths::Real;
 use crate::lang::tr;
 use crate::say;
 use crate::accounts::{self, bin, env_for};
@@ -370,7 +371,7 @@ async fn message<R: tokio::io::AsyncRead + Unpin>(o: &mut R) -> Result<Option<Va
     }
 }
 fn codex_pid(a: &Account) -> Option<u32> {
-    let dir = accounts::home(a).join("packages/app-server-daemon").canonicalize().ok()?;
+    let dir = accounts::home(a).join("packages/app-server-daemon").real().ok()?;
     proc::with_program_under(&dir)
 }
 

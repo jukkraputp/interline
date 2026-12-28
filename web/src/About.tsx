@@ -8,7 +8,7 @@ const REPO = 'https://github.com/jukkraputp/interline';
 
 export function About() {
   const { state, fail, toast } = useApp();
-  const { update: u, version, app, mac, settings } = state;
+  const { update: u, version, app, mac, windows, settings } = state;
   const busy = state.talks.filter((t) => t.state !== 'idle').length + state.asks.filter((a) => a.status === 'running' && !state.talks.some((t) => t.state !== 'idle' && t.account === a.from)).length;
   return (
     <main className="page">
@@ -40,6 +40,13 @@ export function About() {
         <label className="check"><input type="checkbox" checked={!settings.skipSuggestions} onChange={(e) => { void api('PUT', 'settings', { ...settings, skipSuggestions: !e.target.checked }).catch(fail); }} /><span>{tr('Suggest the next message ', 'แนะนำข้อความถัดไป ')}<small>{tr('The CLI thinks once more after each turn, which uses some quota. Applies when a session starts its program again', 'ให้ CLI คิดเพิ่มหนึ่งครั้งหลังจบแต่ละรอบ จึงใช้โควตาเพิ่ม มีผลเมื่อ session เริ่มโปรแกรมใหม่')}</small></span></label>
       </section>
       <Long key={JSON.stringify(settings.context)} />
+      {windows && <section className="entry">
+        <div className="row grow">
+          <div><h2>{tr('App on Windows', 'แอพบน Windows')}</h2><p className="muted">{app.running ? tr('You can close the window, and work goes on until you quit. Open Interline from the Start menu to come back', 'ปิดหน้าต่างได้ งานจะทำต่อจนกว่าจะออกจาก Interline เปิดจาก Start menu เพื่อกลับมา') : app.made ? tr('Interline is in the Start menu', 'มี Interline อยู่ใน Start menu แล้ว') : tr('Opens from the Start menu in a window of its own, without a console', 'เปิดจาก Start menu เป็นหน้าต่างของตัวเอง ไม่ต้องมี console')}</p></div>
+          {!app.made && <Action className="primary" run={() => api<{ said: string }>('POST', 'app', {}).then((r) => toast(r.said), fail)}>{tr('Add to the Start menu', 'เพิ่มใน Start menu')}</Action>}
+          <Action run={() => api('POST', 'quit', {}).then(() => toast(tr('Interline is closed. You can close this window', 'ออกจาก Interline แล้ว ปิดหน้าต่างนี้ได้เลย')), fail)}>{busy > 0 ? tr(`Quit and stop ${qty(busy, 'session')}`, `ออกและหยุด ${busy} งาน`) : tr('Quit Interline', 'ออกจาก Interline')}</Action>
+        </div>
+      </section>}
       {mac && <section className="entry">
         <div className="row grow">
           <div><h2>{tr('Mac app', 'แอพบน Mac')}</h2><p className="muted">{app.running ? tr('You are using the app. You can close the window, and work goes on until you quit', 'กำลังใช้แอพอยู่ ปิดหน้าต่างได้ งานจะทำต่อจนกว่าจะออกจากแอพ') : app.made ? tr('The app is in your Applications folder', 'มีแอพอยู่ใน Applications ของคุณแล้ว') : tr('Opens from the Dock in its own window, with no terminal left open', 'เปิดจาก Dock มีหน้าต่างของตัวเอง ไม่ต้องเปิด terminal ค้างไว้')}</p></div>

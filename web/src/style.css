@@ -459,3 +459,16 @@ button.shot { cursor: zoom-in; } .shot:active:not(:disabled) { transform: none; 
 .numbered .mark { position: absolute; inset-inline: -24px; height: 1.25rem; background: color-mix(in srgb, var(--act) 18%, transparent); pointer-events: none; z-index: 2; }
 @media (max-width: 40rem) { .tries li { grid-template-columns: 60px minmax(0, 1fr) auto; } .when { display: none; } .project .row.grow > :first-child { flex-basis: 100%; } .stop { grid-template-columns: minmax(0, 1fr); gap: 0; } .talk { --mid: 8px; --low: 32px; } .talk > li { padding-inline-start: 48px; } .branch-out { padding-inline-start: 56px !important; } .way svg { width: 24px !important; } .way i { left: 21.5px !important; } .shown { margin-inline-start: 8px; } kbd { display: none; } .answers kbd { display: block; } .asks .keys { visibility: hidden; } .with-preview { grid-template-columns: minmax(0, 1fr); } .narrow { display: inline; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* People */
+.rights { display: grid; gap: 12px; padding: 8px 8px 16px; } .rights .check { min-height: 32px; } .team .rights { grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); align-items: start; padding: 0; } .team .rights .check { align-self: end; min-height: 40px; }
+.seen-by li + li { border-top: 1px solid var(--rule); } .seen-by .row { flex-wrap: nowrap; gap: 4px; } .seen-by .item { justify-content: start; text-align: start; padding: 8px; color: var(--ink); } .seen-by .item b { font-weight: 500; } .seen-by .item span > small:last-child { display: block; line-height: 1.25rem; } .seen-by .row > button:last-child { width: 36px; padding: 0; }
+.pop .item { justify-content: start; text-align: start; }
+.folk li { padding: 12px 0; border-top: 1px solid var(--rule); } .folk li:first-child { border-top: 0; padding-top: 4px; } .folk .status { font-size: inherit; line-height: inherit; }
+.team { border: 1px solid var(--rule); border-radius: 12px; background: var(--card); } .team > summary { padding: 12px 16px; } .team > .shown { display: grid; gap: 16px; padding: 4px 16px 16px; justify-items: start; } .team > .shown > * { width: 100%; } .team > .shown > button, .team > .shown > span.row { width: auto; }
+.code-box { display: flex; align-items: start; gap: 12px; } .code-box code { flex: 1; min-width: 0; max-height: 7.5rem; overflow-y: auto; padding: 8px 12px; border-radius: 8px; background: var(--card); border: 1px solid var(--rule); line-height: 1.25rem; }
+.newer.you { background: var(--you-bg); color: var(--you); }
+/* Messages for after this turn */
+.waits { display: grid; gap: 4px; padding: 0 4px 8px 16px; } .waits h2 { font-size: .8125rem; line-height: 1.25rem; font-weight: 400; color: var(--soft); } .waits li { display: flex; align-items: center; gap: 4px; min-height: 36px; } .waits li { padding: 4px 0; } .waits li + li { border-top: 1px solid var(--rule); } .waits p { flex: 1; min-width: 0; font-size: .9375rem; line-height: 1.375rem; } .waits button { font-size: .875rem; }
+.composer small.tools { padding: 8px; overflow-wrap: anywhere; }
+.pop .seen-by ul { max-height: none; overflow: visible; } .folk .what b, .team > summary, .status.long, .composer textarea { overflow-wrap: anywhere; } .status.long { white-space: normal; min-width: 0; }

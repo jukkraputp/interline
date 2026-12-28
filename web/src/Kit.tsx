@@ -2,7 +2,7 @@ import { Ellipsis, Plus } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { Account, Connector, KitEntry, Plugin, Shop } from './types.ts';
 import { api, useApp } from './api.ts';
-import { isFull, Action, Field, Popover, cliName } from './bits.tsx';
+import { isFull, Action, Field, Popover, cliName, short } from './bits.tsx';
 import { ErrandBox, startErrand } from './Errand.tsx';
 import { qty, tr } from './tr.ts';
 
@@ -45,7 +45,6 @@ function Remove({ label, warn, run }: { label: string; warn: string; run: () => 
   const [sure, setSure] = useState(false);
   return sure ? <><small>{warn}</small><div className="row"><Action className="danger" run={run}>{tr(label, `${label}เลย`)}</Action><button type="button" onClick={() => setSure(false)}>{tr('Cancel', `ไม่${label}`)}</button></div></> : <button type="button" className="quiet item" onClick={() => setSure(true)}>{label}</button>;
 }
-const short = (p: string, home: string) => (p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p);
 /** A long list gets a box to look through it. */
 const seek = <T,>(all: T[], q: string, of: (x: T) => string) => { const w = q.trim().toLowerCase().split(/\s+/); return q.trim() ? all.filter((x) => { const t = of(x).toLowerCase(); return w.every((y) => t.includes(y)); }) : all; };
 
@@ -192,7 +191,7 @@ export function Connectors() {
       <AccountPicker value={account} onPick={pick} />
       <p className="muted">{tr('MCP servers that every session of this account can use. The check really starts each of them, as a new session does, and also shows those from ', 'MCP server ที่ทุก session ของบัญชีนี้ใช้ได้ การเช็กจะเปิดทุกตัวจริงเหมือนตอนเริ่ม session และแสดงตัวที่มาจาก ')}{vendor}{tr('', ' ด้วย')}</p>
       {adding && <AddConnector account={account} done={() => { setAdding(false); return after(); }} close={() => setAdding(false)} />}
-      {!!data?.missing.length && <p className="queued"><span>{tr('Not found in your shell: ', 'ไม่พบ ')}<code>{data.missing.join(', ')}</code>{tr('. Connectors that use it may not work. Add it to ', ' ใน shell ของคุณ connector ที่ใช้ตัวแปรนี้อาจใช้ไม่ได้ เพิ่มใน ')}<code>~/.zshrc</code>{tr(' and check the connections', ' แล้วกดเช็กการเชื่อมต่อ')}</span></p>}
+      {!!data?.missing.length && <p className="queued"><span>{tr('Not found in your shell: ', 'ไม่พบ ')}<code>{data.missing.join(', ')}</code>{tr('. Connectors that use it may not work. Add it to ', ' ใน shell ของคุณ connector ที่ใช้ตัวแปรนี้อาจใช้ไม่ได้ เพิ่มใน ')}{state.windows ? <b>Environment Variables</b> : <code>~/.zshrc</code>}{tr(' and check the connections', ' แล้วกดเช็กการเชื่อมต่อ')}</span></p>}
       {!data ? <Loading error={error} again={reload} /> : <>
         {!data.connectors.some((c) => c.from === 'own') && <p className="empty">{tr('This account has no connectors of its own', 'บัญชีนี้ยังไม่มี connector ที่เพิ่มเอง')}</p>}
         {groups.map(([from, name]) => { const list = data.connectors.filter((c) => c.from === from); return !!list.length && <section key={from}><h2>{name}</h2><ul className="now">{list.map((c) => { const s = c.state && c.on ? STATE[c.state] : null; return (

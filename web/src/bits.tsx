@@ -22,6 +22,10 @@ export const cliName = (a: Agent) => ({ claude: 'Claude Code', codex: 'Codex', a
 export const isFull = (a: { agent: Agent }) => a.agent !== 'agy';
 /** A session that was given no folder works in an empty one of its own, which the engine keeps under this name. */
 export const homeless = (p: string) => /[\\/]no-folder[\\/][^\\/]+$/.test(p);
+/** A path without the folder it starts with. */
+export const under = (p: string, folder: string) => (folder && p.length > folder.length + 1 && p.startsWith(folder) && /[\\/]/.test(p[folder.length]!) ? p.slice(folder.length + 1) : p);
+/** A path in the person's own folder, the short way. */
+export const short = (p: string, home: string) => { const r = under(p, home); return r === p ? p : `~${p.slice(home.length)}`; };
 export const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 /** The first thing a helper's report says, and its verdict when it gave one. */
 export function gist(report: string): { said: string; pass: boolean | null } {

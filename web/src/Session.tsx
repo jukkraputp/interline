@@ -2,12 +2,13 @@
  * One conversation, with its line beside it. The line belongs to the session's own CLI. When a job goes
  * to a helper it leaves the line in the helper's colour and comes back, where it happened in the talk.
  */
-import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, ExternalLink, Eye, FilePen, FileText, Image, List, ListTree, ListChecks, Pencil, Pin, PinOff, Plus, Search, Slash, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
+import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, ExternalLink, Eye, FilePen, FileText, Image, List, ListPlus, ListTree, ListChecks, Pencil, Pin, PinOff, Plus, Search, Slash, Square, SquareTerminal, Terminal, Wrench, X, type LucideIcon } from 'lucide-react';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { matches, token, useCalls } from './calls.ts';
 import type { Agent, Ask, Call, Item, Mode, Native, Needs, Pending, Talk, Said } from './types.ts';
 import { AccountPick } from './AccountPick.tsx';
 import { running, useHelpers } from './Jobs.tsx';
+import { Incoming, Share } from './People.tsx';
 import { ModelPick } from './Models.tsx';
 import { LimitWarning, until } from './Limits.tsx';
 import { Questions } from './Questions.tsx';
@@ -18,12 +19,14 @@ import { back, level, newLine, outgoing, shown as points, space, toggle, type Ed
 import { Folded, Folder, Place, Shots, picture, type Found } from './Files.tsx';
 import { AttachButton, Tray, pasted, realName, useAttached, type Attached } from './Attach.tsx';
 import { Side, SideButton, useSide } from './Side.tsx';
-import { Action, Diff, Linked, Markdown, Field, Popover, base, cliName, gist, ram, took } from './bits.tsx';
+import { Action, Diff, Linked, Markdown, Field, Popover, base, cliName, gist, ram, took, under } from './bits.tsx';
 import { qty, tr } from './tr.ts';
 
 /** As wide as the words it shows. A bare select is as wide as its longest option in Safari, and in the app. */
 export const ModePick = ({ value, onPick }: { value: Mode; onPick: (m: Mode) => void }) => <span className="fit"><span aria-hidden="true">{MODES.find(([k]) => k === value)?.[1]}</span><ChevronDown aria-hidden="true" className="chev" /><select aria-label={tr('What it may do without asking', 'ทำได้แค่ไหนโดยไม่ต้องถาม')} value={value} onChange={(e) => onPick(e.target.value as Mode)}>{MODES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></span>;
 export const MODES: [Mode, string][] = [['auto', 'Auto'], ['ask', tr('Ask first', 'ถามก่อนทุกครั้ง')], ['edit', tr('Edit freely', 'แก้ไฟล์ได้เลย')], ['plan', tr('Plan first', 'วางแผนก่อน')]];
+/** Words with the session's own folder left out of its paths. */
+const inside = (s: string, folder: string) => (folder ? s.split(`${folder}/`).join('').split(`${folder}\\`).join('') : s);
 const isAgent = (s: string): s is Agent => s === 'claude' || s === 'codex' || s === 'agy';
 const other = (a: Agent): Agent => (a === 'claude' ? 'codex' : 'claude');
 
@@ -93,6 +96,7 @@ export function TalkPage({ id }: { id: string }) {
     <main className={`session${side ? ' with-side' : ''}`}>
       <Head rename={(text) => api('PUT', `talks/${id}/title`, { text })} id={id} agent={talk.agent} account={talk.account} title={talk.title} folder={talk.folder} state={standing(talk)} jobs={running(talk.jobs)}>
         <SideButton side={sides} />
+        <Share id={id} native={talk.native} />
         <Family talk={talk} />
         <Elsewhere talk={talk} busy={busy} onTerminal={setLine} />
         {sure ? <Action className="danger" run={close}><X aria-hidden="true" /><span className="button-text">{tr('Stop and close', 'หยุดงานแล้วปิด')}</span></Action> : <button className="quiet" title={tr('Close', 'ปิด')} onClick={() => (busy ? setSure(true) : void close())}><X aria-hidden="true" /><span className="button-text">{tr('Close', 'ปิด')}</span></button>}
@@ -156,8 +160,9 @@ export function NativePage({ id }: { id: string }) {
   const fork = (words?: string) => api<{ id: string }>('POST', 'talks/fork', { native: id }).then((r) => { if (words) keepDraft(r.id, words); location.hash = `#/s/${r.id}`; }, fail);
   return (
     <main className={`session${side ? ' with-side' : ''}`}>
-      <Head id={id} agent={s.agent} account={s.account} title={s.name ?? s.asked ?? tr('New session', 'session ใหม่')} folder={s.folder} state={n ? standing(s) : 'idle'} jobs={n ? running(s.jobs) : 0}><SideButton side={sides} /></Head>
+      <Head id={id} agent={s.agent} account={s.account} title={s.name ?? s.asked ?? tr('New session', 'session ใหม่')} folder={s.folder} state={n ? standing(s) : 'idle'} jobs={n ? running(s.jobs) : 0}><SideButton side={sides} />{n && <Share id={id} out />}</Head>
       <Conversation native={id} agent={s.agent} account={s.account} folder={s.folder} items={items} words="" error={n ? error : ''} busy={working} waits={s.state === 'waiting'} unread={unread.map((m) => <Unread key={m.id} m={m} s={s} open={!!n} again={() => fork(m.text + (m.media.length ? `\n\n${m.media.join('\n')}` : ''))} />)} trouble={null} mark={undefined} dock={<>
+        <Incoming ids={[id]} />
         {n && s.state === 'idle' && s.needs && <Left why={s.needs} done={() => api('POST', `sessions/${id}/seen`, {}).catch(fail)} />}
         {!n ? <div className="outside"><Eye aria-hidden="true" /><p>{tr('This session is closed', 'session นี้ปิดไปแล้ว')}</p></div> : <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
           <Tray a={files} />
@@ -199,7 +204,7 @@ function Unread({ m, s, open, again }: { m: Said; s: Native; open: boolean; agai
   return <li className="mine"><i className="node" /><p className="said unread" hidden={!m.text}><span className="sr">{tr('You: ', 'คุณ: ')}</span><Linked text={points(m.text)} /></p><Sent files={m.media} />
     <p className="fate" role="status"><small className={lost ? 'bad' : ''}>{say}{long && !lost && tr(`, sent ${took(m.at, Date.now())} ago`, `, ส่งมาแล้ว ${took(m.at, Date.now())}`)}</small>{(lost || long) && <><Action className="quiet" run={again}>{tr('Go on here in a copy, with this message', 'แยกไปทำต่อที่นี่พร้อมข้อความนี้')}</Action><Action className="quiet" run={() => api('DELETE', `said/${m.id}`, {}).catch(fail)}>{tr('Hide', 'ซ่อน')}</Action></>}</p></li>;
 }
-function Conversation({ held, unread, agent, account, folder, items, words, error, busy, waits, trouble, mark, dock, live, native }: { /** What keeps it, when something does, and the way out. */ held?: { snag: string | null; quiet: number | null; again: () => Promise<unknown> } | undefined; unread?: ReactNode[]; live?: boolean; /** The id its CLI knows it by. */ native?: string | null; agent: Agent; account: string; folder: string; items: Item[] | null; words: string; error: string; busy: boolean; waits: boolean; trouble: string | null; mark: string | undefined; dock: ReactNode }) {
+export function Conversation({ quiet: still, held, unread, agent, account, folder, items, words, error, busy, waits, trouble, mark, dock, live, native }: { /** What keeps it, when something does, and the way out. */ held?: { snag: string | null; quiet: number | null; again: () => Promise<unknown> } | undefined; unread?: ReactNode[]; live?: boolean; /** The id its CLI knows it by. */ native?: string | null; agent: Agent; account: string; folder: string; items: Item[] | null; words: string; error: string; busy: boolean; waits: boolean; trouble: string | null; mark: string | undefined; dock: ReactNode; /** Said in place of a conversation. */ quiet?: string | undefined }) {
   const { state } = useApp();
   const view = useRef<HTMLDivElement>(null), talk = useRef<HTMLOListElement>(null), stuck = useRef(true), was = useRef(0);
   const [away, setAway] = useState(false);
@@ -233,8 +238,9 @@ function Conversation({ held, unread, agent, account, folder, items, words, erro
   return <Folder.Provider value={folder}>
     <div className="view" ref={view} tabIndex={0} role="log" aria-label={tr('Conversation', 'บทสนทนา')} onScroll={(e) => moved(e.currentTarget)}>
       {error && <p className="alert" role="alert">{error}</p>}
-      {!items && !error && <p className="empty">{tr('Opening the conversation', 'กำลังเปิดบทสนทนา')}</p>}
-      {items && !items.length && !busy && !trouble && <p className="empty">{tr('No conversation to read yet', 'ยังไม่มีบทสนทนาที่อ่านได้')}</p>}
+      {!items && !error && !still && <p className="empty">{tr('Opening the conversation', 'กำลังเปิดบทสนทนา')}</p>}
+      {still && <p className="empty">{still}</p>}
+      {items && !items.length && !busy && !trouble && !still && !unread?.length && <p className="empty">{tr('No conversation to read yet', 'ยังไม่มีบทสนทนาที่อ่านได้')}</p>}
       <ol ref={talk} className={`talk c-${agent}${busy ? ' on' : ''}`}>
         {blocks.map((b, n) => { const mine = b.kind === 'one' && b.item.kind === 'user', opens = !mine && b.kind !== 'ask' && (said(blocks[n - 1]) || blocks[n - 1]?.kind === 'ask'); return b.kind === 'steps' ? <li key={b.items[0]!.id} className={opens ? 'opens' : ''}>{opens && by}<Steps items={b.items} folder={folder} waits={waits} /></li>
           : b.kind === 'ask' ? <Branch key={b.item.id} item={b.item} ask={b.ask} me={agent} />
@@ -293,7 +299,7 @@ function Step({ i, folder, waits }: { i: Item; folder: string; waits: boolean })
   const [Icon, verb] = DOES[i.tool] ?? DOES.tool!;
   const add = i.tool === 'edit' ? i.detail.split('\n').filter((l) => l.startsWith('+')).length : 0, del = i.tool === 'edit' ? i.detail.split('\n').filter((l) => l.startsWith('-')).length : 0;
   const long = i.tool === 'command' && (i.text.includes('\n') || i.text.length > 80);
-  const row = <><Icon aria-hidden="true" /><span>{verb}</span>{i.tool === 'question' || i.tool === 'plan' ? <span className="words">{i.text}</span> : <code>{(i.tool === 'read' || i.tool === 'edit') && i.state !== 'running' && !i.text.includes('\n') ? i.text.split(', ').map((f, n) => <Fragment key={n}>{n > 0 && ', '}<Place name={f}>{f.replace(`${folder}/`, '')}</Place></Fragment>) : i.text.split(`${folder}/`).join('').split('\n')[0]}</code>}<span className="end">{i.state === 'running' ? (waits ? tr('Waiting for you', 'รอคุณ') : tr('Working', 'กำลังทำ')) : i.state === 'failed' ? <span className="bad">{tr('Failed', 'ไม่สำเร็จ')}</span> : add + del > 0 ? `+${add} −${del}` : ''}</span></>;
+  const row = <><Icon aria-hidden="true" /><span>{verb}</span>{i.tool === 'question' || i.tool === 'plan' ? <span className="words">{i.text}</span> : <code>{(i.tool === 'read' || i.tool === 'edit') && i.state !== 'running' && !i.text.includes('\n') ? i.text.split(', ').map((f, n) => <Fragment key={n}>{n > 0 && ', '}<Place name={f}>{under(f, folder)}</Place></Fragment>) : inside(i.text, folder).split('\n')[0]}</code>}<span className="end">{i.state === 'running' ? (waits ? tr('Waiting for you', 'รอคุณ') : tr('Working', 'กำลังทำ')) : i.state === 'failed' ? <span className="bad">{tr('Failed', 'ไม่สำเร็จ')}</span> : add + del > 0 ? `+${add} −${del}` : ''}</span></>;
   const shots = i.media?.length ? <Shots files={shotsOf(i)} /> : null;
   if (!i.detail && !i.output && !long) return <div><div className="flat">{row}</div>{shots}</div>;
   const more = <details><summary>{row}</summary><div className="shown">{long && <pre className="box">{i.text}</pre>}{i.tool === 'edit' ? <Diff text={i.detail} /> : i.tool === 'plan' ? <div className="box"><Markdown text={i.detail} files /></div> : i.detail && <pre className="box"><Linked text={i.detail} /></pre>}{i.output && i.tool !== 'plan' && (i.tool !== 'edit' || i.state === 'failed') && <pre className="box"><Linked text={i.output} /></pre>}</div></details>;
@@ -350,23 +356,26 @@ function Dock({ talk }: { talk: Talk }) {
   const think = (effort: string | null) => api('PUT', `talks/${talk.id}/effort`, { effort });
   const stop = () => api('POST', `talks/${talk.id}/stop`, {}).catch(fail);
   useEffect(() => { if (!busy) return; const f = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) void stop(); }; addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, [busy, talk.id]);
-  const send = () => {
+  /** `after` keeps it until the turn is over. Without that it goes in at once, also in the middle of one. */
+  const send = (after = false) => {
     const t = text.trim();
     if (files.busy) { toast(tr('Wait for the attachments first', 'รอไฟล์แนบเสร็จก่อน')); return; }
     if (!t && !files.any) return;
     const with_ = files.paths(), back = files.take();
     setText('');
     // Words typed over a request are the answer to it: no, and this instead.
-    (p ? api('POST', `talks/${talk.id}/answer`, { id: p.id, yes: false, note: outgoing(t), files: with_ }) : api('POST', `talks/${talk.id}/send`, { text: outgoing(t), files: with_ })).catch((e) => { setText(t); back(); fail(e); });
+    (after && busy ? api('POST', `talks/${talk.id}/queue`, { text: outgoing(t), files: with_ }) : p ? api('POST', `talks/${talk.id}/answer`, { id: p.id, yes: false, note: outgoing(t), files: with_ }) : api('POST', `talks/${talk.id}/send`, { text: outgoing(t), files: with_ })).catch((e) => { setText(t); back(); fail(e); });
   };
   return <>
     {talk.full && !busy ? <Quota at={talk.full} on={goesOn} set={goOn} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />
       : <LimitWarning id={talk.account} model={talk.model ?? talk.using}>{busy && <> <Action className="quiet inline" run={() => goOn(!goesOn)}>{goesOn ? tr('Goes on by itself after the reset. Press to cancel', 'จะทำต่อเองเมื่อรีเซ็ต กดเพื่อยกเลิก') : tr('Go on by itself after the reset', 'ถ้าหมด ให้ทำต่อเองเมื่อรีเซ็ต')}</Action></>}</LimitWarning>}
     {!busy && !talk.full && talk.needs && talk.needs !== 'look' && <Left why={talk.needs} done={() => api('POST', `talks/${talk.id}/seen`, { all: true }).catch(fail)} />}
+    <Incoming ids={[talk.id, talk.native]} />
     {p && <Decide key={p.id} p={p} talk={talk} more={talk.pending.length - 1} answer={answer} />}
+    <Queue talk={talk} busy={busy} back={(t) => { if (!text.trim()) setText(t); }} />
     <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
       <Tray a={files} />
-      <Words files={files} up agent={talk.agent} account={talk.account} folder={talk.folder} guess={!busy && !p ? talk.suggestion : null} value={text} onChange={setText} onSend={send} label={tr('Message to the session', 'ข้อความถึง session')} placeholder={p ? (p.kind === 'plan' ? tr('Say what to change in the plan', 'บอกว่าอยากให้ปรับแผนตรงไหน') : p.kind === 'question' ? tr('Or do not answer, and say something else', 'หรือไม่ตอบ แล้วบอกอย่างอื่นแทน') : tr('Say no, and what to do instead', 'ไม่อนุญาต และบอกว่าให้ทำอะไรแทน')) : busy ? tr('Add something while it works', 'บอกเพิ่มระหว่างที่ทำอยู่') : talk.forkFrom ? tr('Say how to go on from this conversation', 'บอกว่าจะให้ทำอะไรต่อจากบทสนทนานี้') : tr('Reply', 'สั่งต่อ')} />
+      <Words onLater={() => send(true)} files={files} up agent={talk.agent} account={talk.account} folder={talk.folder} guess={!busy && !p ? talk.suggestion : null} value={text} onChange={setText} onSend={() => send()} label={tr('Message to the session', 'ข้อความถึง session')} placeholder={p ? (p.kind === 'plan' ? tr('Say what to change in the plan', 'บอกว่าอยากให้ปรับแผนตรงไหน') : p.kind === 'question' ? tr('Or do not answer, and say something else', 'หรือไม่ตอบ แล้วบอกอย่างอื่นแทน') : tr('Say no, and what to do instead', 'ไม่อนุญาต และบอกว่าให้ทำอะไรแทน')) : busy ? tr(`Add something while it works, or press ${LATER} to queue it`, `บอกเพิ่มระหว่างที่ทำอยู่ หรือกด ${LATER} เพื่อต่อคิว`) : talk.forkFrom ? tr('Say how to go on from this conversation', 'บอกว่าจะให้ทำอะไรต่อจากบทสนทนานี้') : tr('Reply', 'สั่งต่อ')} />
       <div className="row">
         <div className="row tools">
         <AttachButton a={files} />
@@ -375,10 +384,23 @@ function Dock({ talk }: { talk: Talk }) {
         <AccountPick up about={{ id: talk.id, text: talk.about, recent: talk.recent, write: (text) => { void api('PUT', `talks/${talk.id}/about`, { text }).catch(fail); } }} agent={talk.agent} own={talk.account} helpers={talk.helpers} onHelpers={(helpers) => { void api('PUT', `talks/${talk.id}/helpers`, { helpers }).catch(fail); }} />
         </div>
         {busy && <Action run={stop}><Square aria-hidden="true" />{tr('Stop ', 'หยุด ')}<kbd>Esc</kbd></Action>}
-        <button className="primary send" disabled={(!text.trim() && !files.any) || files.busy} aria-label={tr('Send', 'ส่ง')}><ArrowUp aria-hidden="true" /></button>
+        {busy && (!!text.trim() || files.any) && <button type="button" className="quiet send" disabled={files.busy} aria-label={tr('Queue', 'ต่อคิว')} title={tr(`Queue it for after this turn (${LATER})`, `ต่อคิวไว้หลังรอบนี้ (${LATER})`)} onClick={() => send(true)}><ListPlus aria-hidden="true" /></button>}
+        <button className="primary send" disabled={(!text.trim() && !files.any) || files.busy} aria-label={tr('Send', 'ส่ง')} title={busy ? tr('Goes into the work at once (Enter)', 'แทรกเข้างานที่ทำอยู่ทันที (Enter)') : undefined}><ArrowUp aria-hidden="true" /></button>
       </div>
     </form>
   </>;
+}
+/** What the person wrote for after this turn, the next one first. It goes by itself, unless the work was stopped or broke. */
+function Queue({ talk, busy, back }: { talk: Talk; busy: boolean; back: (text: string) => void }) {
+  const { fail } = useApp();
+  if (!talk.queue.length) return null;
+  const words = (t: string) => t.replace(/\n*^\[Attached files\]\n(- .*\n?)+/m, '').trim();
+  return <section className="waits" aria-label={tr('Queue', 'คิว')}>
+    <h2>{busy ? tr('Goes after this turn', 'ส่งต่อเมื่อจบรอบนี้') : tr('Stopped here. The queue goes on when you send something', 'หยุดไว้ คิวจะไปต่อเมื่อคุณส่งข้อความ')}</h2>
+    <ol>{talk.queue.map((q) => <li key={q.id}><p className="clamp">{words(q.text) || tr('Attachments', 'ไฟล์แนบ')}</p>
+      <Action className="quiet" title={busy ? tr('Put it into the work now', 'แทรกเข้างานที่ทำอยู่เลย') : undefined} run={() => api('POST', `talks/${talk.id}/queue/${q.id}`, {}).catch(fail)}>{busy ? tr('Send now', 'แทรกเลย') : tr('Send', 'ส่ง')}</Action>
+      <Action className="quiet" title={tr('Take it out of the queue', 'เอาออกจากคิว')} run={() => api('DELETE', `talks/${talk.id}/queue/${q.id}`).then(() => back(q.text), fail)}><X aria-hidden="true" /><span className="sr">{tr('Take out', 'เอาออก')}</span></Action></li>)}</ol>
+  </section>;
 }
 /** The quota is used up. The session can go on by itself once it is back, on the same account. */
 function Quota({ at, on, set, done }: { at: number; on: boolean; set: (on: boolean) => Promise<unknown>; done: () => Promise<unknown> }) {
@@ -392,11 +414,12 @@ function Quota({ at, on, set, done }: { at: number; on: boolean; set: (on: boole
 function Left({ why, done }: { why: Needs; done: () => Promise<unknown> }) {
   return <div className="left"><b className="you">{NEEDS[why]}</b><Action className="quiet" run={done}>{tr('No need to go on', 'ไม่ต้องทำต่อแล้ว')}</Action></div>;
 }
-/** Enter sends, Shift+Enter starts a new line. A line that begins with a dash is a point in a list. */
+const LATER = /Mac/.test(navigator.platform) ? '⌘Enter' : 'Ctrl+Enter';
+/** Enter sends, Shift+Enter starts a new line, and with Command or Control it waits for its turn. A line that begins with a dash is a point in a list. */
 /** Some are described at length, for the model. The first sentence says what one is. */
 const first = (s: string) => /^[\s\S]*?[.!?。](?=\s|$)/.exec(s)?.[0].replace(/\.$/, '') ?? s;
 const KINDS: Record<Call['kind'], string> = { skill: tr('Your skills and commands', 'Skill และคำสั่งของคุณ'), agent: 'Agent', command: tr('The CLI\'s commands', 'คำสั่งของ CLI') };
-export function Words({ files, value, onChange, onSend, label, placeholder, rows = 1, guess, agent, account, folder, up, bare: words }: { /** Where a pasted file goes. */ files?: Attached; /** Only words go through, no calls. */ bare?: boolean; /** Whose commands, skills and agents can be called, and from which folder. */ agent: Agent; account: string | undefined; folder: string; up?: boolean; /** What the person may want to say. Tab takes it over. */ guess?: string | null | undefined; value: string; onChange: (s: string) => void; onSend: () => void; label: string; placeholder: string; rows?: number }) {
+export function Words({ files, value, onChange, onSend, onLater, label, placeholder, rows = 1, guess, agent, account, folder, up, bare: words }: { /** Where a pasted file goes. */ files?: Attached; /** Only words go through, no calls. */ bare?: boolean; /** Whose commands, skills and agents can be called, and from which folder. */ agent: Agent; account: string | undefined; folder: string; up?: boolean; /** What the person may want to say. Tab takes it over. */ guess?: string | null | undefined; value: string; onChange: (s: string) => void; onSend: () => void; /** For after the work that goes on. */ onLater?: () => void; label: string; placeholder: string; rows?: number }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const [not, setNot] = useState<string | null>(null), offer = !value && guess && guess !== not ? guess : null;
   const [caret, setCaret] = useState(value.length), [shut, setShut] = useState(''), [at, setAt] = useState(0);
@@ -431,7 +454,7 @@ export function Words({ files, value, onChange, onSend, label, placeholder, rows
       // One that is written out already is sent, like any other words, unless something may come after it.
       if (pick && (e.key === 'Tab' || (e.key === 'Enter' && (value.slice(word.from, word.to) !== pick.write || !!pick.hint)))) { e.preventDefault(); call(pick); return; }
     }
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); return; }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (onLater && (e.metaKey || e.ctrlKey)) onLater(); else onSend(); return; }
     if (offer && bare && !e.shiftKey && (e.key === 'Tab' || e.key === 'ArrowRight')) { e.preventDefault(); take(); return; }
     if (offer && e.key === 'Escape') { e.preventDefault(); setNot(offer); return; }
     const done = e.key === 'Enter' ? apply(newLine(v, a, b)) : e.key === ' ' && bare ? apply(space(v, a, b)) : e.key === 'Backspace' && bare ? apply(back(v, a, b)) : e.key === 'Tab' && bare ? apply(level(v, a, b, e.shiftKey))
@@ -457,7 +480,7 @@ function Decide({ p, talk, more, answer }: { p: Pending; talk: Talk; more: numbe
   // A call with a session of this page is a message to it, not a job for a helper.
   const { state } = useApp(), room = p.kind === 'helper' ? state.talks.find((t) => p.why && [t.id, t.native].includes(p.why.split('/').at(-1)!)) : undefined;
   const who = cliName(talk.agent), rest = more > 0 && <em>{tr(', ', ' และอีก ')}{more}{tr(' more waiting', ' อย่างรออยู่')}</em>;
-  const short = (s: string) => s.split(`${talk.folder}/`).join('');
+  const short = (s: string) => inside(s, talk.folder);
   if (p.kind === 'question') return <Questions p={p} who={who} answer={answer} />;
   if (p.kind === 'plan') return (
     <section className="decide" aria-label={tr('Plan waiting for you', 'แผนรอคุณ')}>

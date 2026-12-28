@@ -161,6 +161,8 @@ pub struct Post {
     /// When the other session read it, and when its answer came back.
     #[serde(default)] pub read_at: Option<u64>,
     #[serde(default)] pub back_at: Option<u64>,
+    /// The name of the person who wrote it, when that was not a session.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub who: Option<String>,
 }
 /// One job that a session handed to a helper through the bridge.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -305,6 +307,9 @@ pub enum Naming {
     /// The CLI and Interline have the same.
     Set,
 }
+/// A message that waits for the turn to end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Queued { pub id: String, pub text: String }
 /// A session run from Interline's own page.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -324,6 +329,8 @@ pub struct Talk {
     #[serde(default)] pub using_effort: Option<String>,
     /// Kept, so that one that was at work when Interline ended can be told from one that was done.
     #[serde(default)] pub state: TalkState,
+    /// What the person wrote for after the turn that runs, the next one first.
+    #[serde(default)] pub queue: Vec<Queued>,
     /// The accounts it may call helpers on. None leaves that to the settings.
     #[serde(default)] pub helpers: Option<Vec<String>>,
     /// The accounts whose quota it has used through its helpers.
@@ -388,21 +395,21 @@ pub struct Question { pub id: String, /** A word or two for what it is about. */
 #[derive(Debug, Clone, Serialize)]
 pub struct Choice { pub label: String, pub about: String, /** What it would look like. */ pub preview: String }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ItemKind { User, Text, Step, Note }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StepState { Running, Done, Failed }
 /// One thing in a conversation, the same for both CLIs.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Item {
     pub id: String, pub at: u64, pub kind: ItemKind,
     /// What was said, or what a step does.
     pub text: String,
     pub tool: String, pub detail: String, pub output: String, pub state: StepState,
     /// Pictures that came with it, as files.
-    #[serde(skip_serializing_if = "Vec::is_empty")] pub media: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub media: Vec<String>,
 }
 impl Item {
     fn new(id: &str, kind: ItemKind, text: &str) -> Item { Item { id: id.into(), at: crate::bridge::now(), kind, text: text.into(), tool: String::new(), detail: String::new(), output: String::new(), state: StepState::Done, media: vec![] } }
@@ -486,5 +493,6 @@ pub enum Push<'a> {
     Memory { memory: crate::memory::Snapshot },
     Update { update: crate::update::Status },
     Improve { improve: &'a crate::improve::Book },
+    People { people: serde_json::Value },
     Library,
 }

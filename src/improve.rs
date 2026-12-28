@@ -4,6 +4,7 @@
 //!
 //! The loop may change the words of a step or a role and nothing else. It cannot touch the tests that
 //! judge it, what a step is allowed to do, or which commands run.
+use crate::paths::Real;
 use crate::lang::tr;
 use crate::say;
 use crate::accounts;
@@ -488,7 +489,7 @@ impl Drop for Held<'_> { fn drop(&mut self) { *self.0.live.lock().unwrap() = Non
 /// A folder for one piece of work, gone when the work is. What a crash leaves is cleared at the next start.
 struct Room(PathBuf);
 impl Room {
-    fn new(id: &str) -> Result<Room> { fs::create_dir_all(at("helpers"))?; let p = at("helpers").canonicalize()?.join(format!("improve-{id}")); fs::create_dir_all(&p)?; Ok(Room(p)) }
+    fn new(id: &str) -> Result<Room> { fs::create_dir_all(at("helpers"))?; let p = at("helpers").real()?.join(format!("improve-{id}")); fs::create_dir_all(&p)?; Ok(Room(p)) }
 }
 impl Drop for Room { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
 /// YAML may end a block with a line break that means nothing here.

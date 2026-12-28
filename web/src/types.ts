@@ -148,6 +148,7 @@ export interface Level { id: string; about: string }
 /** A session run from this page. */
 export interface Talk {
   id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; effort: string | null; usingEffort: string | null; /** Accounts whose quota its helpers have used. */ helped: string[]; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; /** What the person wrote about it for other sessions, and what stands there without that. */ about: string; recent: string; /** The session it is a part of. */ parent: string | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
+  /** What the person wrote for after this turn. */ queue: { id: string; text: string }[];
   pending: Pending[]; doing: string | null; /** Since when nothing has come in the middle of a turn. */ quiet: number | null; /** Why it cannot reach its model, while it tries again. */ snag: string | null; pid: number | null; jobs: Job[]; /** Handed to the maker's own app, and going on there. */ away: boolean; suggestion: string | null; needs: Needs | null; error: string | null; /** The quota ran out, and comes back then. */ full: number | null; /** Whether it goes on by itself then. null leaves that to the settings. */ goOn: boolean | null; createdAt: number; lastAt: number; trail: Trail;
 }
 /** Something that happened in a session, for its line on the first page. */
@@ -176,13 +177,23 @@ export interface DiskEstimate { worktreeMb: number; filesMb: number; ignoredMb: 
 
 export type What = { what: 'login'; account: string } | { what: 'connector'; account: string; name: string } | { what: 'remote'; key: string };
 /** A CLI that is asking the person something. */
-export interface Errand { id: string; what: What['what']; account?: string; name?: string; key_of?: string; state: 'running' | 'done' | 'failed'; screen: string; url: string | null; key: boolean }
+export interface Errand { id: string; what: What['what']; account?: string; name?: string; key_of?: string; state: 'running' | 'done' | 'failed' | 'away'; screen: string; url: string | null; key: boolean }
 /** One limit of a plan. `used` is in percent, and `scope` a model or feature when it is not for everything. */
 export interface Limit { minutes: number; scope: string | null; used: number; resetsAt: number | null }
 export interface Reading { windows: Limit[]; note: string | null; at: number }
 /** What the person wrote to a session open elsewhere, until it has read it. */
 export interface Said { id: string; to: string; text: string; at: number; got: 'no' | 'handed' | 'yes' | 'unsure'; /** Why it never will be read. */ lost: string | null; media: string[] }
-export type Push = { t: 'said'; said: Said[] } | { t: 'limits'; limits: Record<string, Reading> } | { t: 'errands'; errands: Errand[] } | { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'pins'; pins: string[]; order: string[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'improve'; improve: Improve } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
+/** What someone may do with a session of another person. */
+export interface Rights { see: 'no' | 'status' | 'talk' | 'all'; write: boolean; receive: 'ask' | 'auto'; /** How far a turn goes that began with a message nobody read. */ guard: 'own' | 'ask' | 'plan'; perHour: number; until: number | null }
+/** `to` is `p:` and a person, or `t:` and a team. */
+export interface Grant { to: string; rights: Rights; known: string[] }
+export interface Shown { id: string; title: string; agent: Agent; state: 'working' | 'waiting' | 'idle'; see: Rights['see']; write: boolean; auto: boolean }
+/** A message from one person to a session of another. */
+export interface Note { id: string; from: string; name: string; session: string; text: string; at: number; stage: 'waits' | 'no' | 'in' | 'done' | 'lost'; auto: boolean; answer: string; doing: string }
+export interface Friend { id: string; name: string; /** Added one by one, and not only through a team. */ friend: boolean; /** An invitation of theirs was used here, for this team or none. null when that is settled. */ joining: string | null; online: boolean; why: string; sessions: Shown[]; mine: Note[] }
+export interface Team { id: string; name: string; admin: string; mine: boolean; rights: Rights; members: { id: string; name: string }[] }
+export interface People { on: boolean; ready: boolean; error: string | null; id: string | null; name: string; people: Friend[]; teams: Team[]; knocks: { id: string; name: string; team: string | null; at: number }[]; shares: Record<string, Grant[]>; inbox: Note[] }
+export type Push = { t: 'people'; people: People } | { t: 'said'; said: Said[] } | { t: 'limits'; limits: Record<string, Reading> } | { t: 'errands'; errands: Errand[] } | { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'pins'; pins: string[]; order: string[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'improve'; improve: Improve } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
 
 /** A skill or an agent, as an account's CLI finds it. */
 export interface KitEntry { name: string; about: string; from: 'own' | 'shared' | 'plugin' | 'cli'; plugin: string | null; path: string; on: boolean; canSwitch: boolean; problem: string }

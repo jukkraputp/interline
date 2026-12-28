@@ -1,13 +1,14 @@
 //! Accounts are folders. Each CLI keeps its own login inside the folder we point it at.
 //! An account can also use a key or token from the person's shell. That one is handed to the CLI and
 //! held in memory at most. Nothing here writes a key or token to disk, or shows one.
+use crate::paths::Real;
 use crate::lang::tr;
 use crate::say;
 use crate::error::user;
 use crate::kit::connectors;
 use crate::library::check_id;
 use crate::paths::{HOME, at, user_home, write_atomic};
-use crate::proc::{self, Env, Keep};
+use crate::proc::{self, Quiet, Env, Keep};
 use crate::types::*;
 use anyhow::Result;
 use serde::Serialize;
@@ -256,6 +257,8 @@ fn agy_asks(settings: &str) -> Option<String> {
 
 /// Why the way Claude Code signs in is not the way the person chose. It would go on without a word,
 /// on someone else's bill.
+/// Where a variable is set for good. On Windows a program sees that only when it is opened anew.
+const SET: &str = if cfg!(windows) { "Windows Settings (Environment Variables, then reopen Interline)" } else { "~/.zshrc" };
 fn mismatch(a: &Account, key_found: Option<bool>, how: &str, source: &str) -> Option<String> {
     let var = var_of(a).unwrap_or("");
     let from = match source { "" => how.to_string(), "ANTHROPIC_API_KEY" => tr("ANTHROPIC_API_KEY in Claude Code's settings.json", "ANTHROPIC_API_KEY ใน settings.json ของ Claude Code").into(), "apiKeyHelper" => tr("apiKeyHelper in Claude Code's settings.json", "apiKeyHelper ใน settings.json ของ Claude Code").into(), "/login managed key" => tr("the API key signed in through Console", "API key ที่ล็อกอินไว้ผ่าน Console").into(), s => s.into() };
@@ -263,9 +266,9 @@ fn mismatch(a: &Account, key_found: Option<bool>, how: &str, source: &str) -> Op
         (Billing::Local, _) => None,
         (Billing::Subscription, "claude.ai" | "none") => None,
         (Billing::Subscription, _) => Some(say!("Set to Subscription, but Claude Code still uses {from}", "ตั้งไว้เป็น Subscription แต่ Claude Code ยังใช้ {from}")),
-        (Billing::Api, "claude.ai" | "oauth_token" | "none") => Some(say!("{var} was not found in your shell. Set it in ~/.zshrc, then check the status again", "ไม่เจอ {var} ใน shell ตั้งใน ~/.zshrc แล้วกดเช็กสถานะ")),
+        (Billing::Api, "claude.ai" | "oauth_token" | "none") => Some(say!("{var} was not found in your shell. Set it in {SET}, then check the status again", "ไม่เจอ {var} ใน shell ตั้งใน {SET} แล้วกดเช็กสถานะ")),
         (Billing::Api, _) => None,
-        (Billing::Token, _) if key_found != Some(true) => Some(say!("{var} was not found in your shell. Run claude setup-token, set what it gives you in ~/.zshrc, then check the status again", "ไม่เจอ {var} ใน shell รัน claude setup-token แล้วตั้งค่าที่ได้ใน ~/.zshrc จากนั้นกดเช็กสถานะ")),
+        (Billing::Token, _) if key_found != Some(true) => Some(say!("{var} was not found in your shell. Run claude setup-token, set what it gives you in {SET}, then check the status again", "ไม่เจอ {var} ใน shell รัน claude setup-token แล้วตั้งค่าที่ได้ใน {SET} จากนั้นกดเช็กสถานะ")),
         (Billing::Token, "oauth_token") => None,
         (Billing::Token, _) => Some(say!("Set to OAuth token, but Claude Code still uses {from}", "ตั้งไว้เป็น OAuth token แต่ Claude Code ยังใช้ {from}")),
     }
@@ -296,10 +299,11 @@ pub fn login_args(a: &Account) -> &'static [&'static str] {
         (Agent::Agy, _) => &["login"],
     }
 }
-fn quote(s: &str) -> String { if cfg!(windows) { format!("\"{s}\"") } else { format!("'{}'", s.replace('\'', "'\\''")) } }
+/// On Windows a percent sign in a script means a variable, even between quotes.
+fn quote(s: &str) -> String { if cfg!(windows) { format!("\"{}\"", s.replace('%', "%%")) } else { format!("'{}'", s.replace('\'', "'\\''")) } }
 /// A line that runs this program again in a terminal.
 pub fn own_command(args: &[&str]) -> String {
-    let exe = env::current_exe().map_or_else(|_| "interline".into(), |p| p.to_string_lossy().into_owned());
+    let exe = crate::windows::me().map_or_else(|_| "interline".into(), |p| p.to_string_lossy().into_owned());
     let mut all = vec![quote(&exe)];
     if let Ok(h) = env::var("INTERLINE_HOME") { all.extend(["--home".into(), quote(&h)]); }
     all.extend(args.iter().map(|a| quote(a)));
@@ -309,7 +313,7 @@ pub fn own_command(args: &[&str]) -> String {
 pub fn open_link(link: &str) -> Result<bool> {
     if env::var_os("INTERLINE_NO_WINDOWS").is_some() { return Ok(false); } // the tests set this
     let (bin, first): (&str, &[&str]) = if cfg!(target_os = "macos") { ("open", &[]) } else if cfg!(windows) { ("rundll32", &["url.dll,FileProtocolHandler"]) } else { ("xdg-open", &[]) };
-    let ok = std::process::Command::new(bin).args(first).arg(link).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+    let ok = std::process::Command::new(bin).args(first).arg(link).quiet().stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
     if ok { Ok(true) } else { Err(user(tr("Could not open the app. Check that it is installed", "เปิดแอพไม่ได้ ดูว่าติดตั้งแอพไว้แล้วหรือยัง"))) }
 }
 /// Everything but plain letters and digits as %XX.
@@ -332,7 +336,7 @@ pub fn open_terminal(line: &str) -> Result<bool> {
     };
     use std::process::{Command, Stdio};
     for (bin, args) in tries {
-        if let Ok(mut c) = Command::new(bin).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        if let Ok(mut c) = Command::new(bin).args(args).quiet().stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
             std::thread::spawn(move || c.wait());
             return Ok(true);
         }
@@ -374,7 +378,7 @@ pub fn codex_config(a: &Account) -> PathBuf { home(a).join("config.toml") }
 
 /// The command each CLI starts to reach the bridge.
 pub fn bridge_command(a: &Account) -> Vec<String> {
-    let mut c = vec![env::current_exe().map_or_else(|_| "interline".into(), |p| p.to_string_lossy().into_owned())];
+    let mut c = vec![crate::windows::me().map_or_else(|_| "interline".into(), |p| p.to_string_lossy().into_owned())];
     if let Ok(h) = env::var("INTERLINE_HOME") { c.extend(["--home".into(), h]); }
     c.extend(["mcp".into(), "--from".into(), a.id.clone()]);
     c
@@ -435,7 +439,7 @@ pub async fn set_bridge(a: &Account, on: bool) -> Result<()> {
             if after == before { return Ok(()); }
             fs::create_dir_all(home(a))?;
             // Follow a link, so a settings file kept in a dotfiles repository stays there.
-            let real = file.canonicalize().unwrap_or(file);
+            let real = file.real().unwrap_or(file);
             if !before.is_empty() { fs::copy(&real, real.with_extension("toml.before-interline"))?; }
             write_atomic(&real, &after)?;
         }

@@ -30,7 +30,7 @@ impl Watch {
 fn compare(a: &Files, b: &Files) -> String {
     let mut out: BTreeMap<&PathBuf, char> = b.iter().filter_map(|(p, v)| match a.get(p) { None => Some((p, 'A')), Some(o) if o != v => Some((p, 'M')), _ => None }).collect();
     out.extend(a.keys().filter(|p| !b.contains_key(*p)).map(|p| (p, 'D')));
-    out.iter().map(|(p, c)| format!("{c}\t{}", p.display())).collect::<Vec<_>>().join("\n")
+    out.iter().map(|(p, c)| format!("{c}\t{}", p.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))).collect::<Vec<_>>().join("\n")
 }
 fn files(root: &Path) -> Option<Files> {
     let (mut out, mut todo) = (Files::new(), vec![root.to_path_buf()]);
@@ -48,13 +48,17 @@ fn files(root: &Path) -> Option<Files> {
 
 /// Where a helper may not write without git to bring things back: what holds everything of the person's, and what holds keys and settings.
 pub fn too_wide(folder: &Path, home: &Path) -> bool {
-    let Ok(rest) = folder.strip_prefix(home) else { return folder.components().count() <= 2 };
+    let Ok(rest) = folder.strip_prefix(home) else {
+        // On Windows the drive is a part of its own, and holds the system beside the rest.
+        if cfg!(windows) { return folder.components().count() <= 3 || folder.components().nth(2).is_some_and(|c| ["windows", "program files", "program files (x86)", "programdata"].contains(&c.as_os_str().to_string_lossy().to_lowercase().as_str())); }
+        return folder.components().count() <= 2;
+    };
     let parts: Vec<_> = rest.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     match parts.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => true,
-        [one] => one.starts_with('.') || ["Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public", "Applications"].contains(&one),
+        [one] => one.starts_with('.') || ["Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public", "Applications", "Videos", "OneDrive"].contains(&one),
         ["Library", "CloudStorage" | "Mobile Documents", ref more @ ..] => more.len() < 2,
-        ["Library" | ".ssh" | ".gnupg" | ".aws" | ".interline", ..] => true,
+        ["Library" | "AppData" | ".ssh" | ".gnupg" | ".aws" | ".interline", ..] => true,
         _ => false,
     }
 }
@@ -62,6 +66,14 @@ pub fn too_wide(folder: &Path, home: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn nor_on_windows() {
+        let home = Path::new(r"C:\Users\x");
+        for p in [r"C:\Users\x", r"C:\Users\x\OneDrive", r"C:\Users\x\AppData\Local\a", r"C:\", r"C:\code", r"C:\Windows\System32\a", r"C:\Program Files\a\b"] { assert!(too_wide(Path::new(p), home), "{p}"); }
+        for p in [r"C:\Users\x\shop", r"C:\Users\x\OneDrive\shop", r"D:\code\shop"] { assert!(!too_wide(Path::new(p), home), "{p}"); }
+    }
+    #[cfg(unix)]
     #[test]
     fn what_a_helper_may_not_write_in() {
         let home = Path::new("/Users/x");

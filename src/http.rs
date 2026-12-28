@@ -9,6 +9,7 @@ use crate::error::{UserError, user};
 use crate::library::{self, Kind};
 use crate::memory::Settings;
 use crate::paths::{HOME, at, user_home, write_atomic};
+use crate::people::{Grant, People, Rights};
 use crate::remote::{self, Remotes};
 use crate::app;
 use crate::improve::{self, Improve, NewCase, Start, Taken};
@@ -87,8 +88,15 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct On { on: bool }
 #[derive(Deserialize)] struct Under { parent: Option<String> }
 #[derive(Deserialize)] struct Key { key: String }
+#[derive(Deserialize)] struct Me { on: bool, #[serde(default)] name: String }
+#[derive(Deserialize)] struct Invited { #[serde(default)] team: Option<String> }
+#[derive(Deserialize)] struct Joined { code: String }
+#[derive(Deserialize)] struct Yes { yes: bool, #[serde(default)] note: String, #[serde(default)] always: bool }
+#[derive(Deserialize)] struct TeamIs { name: String, #[serde(default)] rights: Rights }
+#[derive(Deserialize)] struct With { with: Vec<Grant> }
+#[derive(Deserialize)] struct Mail { id: String, text: String }
 
-pub struct All { pub errands: Arc<Errands>, pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes>, pub hosts: Arc<Hosts>, pub updates: Arc<Updates>, pub limits: Arc<Limits>, pub improve: Arc<Improve> }
+pub struct All { pub people: Arc<People>, pub errands: Arc<Errands>, pub bridge: Arc<Bridge>, pub remotes: Arc<Remotes>, pub hosts: Arc<Hosts>, pub updates: Arc<Updates>, pub limits: Arc<Limits>, pub improve: Arc<Improve> }
 
 pub fn router(all: Arc<All>, port: u16) -> Router {
     Router::new()
@@ -105,7 +113,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/asks/{id}/start", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.memory.force(&id)?; done() }))
         // Also what the app asks to learn whether Interline is already running, and whether it may quit without a word.
         .route("/api/version", get(|State(e): App| async move { ok(json!({ "name": "interline", "version": update::VERSION, "busy": e.hosts.busy() + e.bridge.busy() + e.improve.busy() })) }))
-        .route("/api/glance", get(|State(e): App| async move { ok(glance::of(&e.hosts.list(), !e.bridge.settings().hide_bar, e.updates.status().latest)) }))
+        .route("/api/glance", get(|State(e): App| async move { ok(glance::of(&e.hosts.list(), &e.people.wrote(), !e.bridge.settings().hide_bar, e.updates.status().latest)) }))
         .route("/api/instructions", get(|| async { ok(json!({ "source": instructions::source(), "places": instructions::places()? })) }).put(|b: Bytes| async move { instructions::save(&body::<Text>(&b)?.source)?; done() }))
         .route("/api/instructions/apply", post(|b: Bytes| async move { let a: Apply = body(&b)?; instructions::apply(&a.accounts, a.on)?; ok(json!({ "places": instructions::places()? })) }))
         .route("/api/improve/commits", post(|b: Bytes| async move { ok(improve::commits(&body::<Folder>(&b)?.folder).await?) }))
@@ -122,12 +130,15 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
             app::start_again();
             done()
         }))
+        .route("/api/quit", post(|| async { app::QUIT.notify_one(); done() }))
         .route("/api/app", post(|| async { ok(json!({ "said": tokio::task::spawn_blocking(app::make).await?? })) }))
         .route("/api/talks", post(|State(e): App, b: Bytes| async move { ok(json!({ "id": e.hosts.start(body::<NewTalk>(&b)?).await? })) }))
         .route("/api/talks/fork", post(|State(e): App, b: Bytes| async move { let f: Fork = body(&b)?; ok(json!({ "id": e.hosts.fork(&f.native)? })) }))
         .route("/api/talks/{id}", get(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.bring(&id).await?; let (items, words) = e.hosts.read(&id)?; ok(json!({ "items": items, "words": words })) })
             .delete(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.close(&id); done() }))
         .route("/api/talks/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let s = body::<Say>(&b)?; let text = named::with(&s.text, &s.files)?; e.hosts.bring(&id).await?; e.hosts.send(&id, text)?; done() }))
+        .route("/api/talks/{id}/queue", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let s = body::<Say>(&b)?; let text = named::with(&s.text, &s.files)?; e.hosts.bring(&id).await?; e.hosts.queue(&id, text)?; done() }))
+        .route("/api/talks/{id}/queue/{which}", post(|State(e): App, Seg((id, which)): Seg<(String, String)>| async move { e.hosts.bring(&id).await?; e.hosts.unqueue(&id, &which, true)?; done() }).delete(|State(e): App, Seg((id, which)): Seg<(String, String)>| async move { e.hosts.unqueue(&id, &which, false)?; done() }))
         .route("/api/talks/{id}/again", post(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.again(&id).await?; done() }))
         .route("/api/talks/{id}/stop", post(|State(e): App, Seg(id): Seg<String>| async move { e.hosts.stop(&id)?; done() }))
         .route("/api/talks/{id}/jobs/{job}/output", get(|State(e): App, Seg((id, job)): Seg<(String, String)>| async move { ok(json!({ "text": e.hosts.printed(&id, &job)? })) }))
@@ -169,6 +180,18 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
             let a = accounts::full(&n.account)?;
             ok(json!({ "items": tokio::task::spawn_blocking(move || history::read(&a, &n.id, &n.folder)).await?.unwrap_or_default(), "words": "" }))
         }))
+        .route("/api/people/me", put(|State(e): App, b: Bytes| async move { let m: Me = body(&b)?; e.people.set_me(m.on, &m.name)?; done() }))
+        .route("/api/people/invite", post(|State(e): App, b: Bytes| async move { ok(json!({ "code": e.people.invite(body::<Invited>(&b)?.team).await? })) }))
+        .route("/api/people/join", post(|State(e): App, b: Bytes| async move { ok(json!({ "name": e.people.join(&body::<Joined>(&b)?.code).await? })) }))
+        .route("/api/people/retry", post(|State(e): App| async move { e.people.retry(); done() }))
+        .route("/api/people/knocks/{id}", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.people.let_in(&id, body::<Yes>(&b)?.yes)?; done() }))
+        .route("/api/people/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.people.rename(&id, &body::<Named>(&b)?.name)?; done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.people.remove(&id)?; done() }))
+        .route("/api/teams", post(|State(e): App, b: Bytes| async move { let t: TeamIs = body(&b)?; ok(json!({ "id": e.people.set_team(None, &t.name, t.rights)? })) }))
+        .route("/api/teams/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let t: TeamIs = body(&b)?; e.people.set_team(Some(&id), &t.name, t.rights)?; done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.people.drop_team(&id)?; done() }))
+        .route("/api/teams/{id}/members/{who}", delete(|State(e): App, Seg((id, who)): Seg<(String, String)>| async move { e.people.drop_member(&id, &who)?; done() }))
+        .route("/api/shares/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.people.share(&id, body::<With>(&b)?.with)?; done() }))
+        .route("/api/inbox/{id}", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let y: Yes = body(&b)?; e.people.decide(&id, y.yes, &y.note, y.always)?; done() }))
+        .route("/api/peers/{who}/{id}", get(|State(e): App, Seg((who, id)): Seg<(String, String)>, Query(q): Q| async move { ok(e.people.look(&who, &id, q.get("seen").map_or("", String::as_str)).await?) }).post(|State(e): App, Seg((who, id)): Seg<(String, String)>, b: Bytes| async move { let m: Mail = body(&b)?; e.people.write_to(&who, &id, &m.id, &m.text).await?; done() }))
         .route("/api/remotes", put(|State(e): App, b: Bytes| async move { let mut r: Remote = body(&b)?; if let Some(p) = &r.path { r.path = Some(git::inspect(p).await.map_or_else(|_| p.clone(), |x| x.root)); } e.remotes.turn_on(r)?; done() })
             .delete(|State(e): App, b: Bytes| async move { e.remotes.turn_off(&body::<Key>(&b)?.key).await?; done() }))
         .route("/api/errands", post(|State(e): App, b: Bytes| async move { ok(e.errands.start(body::<What>(&b)?)?) }))
@@ -304,7 +327,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
 
 async fn state(State(e): App) -> Reply {
     let mut v = serde_json::to_value(library::load(None))?;
-    let more = json!({ "home": *HOME, "userHome": user_home(), "editors": named::editors(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "habits": crate::habits::all(), "pins": e.bridge.pins(), "order": e.bridge.order(), "said": e.bridge.unread(), "limits": e.limits.all(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::bundle().is_some(), "made": app::place().exists() } });
+    let more = json!({ "home": *HOME, "userHome": user_home(), "editors": named::editors(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "people": e.people.view(), "habits": crate::habits::all(), "pins": e.bridge.pins(), "order": e.bridge.order(), "said": e.bridge.unread(), "limits": e.limits.all(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "windows": cfg!(windows), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::running(), "made": app::made() } });
     if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
     Ok(Json(v))
 }
@@ -332,7 +355,7 @@ async fn live(State(e): App) -> Response {
 }
 
 /// `~/code/app`, the way people write it.
-fn from_home(p: &str) -> String { p.trim().strip_prefix("~/").map_or_else(|| p.trim().into(), |r| user_home().join(r).to_string_lossy().into_owned()) }
+fn from_home(p: &str) -> String { p.trim().strip_prefix("~/").or_else(|| p.trim().strip_prefix("~\\")).map_or_else(|| p.trim().into(), |r| user_home().join(r).to_string_lossy().into_owned()) }
 
 #[derive(Deserialize)]
 struct NewFolder { parent: String, name: String, #[serde(default)] git: bool }

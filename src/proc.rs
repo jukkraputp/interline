@@ -14,10 +14,26 @@ use tokio_util::sync::CancellationToken;
 
 pub type Env = Vec<(String, Option<String>)>;
 
-pub fn command(program: impl AsRef<OsStr>, cwd: &Path, env: &Env) -> Command {
+/// Windows gives a console window to every program that has none to share, unless it is told not to.
+pub trait Quiet { fn quiet(&mut self) -> &mut Self; /** For one that the person is to see, in the window that is there. */ fn shown(&mut self) -> &mut Self; }
+macro_rules! quiet { ($($t:ty),*) => { $(impl Quiet for $t {
+    fn quiet(&mut self) -> &mut Self { #[cfg(windows)] { #[allow(unused_imports)] use std::os::windows::process::CommandExt; self.creation_flags(0x0800_0000); } self }
+    fn shown(&mut self) -> &mut Self { #[cfg(windows)] { #[allow(unused_imports)] use std::os::windows::process::CommandExt; self.creation_flags(0); } self }
+})* } }
+quiet!(Command, std::process::Command);
+/// Where a program is, and what has to come before its own arguments.
+pub fn find(program: &OsStr) -> Option<(std::path::PathBuf, Option<std::path::PathBuf>)> {
     // Finds `claude.cmd` as well as `claude.exe` on Windows.
-    let resolved = which::which(program.as_ref()).map_or_else(|_| program.as_ref().to_os_string(), Into::into);
+    let at = which::which(program).ok()?;
+    if cfg!(windows) && at.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat")) && let Some((p, first)) = std::fs::read_to_string(&at).ok().and_then(|t| crate::windows::behind(&at, &t)) {
+        return Some((which::which(&p).unwrap_or(p), first));
+    }
+    Some((at, None))
+}
+pub fn command(program: impl AsRef<OsStr>, cwd: &Path, env: &Env) -> Command {
+    let (resolved, first) = find(program.as_ref()).unwrap_or_else(|| (program.as_ref().into(), None));
     let mut c = Command::new(resolved);
+    c.args(first).quiet();
     c.current_dir(cwd).kill_on_drop(true).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)] c.process_group(0);
     for (k, v) in env { match v { Some(v) => c.env(k, v), None => c.env_remove(k) }; }

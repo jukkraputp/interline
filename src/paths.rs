@@ -11,6 +11,11 @@ pub static HOME: LazyLock<PathBuf> = LazyLock::new(|| match env::var_os("INTERLI
     Some(p) => PathBuf::from(p),
     None => user_home().join(".interline"),
 });
+/// The whole path of what is there, without links and in the spelling that other programs take.
+pub trait Real { fn real(&self) -> std::io::Result<PathBuf>; }
+impl Real for Path { fn real(&self) -> std::io::Result<PathBuf> { self.canonicalize().map(crate::windows::plain) } }
+/// A path the way this system writes it. Git has slashes everywhere.
+pub fn native(p: &str) -> String { if cfg!(windows) { p.replace('/', "\\") } else { p.into() } }
 pub fn user_home() -> PathBuf { env::home_dir().unwrap_or_else(|| PathBuf::from("/")) }
 pub fn at(rel: &str) -> PathBuf { HOME.join(rel) }
 

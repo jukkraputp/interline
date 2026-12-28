@@ -26,9 +26,9 @@ use tokio_util::sync::CancellationToken;
 const FRESH: u64 = 30 * 60_000;
 
 /// A session that a message is for. `out` is one that is not run from here, and `by` the session that opened it.
-pub struct Target { id: String, native: Option<String>, title: String, agent: Agent, account: String, folder: String, out: bool, open: bool, by: Option<String> }
+pub struct Target { id: String, native: Option<String>, title: String, agent: Agent, account: String, folder: String, out: bool, open: bool, by: Option<String>, /** How far the session may go with it, at most. */ cap: Option<Mode> }
 impl From<Talk> for Target {
-    fn from(t: Talk) -> Target { Target { id: t.id, native: t.native, title: t.title, agent: t.agent, account: t.account, folder: t.folder, out: false, open: true, by: t.opened_by } }
+    fn from(t: Talk) -> Target { Target { id: t.id, native: t.native, title: t.title, agent: t.agent, account: t.account, folder: t.folder, out: false, open: true, by: t.opened_by, cap: None } }
 }
 #[derive(Deserialize)]
 pub struct MessagesArgs { pub id: Option<String> }
@@ -62,10 +62,10 @@ impl Bridge {
             return Some(match t.native.clone().filter(|_| t.away) { Some(n) => Target { native: Some(n), out: true, ..Target::from(t) }, None => Target::from(t) });
         }
         if let Some(n) = self.around().await.into_iter().find(|n| n.id == id) {
-            return Some(Target { title: n.name.or(n.asked).unwrap_or_else(|| "no name yet".into()), native: Some(n.id.clone()), id: n.id, agent: n.agent, account: n.account, folder: n.folder, out: true, open: true, by: None });
+            return Some(Target { title: n.name.or(n.asked).unwrap_or_else(|| "no name yet".into()), native: Some(n.id.clone()), id: n.id, agent: n.agent, account: n.account, folder: n.folder, out: true, open: true, by: None, cap: None });
         }
         let a = accounts::load().ok()?.into_iter().find(|a| a.agent == Agent::Codex && crate::sessions::find_record(a, id, "").is_some())?;
-        Some(Target { id: id.into(), native: Some(id.into()), title: crate::sessions::title(&a, id, "").unwrap_or_else(|| "no name yet".into()), agent: a.agent, account: a.id, folder: String::new(), out: true, open: false, by: None })
+        Some(Target { id: id.into(), native: Some(id.into()), title: crate::sessions::title(&a, id, "").unwrap_or_else(|| "no name yet".into()), agent: a.agent, account: a.id, folder: String::new(), out: true, open: false, by: None, cap: None })
     }
     /// What the person typed on Interline's page for a session that is open elsewhere. It stays on the page until that
     /// session has read it: one that asks permission or hangs takes a message in and does not look at it.
@@ -198,7 +198,7 @@ impl Bridge {
         if t.by.is_some() && t.by == me.as_ref().map(|m| m.talk.clone()) { self.helped(c, &t.account); }
         let again = old.is_some();
         let id = old.map_or_else(new_id, |m| m.id);
-        let post = Post { by: who, native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: wait, told: false, read_at: None, back_at: None };
+        let post = Post { by: who, native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: wait, told: false, read_at: None, back_at: None, who: None };
         let ask = Ask { id: id.clone(), from: from.id.clone(), run: Some(c.run.clone()).filter(|r| !r.is_empty()), step: a.step.map(|s| clip(s.trim(), 60)).filter(|s| !s.is_empty()), agent: t.agent, account: t.account.clone(), role: None, model: None, access: Access::Read, folder: t.folder.clone(),
             task, status: AskStatus::Queued, activity: String::new(), output: String::new(), session: None, to: Some(t.id.clone()), post: Some(post), branch: None, changed: String::new(), blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None };
         { let mut all = self.asks.lock().unwrap(); all.retain(|x| x.id != id); all.push_front(ask); all.truncate(KEPT); }
@@ -213,6 +213,26 @@ impl Bridge {
         let open = t.open;
         self.clone().carry(id.clone(), t, text)?;
         self.follow(&id, wait, open, &tell, &stop).await
+    }
+    /// What someone at another computer wrote, once it was let in. Its own task here, as any other message.
+    pub async fn from_person(self: &Arc<Self>, to: &str, person: &str, name: &str, text: &str, read: bool, cap: Option<Mode>) -> Result<String> {
+        let t = Target { cap, ..self.target(to).await.ok_or_else(|| user("That session is closed."))? };
+        if t.out && cap.is_some() { return Err(user("That session does not run in Interline, so it cannot be held back.")); }
+        let id = new_id();
+        let post = Post { by: format!("person:{person}"), native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: false, told: true, read_at: None, back_at: None, who: Some(name.into()) };
+        let ask = Ask { id: id.clone(), from: t.account.clone(), run: None, step: None, agent: t.agent, account: t.account.clone(), role: None, model: None, access: Access::Read, folder: t.folder.clone(),
+            task: clip(text.trim(), 4000), status: AskStatus::Queued, activity: String::new(), output: String::new(), session: None, to: Some(t.id.clone()), post: Some(post), branch: None, changed: String::new(), blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None };
+        { let mut all = self.asks.lock().unwrap(); all.push_front(ask); all.truncate(KEPT); }
+        self.change(&id, |_| {});
+        self.keep();
+        self.clone().carry(id.clone(), t, crate::people::letter(&id, name, read, text))?;
+        Ok(id)
+    }
+    /// The conversation of a session that is open elsewhere, from its record.
+    pub async fn record_of(&self, native: &str) -> Option<Vec<Item>> {
+        let n = self.sessions().into_iter().find(|n| n.id == native)?;
+        let a = accounts::full(&n.account).ok()?;
+        tokio::task::spawn_blocking(move || crate::host::history::read(&a, &n.id, &n.folder)).await.ok()?
     }
     /// The id that a session can be written to with.
     fn known_as(&self, c: &Caller) -> Option<String> { self.caller(c).map(|m| m.talk).or_else(|| c.native.clone()) }
@@ -235,7 +255,7 @@ impl Bridge {
                 }
             } else {
                 match self.hosts() {
-                    Some(h) => h.letter(&t.id, &text, |s| self.doing(&id, s), || self.arrived(&id, Got::Yes), &stop).await,
+                    Some(h) => h.letter(&t.id, &text, t.cap, |s| self.doing(&id, s), || self.arrived(&id, Got::Yes), &stop).await,
                     None => Err(user("Interline is closing.")),
                 }
             };
@@ -362,7 +382,7 @@ impl Bridge {
         let Some(t) = self.target(&p.by).await.filter(|t| t.open) else { return };
         let text = letters::wrap(&new_id(), "Interline itself", None, false, false, &format!("Your message {id} to the session \"{}\" was not delivered: Interline was closed before that session was free. It began: \"{}\". Send it again if it still matters.", p.title, proc::headline(&m.task, 160)));
         let Ok(a) = accounts::get(&t.account) else { return };
-        let sent = if t.out { outside::put(&a, t.native.as_deref().unwrap_or_default(), &text).await.is_ok() } else if let Some(h) = self.hosts() { tokio::spawn(async move { let _ = h.letter(&t.id, &text, |_| {}, || {}, &CancellationToken::new()).await; }); true } else { false };
+        let sent = if t.out { outside::put(&a, t.native.as_deref().unwrap_or_default(), &text).await.is_ok() } else if let Some(h) = self.hosts() { tokio::spawn(async move { let _ = h.letter(&t.id, &text, None, |_| {}, || {}, &CancellationToken::new()).await; }); true } else { false };
         if sent { self.post(id, |p| p.told = true); self.keep(); }
     }
 }

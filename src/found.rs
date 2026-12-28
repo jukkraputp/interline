@@ -1,4 +1,5 @@
 //! Finds the person's git projects, so they can pick one instead of walking through folders.
+use crate::paths::Real;
 use crate::accounts;
 use crate::paths::{at, user_home};
 use crate::types::Agent;
@@ -20,12 +21,12 @@ const GUARDED: [&str; 3] = ["Desktop", "Documents", "Downloads"];
 pub fn projects() -> Vec<Found> {
     let mut all: HashMap<PathBuf, Option<Agent>> = HashMap::new();
     for a in accounts::load().unwrap_or_default() {
-        for p in accounts::worked_in(&a) { if is_repo(&p) && let Ok(p) = p.canonicalize() { all.entry(p).or_insert(Some(a.agent)); } }
+        for p in accounts::worked_in(&a) { if is_repo(&p) && let Ok(p) = p.real() { all.entry(p).or_insert(Some(a.agent)); } }
     }
     let mut repos = vec![];
     walk(&user_home(), 0, Instant::now() + Duration::from_secs(3), &mut repos);
-    for p in repos { if let Ok(p) = p.canonicalize() { all.entry(p).or_insert(None); } }
-    let own = at("").canonicalize().unwrap_or_default();
+    for p in repos { if let Ok(p) = p.real() { all.entry(p).or_insert(None); } }
+    let own = at("").real().unwrap_or_default();
     let mut all: Vec<Found> = all.into_iter().filter(|(p, _)| !p.starts_with(&own)).map(|(path, used)| Found { name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(), at: moved(&path), path, used }).collect();
     all.sort_by_key(|f| std::cmp::Reverse(f.at));
     all.truncate(500);

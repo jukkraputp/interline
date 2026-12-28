@@ -15,6 +15,8 @@ import { Roles, Rules } from './Library.tsx';
 import { LimitMeter, useSpent } from './Limits.tsx';
 import { Meter, MemoryPage } from './Memory.tsx';
 import { Pipelines } from './Pipelines.tsx';
+import { PeerPage } from './Peer.tsx';
+import { AtDoor, PeoplePage, Theirs } from './People.tsx';
 import { Projects } from './Projects.tsx';
 import { Routes, WAITS } from './Routes.tsx';
 import { NativePage, TalkPage } from './Session.tsx';
@@ -34,16 +36,18 @@ export interface Row { id: string; href: string; title: string; agent: Agent; pl
 /** Sessions run from here and those open elsewhere, as one list. */
 export function useSessions(): Row[] {
   const { state } = useApp(), place = usePlace();
+  // A message of someone else that waits to be let in is the person's to look at, whatever the session does.
+  const from = (...ids: (string | null)[]) => state.people.inbox.find((n) => ids.includes(n.session))?.name, wrote = (who: string) => tr(`${who} sent a message`, `${who} ส่งข้อความมา`);
   const group = (x: { state: Row['state']; needs: string | null }): Row['group'] => (x.state === 'idle' ? (x.needs === 'look' ? 'done' : x.needs ? 'waiting' : 'idle') : x.state);
   return [
-    ...state.talks.map((t): Row => ({ group: group(t), at: t.lastAt, trail: t.trail, id: t.id, href: `#/s/${t.id}`, title: t.title, parent: state.talks.find((p) => p.id === t.parent)?.id, agent: t.agent, place: place(t.agent, t.account, t.folder), folder: t.folder, short: place(t.agent, t.account, t.folder, true), state: standing(t), here: true, later: t.state === 'idle' && (t.goOn ?? state.settings.goOn) ? t.full : null, away: t.away, stuck: t.state !== 'working' ? undefined : t.quiet ? tr('Silent for long, may hang', 'เงียบไปนาน อาจค้าง') : t.snag ? tr('Cannot connect, trying again', 'ต่อไม่ติด กำลังลองใหม่') : undefined, pinned: state.pins.includes(t.id), jobs: running(t.jobs), now: t.state === 'idle' && t.needs ? NEEDS[t.needs] : t.state === 'waiting' ? (t.pending[0]?.kind === 'question' ? tr('Has a question for you', 'มีคำถามถึงคุณ') : t.pending[0]?.kind === 'plan' ? tr('Has a plan to show', 'เสนอแผนให้ดู') : tr('Asks for permission', 'ขออนุญาตทำบางอย่าง')) : t.doing })),
-    ...state.sessions.map((s): Row => ({ group: group(s), at: null, trail: null, id: s.id, href: `#/n/${s.id}`, title: s.name ?? s.asked ?? tr('New session', 'session ใหม่'), agent: s.agent, place: place(s.agent, s.account, s.folder), folder: s.folder, short: place(s.agent, s.account, s.folder, true), state: standing(s), here: false, pinned: state.pins.includes(s.id), jobs: running(s.jobs), now: s.state === 'idle' && s.needs ? NEEDS[s.needs] : s.state === 'waiting' ? WAITS[s.waiting ?? ''] ?? tr('Waiting for your answer', 'รอคำตอบจากคุณ') : s.doing })),
+    ...state.talks.map((t): Row => ({ group: from(t.id, t.native) ? 'waiting' : group(t), at: t.lastAt, trail: t.trail, id: t.id, href: `#/s/${t.id}`, title: t.title, parent: state.talks.find((p) => p.id === t.parent)?.id, agent: t.agent, place: place(t.agent, t.account, t.folder), folder: t.folder, short: place(t.agent, t.account, t.folder, true), state: standing(t), here: true, later: t.state === 'idle' && (t.goOn ?? state.settings.goOn) ? t.full : null, away: t.away, stuck: t.state !== 'working' ? undefined : t.quiet ? tr('Silent for long, may hang', 'เงียบไปนาน อาจค้าง') : t.snag ? tr('Cannot connect, trying again', 'ต่อไม่ติด กำลังลองใหม่') : undefined, pinned: state.pins.includes(t.id), jobs: running(t.jobs), now: from(t.id, t.native) ? wrote(from(t.id, t.native)!) : t.state === 'idle' && t.needs ? NEEDS[t.needs] : t.state === 'waiting' ? (t.pending[0]?.kind === 'question' ? tr('Has a question for you', 'มีคำถามถึงคุณ') : t.pending[0]?.kind === 'plan' ? tr('Has a plan to show', 'เสนอแผนให้ดู') : tr('Asks for permission', 'ขออนุญาตทำบางอย่าง')) : t.doing })),
+    ...state.sessions.map((s): Row => ({ group: from(s.id) ? 'waiting' : group(s), at: null, trail: null, id: s.id, href: `#/n/${s.id}`, title: s.name ?? s.asked ?? tr('New session', 'session ใหม่'), agent: s.agent, place: place(s.agent, s.account, s.folder), folder: s.folder, short: place(s.agent, s.account, s.folder, true), state: standing(s), here: false, pinned: state.pins.includes(s.id), jobs: running(s.jobs), now: from(s.id) ? wrote(from(s.id)!) : s.state === 'idle' && s.needs ? NEEDS[s.needs] : s.state === 'waiting' ? WAITS[s.waiting ?? ''] ?? tr('Waiting for your answer', 'รอคำตอบจากคุณ') : s.doing })),
   ];
 }
 
 const BOOKS = [['pipelines', 'Playbook'], ['roles', tr('Roles', 'บทบาท')], ['rules', tr('Helper rules', 'กฎของผู้ช่วย')], ['instructions', tr('Shared instructions', 'คำสั่งกลาง')], ['improve', tr('Improve', 'ปรับปรุง')]] as const;
 const KIT = [['skills', 'Skill'], ['agents', 'Agent'], ['plugins', 'Plugin'], ['connectors', 'Connector']] as const;
-const SETUP = [['projects', tr('Projects and remotes', 'โปรเจกต์และรีโมต')], ['accounts', tr('Accounts', 'บัญชี')], ['memory', tr('RAM and disk', 'RAM และดิสก์')], ['connections', tr('Connections', 'การเชื่อมต่อ')], ['app', tr('App and updates', 'แอพและอัปเดต')]] as const;
+const SETUP = [['projects', tr('Projects and remotes', 'โปรเจกต์และรีโมต')], ['accounts', tr('Accounts', 'บัญชี')], ['people', tr('People', 'ผู้คน')], ['memory', tr('RAM and disk', 'RAM และดิสก์')], ['connections', tr('Connections', 'การเชื่อมต่อ')], ['app', tr('App and updates', 'แอพและอัปเดต')]] as const;
 const GROUPS = [['waiting', tr('Waiting for you', 'รอคุณ')], ['working', tr('Working', 'กำลังทำ')], ['done', tr('Done, not seen yet', 'เสร็จแล้ว ยังไม่ได้ดู')]] as const;
 
 /** Each one with its sub-sessions right under it, as far as they are in the same part of the list. */
@@ -122,7 +126,9 @@ export function Shell({ error }: { error: string }) {
           {!!pinned.length && <section data-zone="pins" aria-label={tr('Pinned', 'ปักหมุด')}><h2>{tr('Pinned', 'ปักหมุด')}</h2><ul>{family(pinned).map(({ r, depth }) => <Line key={r.id} set="pins" r={r} depth={depth} current={id === r.id} />)}</ul></section>}
           {GROUPS.map(([k, name]) => { const list = rest.filter((r) => r.group === k); return !!list.length && <section key={k} aria-label={name}><h2 className={k === 'waiting' ? 'you' : ''}>{name}</h2><ul>{family(list).map(({ r, depth }) => <Line key={r.id} set={k} r={r} depth={depth} current={id === r.id} />)}</ul></section>; })}
           {rest.some((r) => r.group === 'idle') && <Folders rows={rest.filter((r) => r.group === 'idle')} current={id} />}
+          <Theirs current={page === 'p' ? id : ''} />
         </div>
+        <AtDoor />
         {app.state.update.latest && <a className="newer" href="#/app"><Download aria-hidden="true" />{app.state.update.stage === 'ready' ? tr('Restart to update', 'เปิดใหม่เพื่ออัปเดต') : app.state.update.stage === 'building' ? tr('Updating', 'กำลังอัปเดต') : tr(`Version ${app.state.update.latest} is out`, `มีเวอร์ชัน ${app.state.update.latest}`)}</a>}
         <LimitMeter model={page === 's' ? app.state.talks.find((t) => t.id === id)?.using : null} accounts={spent} />
         <Meter />
@@ -135,7 +141,7 @@ export function Shell({ error }: { error: string }) {
       <div className="content">
         {!app.online && error && <p className="alert offline" role="alert">{error}</p>}
         {tabs && <nav className="tabs" aria-label={book ? 'Playbook' : kit ? tr('Tools', 'เครื่องมือ') : tr('Settings', 'ตั้งค่า')}>{tabs.map(([k, t]) => <a key={k} href={`#/${k}`} aria-current={page === k ? 'page' : undefined}>{t}</a>)}</nav>}
-        {page === 's' ? <TalkPage key={id} id={id} /> : page === 'n' ? <NativePage key={id} id={id} /> : page === 'routes' ? <Routes /> : page === 'projects' ? <Projects /> : page === 'pipelines' ? <Pipelines id={id} /> : page === 'roles' ? <Roles id={id} /> : page === 'accounts' ? <Accounts statuses={statuses} check={check} /> : page === 'rules' ? <Rules /> : page === 'instructions' ? <Instructions /> : page === 'improve' ? <ImprovePage /> : page === 'skills' || page === 'agents' ? <KitFiles key={page} kind={page} id={id} /> : page === 'plugins' ? <Plugins /> : page === 'connectors' ? <Connectors /> : page === 'memory' ? <MemoryPage /> : page === 'app' ? <About /> : page === 'connections' ? <Connections statuses={statuses} /> : <Home key={id} statuses={statuses} under={id} rows={rows} onShown={setShown} />}
+        {page === 's' ? <TalkPage key={id} id={id} /> : page === 'n' ? <NativePage key={id} id={id} /> : page === 'routes' ? <Routes /> : page === 'projects' ? <Projects /> : page === 'pipelines' ? <Pipelines id={id} /> : page === 'roles' ? <Roles id={id} /> : page === 'accounts' ? <Accounts statuses={statuses} check={check} /> : page === 'rules' ? <Rules /> : page === 'instructions' ? <Instructions /> : page === 'improve' ? <ImprovePage /> : page === 'skills' || page === 'agents' ? <KitFiles key={page} kind={page} id={id} /> : page === 'plugins' ? <Plugins /> : page === 'connectors' ? <Connectors /> : page === 'memory' ? <MemoryPage /> : page === 'app' ? <About /> : page === 'people' ? <PeoplePage /> : page === 'p' ? <PeerPage key={id} at={id} /> : page === 'connections' ? <Connections statuses={statuses} /> : <Home key={id} statuses={statuses} under={id} rows={rows} onShown={setShown} />}
       </div>
     </div>
   );

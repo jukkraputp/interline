@@ -24,6 +24,7 @@ mod limits;
 mod local;
 mod marks;
 mod mcp;
+mod people;
 mod memory;
 mod outside;
 mod paths;
@@ -34,11 +35,13 @@ mod service;
 mod sessions;
 mod types;
 mod update;
+mod windows;
 
 use lang::tr;
 use anyhow::{Context, Result, bail};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
+use proc::Quiet;
 use types::{Agent, Billing, Push, Remote, Spawn};
 
 fn help() -> &'static str {
@@ -52,13 +55,15 @@ fn main() -> ExitCode {
         return match app::run(&b) { Ok(()) => ExitCode::SUCCESS, Err(e) => { eprintln!("{e:#}"); ExitCode::FAILURE } };
     }
     // One thread is enough: this program mostly waits for the CLIs, and every extra thread costs memory.
-    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(4).build() { Ok(r) => r, Err(e) => { eprintln!("{e}"); return ExitCode::FAILURE; } };
+    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(BLOCKING).build() { Ok(r) => r, Err(e) => { eprintln!("{e}"); return ExitCode::FAILURE; } };
     let done = rt.block_on(start());
     drop(rt);
     if app::AGAIN.load(std::sync::atomic::Ordering::Relaxed) { go_on_as_new(); }
     match done { Ok(code) => code, Err(e) => { eprintln!("{e:#}"); ExitCode::FAILURE } }
 }
 
+/// How many threads may wait for something. They cost memory, so there are few. But on Windows each one that listens to a program needs a thread for as long as that runs.
+const BLOCKING: usize = if cfg!(windows) { 512 } else { 4 };
 async fn start() -> Result<ExitCode> {
     let (mut port, mut open, mut words) = (4517u16, true, Vec::new());
     let mut args = std::env::args().skip(1);
@@ -79,6 +84,7 @@ async fn start() -> Result<ExitCode> {
     paths::ensure_home()?;
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => serve(port, open).await,
+        #[cfg(windows)] ["window"] => serve_window(port, open).await,
         ["app"] => { println!("{}", app::make()?); Ok(ExitCode::SUCCESS) }
         ["accounts"] => {
             for a in accounts::load()? {
@@ -98,18 +104,19 @@ async fn start() -> Result<ExitCode> {
             let r = Remote { agent: Agent::Claude, account: id.into(), path: Some(path.into()), spawn: Spawn::SameDir };
             let mut c = remote::claude_command(&accounts::get_for(id, Agent::Claude)?, &r).into_std();
             #[cfg(unix)] { use std::os::unix::process::CommandExt; c.process_group(libc_getpgrp()); }
-            c.stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit()).status()?;
+            c.shown().stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit()).status()?;
             std::fs::write(remote::first_done(&r.key()), "")?;
             println!("{}", say!("\nDone. Close this window and go back to Interline's page", "\nเสร็จแล้ว ปิดหน้าต่างนี้แล้วกลับไปที่หน้าของ Interline ได้เลย"));
             Ok(ExitCode::SUCCESS)
         }
         ["resume", id, native, folder] => {
             let a = accounts::get(id)?;
-            Ok(if host::resume_command(&a, native, folder).stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit()).status()?.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+            Ok(if host::resume_command(&a, native, folder).shown().stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit()).status()?.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
         ["connect", id, name] => {
             let a = accounts::get(id)?;
-            let mut c = Command::new(which::which(accounts::bin(a.agent)).with_context(|| say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {}", a.agent.id()))?);
+            let (at, first) = proc::find(accounts::bin(a.agent).as_ref()).with_context(|| say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {}", a.agent.id()))?;
+            let mut c = Command::new(at); c.args(first);
             for (k, v) in accounts::env_for(&a) { match v { Some(v) => c.env(k, v), None => c.env_remove(k) }; }
             Ok(if c.args(["mcp", "login", "--", name]).status()?.success() { println!("{}", say!("\nSigned in. Close this window and go back to Interline's page", "\nล็อกอินแล้ว ปิดหน้าต่างนี้แล้วกลับไปที่หน้าของ Interline ได้เลย")); ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
@@ -117,7 +124,8 @@ async fn start() -> Result<ExitCode> {
             let a = accounts::get(id)?;
             if a.agent == Agent::Codex && a.billing == Billing::Api { println!("{}", say!("Paste your OpenAI API key and press Enter, then Ctrl+D", "วาง OpenAI API key แล้วกด Enter ตามด้วย Ctrl+D")); }
             let bin = accounts::bin(a.agent);
-            let mut c = Command::new(which::which(&bin).with_context(|| say!("The command {bin} was not found on this computer", "ไม่พบคำสั่ง {bin}"))?);
+            let (at, first) = proc::find(bin.as_ref()).with_context(|| say!("The command {bin} was not found on this computer", "ไม่พบคำสั่ง {bin}"))?;
+            let mut c = Command::new(at); c.args(first);
             for (k, v) in accounts::env_for(&a) { match v { Some(v) => c.env(k, v), None => c.env_remove(k) }; }
             Ok(if c.args(accounts::login_args(&a)).status()?.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
@@ -131,13 +139,28 @@ fn go_on_as_new() {
     c.args(std::env::args_os().skip(1));
     if !std::env::args().any(|a| a == "--no-open") { c.arg("--no-open"); }
     #[cfg(unix)] { use std::os::unix::process::CommandExt; eprintln!("{}", say!("Could not open the new version: {}", "เปิดเวอร์ชันใหม่ไม่ได้: {}", c.exec())); }
+    // Windows cannot put a program in the place of another, so the new one comes after this one.
     #[cfg(not(unix))] { let _ = c.spawn(); }
+}
+/// Opened from the Start menu: without a console, so what goes wrong is said in a box.
+#[cfg(windows)]
+async fn serve_window(port: u16, open: bool) -> Result<ExitCode> {
+    windows::tidy();
+    let show = |url: &str| if open { windows::show(url); };
+    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+        Ok(l) => l,
+        Err(_) if app::answers(port) => { show(&format!("http://127.0.0.1:{port}")); return Ok(ExitCode::SUCCESS); }
+        // Another program may be on the usual port. Any free one will do for a window.
+        Err(_) => tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?,
+    };
+    if let Err(e) = serve_on(listener, show).await { windows::tell(&format!("{e:#}")); return Ok(ExitCode::FAILURE); }
+    Ok(ExitCode::SUCCESS)
 }
 
 async fn serve(port: u16, open: bool) -> Result<ExitCode> {
     let browse = |url: &str| if open {
-        let (cmd, args): (&str, &[&str]) = if cfg!(target_os = "macos") { ("open", &[]) } else if cfg!(windows) { ("cmd", &["/c", "start", ""]) } else { ("xdg-open", &[]) };
-        let _ = Command::new(cmd).args(args).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        #[cfg(windows)] windows::show(url);
+        #[cfg(not(windows))] let _ = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     };
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
         Ok(l) => l,
@@ -168,9 +191,12 @@ async fn serve_on(listener: tokio::net::TcpListener, up: impl FnOnce(&str)) -> R
     accounts::read_shell(&accounts::load()?).await; // before the remotes and helpers that need it
     guard::start();
     let remotes = remote::Remotes::new(bridge.clone());
-    let all = Arc::new(http::All { errands: errand::Errands::new(bridge.clone(), remotes.clone()), remotes, hosts: host::Hosts::new(bridge.clone()), updates: update::Updates::new(bridge.clone()), limits: limits::Limits::new(bridge.clone()), improve: improve::Improve::new(bridge.clone()), bridge });
+    let hosts = host::Hosts::new(bridge.clone());
+    let people = people::People::new(bridge.clone(), hosts.clone());
+    let all = Arc::new(http::All { people: people.clone(), errands: errand::Errands::new(bridge.clone(), remotes.clone()), remotes, hosts, updates: update::Updates::new(bridge.clone()), limits: limits::Limits::new(bridge.clone()), improve: improve::Improve::new(bridge.clone()), bridge });
     let _ = all.bridge.limits.set(Arc::downgrade(&all.limits));
     tokio::spawn(all.bridge.clone().pick_up());
+    people.follow();
     tokio::task::spawn_blocking(files::tidy);
     tokio::spawn(all.updates.clone().watch());
     tokio::spawn(all.limits.clone().watch());
@@ -179,7 +205,7 @@ async fn serve_on(listener: tokio::net::TcpListener, up: impl FnOnce(&str)) -> R
     let app = http::router(all.clone(), port);
     up(&url);
     tokio::select! { r = axum::serve(listener, app) => r?, () = quit() => {}, () = app::QUIT.notified() => {} }
-    tokio::join!(all.errands.shutdown(), all.bridge.shutdown(), all.remotes.shutdown(), all.hosts.shutdown(), all.improve.shutdown());
+    tokio::join!(all.errands.shutdown(), all.bridge.shutdown(), all.remotes.shutdown(), all.hosts.shutdown(), all.improve.shutdown(), all.people.close());
     Ok(())
 }
 async fn quit() {
@@ -189,7 +215,11 @@ async fn quit() {
         tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
     }
     #[cfg(not(unix))]
-    { let _ = tokio::signal::ctrl_c().await; }
+    {
+        use tokio::signal::windows as w;
+        let (mut close, mut off, mut out) = (w::ctrl_close().expect("signals work"), w::ctrl_shutdown().expect("signals work"), w::ctrl_logoff().expect("signals work"));
+        tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = close.recv() => {}, _ = off.recv() => {}, _ = out.recv() => {} }
+    }
 }
 /// The terminal only talks to programs in its own foreground group, so this one must stay in it.
 #[cfg(unix)]

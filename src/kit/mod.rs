@@ -4,6 +4,7 @@ pub mod connectors;
 pub mod files;
 pub mod plugins;
 
+use crate::paths::Real;
 use crate::say;
 use crate::accounts::{self, bin, env_for, home};
 use crate::error::user;
@@ -49,7 +50,7 @@ fn plain<'a>(s: &'a str, what: &str) -> Result<&'a str> {
     Ok(s)
 }
 
-fn settings_file(a: &Account) -> PathBuf { let f = home(a).join("settings.json"); f.canonicalize().unwrap_or(f) }
+fn settings_file(a: &Account) -> PathBuf { let f = home(a).join("settings.json"); f.real().unwrap_or(f) }
 /// Claude's settings for this account. A file that cannot be read is an error, so that it is never written over.
 fn claude_settings(a: &Account) -> Result<Value> {
     let f = settings_file(a);
@@ -97,7 +98,7 @@ fn change_codex(a: &Account, change: impl FnOnce(&mut toml_edit::DocumentMut) ->
     if after == before { return Ok(()); }
     fs::create_dir_all(home(a))?;
     let f = accounts::codex_config(a);
-    write_atomic(&f.canonicalize().unwrap_or(f), &after)
+    write_atomic(&f.real().unwrap_or(f), &after)
 }
 /// The table `[outer."name"]`, made when it is not there.
 fn codex_table<'a>(d: &'a mut toml_edit::DocumentMut, outer: &str, name: &str) -> Result<&'a mut dyn toml_edit::TableLike> {

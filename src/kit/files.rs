@@ -1,4 +1,5 @@
 //! Skills and agents: files the CLI reads at the start of a session.
+use crate::paths::Real;
 use crate::lang::tr;
 use crate::say;
 use super::{From, change_claude, change_codex, claude_settings, codex_config, in_list, plugins};
@@ -125,7 +126,7 @@ fn denied(set: &Value, name: &str) -> bool { set["permissions"]["deny"].as_array
 async fn codex_skills(a: &Account) -> Result<Vec<Entry>> {
     let v = line::with(a, false, Duration::from_secs(25), async |l| l.ask("skills/list", json!({ "cwds": [*crate::paths::HOME], "forceReload": true })).await).await?;
     let (mine, shared) = (folder(Kind::Skills, a), user_home().join(".agents/skills"));
-    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.into());
+    let real = |p: &Path| p.real().unwrap_or_else(|_| p.into());
     let mut all: Vec<Entry> = vec![];
     for part in v["data"].as_array().into_iter().flatten() {
         for s in part["skills"].as_array().into_iter().flatten() {
@@ -190,7 +191,7 @@ fn name_ok(n: &str) -> Result<&str> {
 pub async fn save(kind: Kind, a: &Account, path: &Path, source: &str) -> Result<()> {
     if (kind, a.agent) != (Kind::Skills, Agent::Claude) { check(kind, a.agent, source)?; }
     own(kind, a, path).await?;
-    write_atomic(&path.canonicalize()?, source)
+    write_atomic(&path.real()?, source)
 }
 pub fn create(kind: Kind, a: &Account, name: &str, source: &str) -> Result<PathBuf> {
     check(kind, a.agent, source)?;
@@ -255,7 +256,7 @@ pub async fn copy(kind: Kind, a: &Account, path: &Path, to: &Account) -> Result<
     if there.exists() || there.is_symlink() { return Err(user(say!("{} already has a {} named {}", "{} มี {} ชื่อ {} อยู่แล้ว", to.label, kind.word(), e.name))); }
     fs::create_dir_all(&dir)?;
     // What a link points at is copied, so the two do not change together by surprise.
-    copy_tree(&thing.canonicalize()?, &there).await
+    copy_tree(&thing.real()?, &there).await
 }
 
 #[cfg(test)]

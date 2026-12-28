@@ -16,13 +16,13 @@ It does five things:
 4. Keeps several accounts apart.
 5. Limits the memory and disk used by the helpers it starts.
 
-Everything stays between this computer and the CLIs you signed in to. The one thing Interline itself asks the internet is whether there is a newer version. In `~/.interline` it keeps the jobs and reports that cross the bridge, and for each session you run from its page the folder and the first line of your request. The conversations themselves stay in the CLIs' own records, which Interline reads to show them. You can turn that off for sessions opened elsewhere. The page, the app and the command line are in English. Settings, then App and updates, changes them to Thai.
+Everything stays between this computer and the CLIs you signed in to. The one thing Interline itself asks the internet is whether there is a newer version, unless you turn on [working with others](#work-with-others). In `~/.interline` it keeps the jobs and reports that cross the bridge, and for each session you run from its page the folder and the first line of your request. The conversations themselves stay in the CLIs' own records, which Interline reads to show them. You can turn that off for sessions opened elsewhere. The page, the app and the command line are in English. Settings, then App and updates, changes them to Thai.
 
-> **Status:** tested on macOS and Linux with Claude Code 2.1.357 and Codex 0.180.0, against fake model APIs. Remote access has not been tried with real accounts, and neither has starting at login. Signing Claude Code in to a connector from the page has been tested on Linux only.
+> **Status:** tested on macOS and Linux with Claude Code 2.1.357 and Codex 0.180.0, against fake model APIs. On Windows it has only been run under Wine, with the real Windows versions of Claude Code 2.1.358 and Codex 0.180.0, and not yet on a Windows computer. Remote access has not been tried with real accounts, and neither has starting at login. Signing Claude Code in to a connector from the page has been tested on Linux only.
 
 ## Install
 
-Paste this into Terminal. The same line brings an older one up to date.
+On a Mac or Linux, paste this into Terminal. The same line brings an older one up to date.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jukkraputp/interline/main/install.sh | sh
@@ -36,11 +36,29 @@ The app has its own window and Dock icon, which shows how many sessions wait for
 
 If the shell cannot find `interline`, add the folder it is in to your PATH: `~/.local/bin`, or `~/.cargo/bin` when it was built with cargo. The settings page is at http://127.0.0.1:4517 and answers only to this computer.
 
+### Windows
+
+Paste this into PowerShell. The same line brings an older one up to date.
+
+```powershell
+irm https://raw.githubusercontent.com/jukkraputp/interline/main/install.ps1 | iex
+```
+
+It needs a 64-bit Windows 10 (1803 or later) or 11, and [Git](https://git-scm.com/downloads/win). The [script](install.ps1) checks the download, puts the program in `%LOCALAPPDATA%\Programs\Interline` and adds Interline to the Start menu, without administrator rights. The program is not signed.
+
+Interline opens in a window of its own in Edge, or in Chrome or your usual browser where there is no Edge. Closing the window leaves the sessions at work. Quit is under Settings, App and updates. What is different from a Mac:
+
+- Signing in to Claude Code, and a remote's first questions, open a terminal window.
+- Claude Code sessions that are open in another app can be read, and gone on with in a copy, but not written to: on Windows Claude Code takes messages from its own sessions only. Codex sessions can be written to.
+- There is no icon in the taskbar's corner that says how many sessions wait.
+
+### Commands
+
 | Command | What it does |
 |---|---|
 | `interline` | Runs everything, with the page in your browser. It has to stay running while you use it |
-| `interline app` | Makes the Mac app and opens it |
-| `interline autostart on` | Runs in the background and starts when you log in to your Mac (`off` to undo) |
+| `interline app` | Makes the Mac app and opens it. On Windows, adds Interline to the Start menu |
+| `interline autostart on` | Runs in the background and starts when you log in, on a Mac or Windows (`off` to undo) |
 | `interline accounts` | Shows accounts, sign-in state and bridge state |
 | `interline login <id>` | Signs in through the real CLI |
 | `interline remote <id> <path>` | Opens a Claude remote in the terminal, to answer its first-time questions |
@@ -99,7 +117,9 @@ Type `/` to call a skill, an agent or a command, or press the slash button. The 
 
 The people icon next to it sets the accounts for this session: the one it runs on, which stays the same once it has started, and those it may call helpers on. With none picked it does everything itself. A playbook cannot go past this. A new session in a folder starts with the accounts that the last one there used.
 
-When a session needs you, the command, the change, the question or the plan appears above the message box. Type instead of pressing a button to say no and what to do instead. "For this session" lasts only that long and is not written to your project's settings. A message sent while it works reaches it at the next step. Esc stops it.
+When a session needs you, the command, the change, the question or the plan appears above the message box. Type instead of pressing a button to say no and what to do instead. "For this session" lasts only that long and is not written to your project's settings. Esc stops it.
+
+A message sent with Enter while it works goes into that work: Codex hears it at once, and Claude Code at its next step. ⌘Enter (Ctrl+Enter on Windows and Linux) queues it for after the turn instead. The queue stands above the message box, where you can put a message in now or take it out. It goes on by itself after each turn, but not after you pressed Stop or something broke. Shift+Enter starts a new line.
 
 A session that is open in a terminal or another app can be read here, but its settings are changed there. You can write to it, and a button names the app and brings it to the front. In Codex, Terminal and iTerm it goes to the session itself, for which macOS asks once whether Interline may control the terminal. In an editor it goes to the window with that folder, and in the Claude app you pick the session yourself, since there is no link to one. Go on here in a copy makes a copy of its conversation and goes on from there. The original is left alone, but both work in the same files.
 
@@ -265,7 +285,7 @@ Leave Interline open, and every session on this computer can write to every othe
 | --- | --- |
 | Runs on Interline's page | When it is free |
 | Codex elsewhere: the app, VS Code or a terminal | Through `codex queue` (0.149 or later), within seconds, or when it is free. One that is closed gets it once you open it |
-| Claude Code elsewhere | Through its own inbox (2.1.224 or later, macOS and Linux), also between two steps of its work |
+| Claude Code elsewhere | Through its own inbox (2.1.224 or later, macOS and Linux only), also between two steps of its work |
 
 To send, a session's account needs the bridge: the accounts page puts it on all of them at once, for sessions opened after that. To receive, nothing is needed.
 
@@ -280,6 +300,30 @@ What waits in Interline's own line is kept on disk. If Interline is closed meanw
 You can write to a session that is open elsewhere yourself, in the message box on its page in Interline. For Codex that is the same as typing it there. Claude Code treats it as a message from another program, so it cannot approve anything: do that in its own window. What you wrote stays at the end of the conversation with a dashed border until the session has read it, and says why it has not: it waits for your permission, it is at work, or it may hang. From one that hangs or was closed you can go on in Interline with a copy of the conversation and the same message.
 
 `accounts` tells a session how much of each account's quota is used. Interline does not change accounts by itself. Say which one a helper should use, or how to choose, such as "review this on the Codex account with the most left".
+
+### Work with others
+
+You can show single sessions to other people who use Interline, and let them write to those sessions. It is off until you turn it on under Settings, People.
+
+1. Invite someone. The code works once, for three days, and you still confirm who used it. Both of you can compare a short code to be sure.
+2. Open a session and press Share. Pick a person or a team, and what they may do. Everything you do not share stays unseen: they are not even told that it is there.
+3. What they share with you stands in your list of sessions, under their name.
+
+| For each person or team | Choices |
+| --- | --- |
+| Sees | Name and state, the conversation (default), or also what the steps did and printed |
+| Can send messages | Yes (default) or no, and how many an hour |
+| A message | Waits until you let it in (default), or goes in by itself |
+| One that goes in by itself may | Ask first (default), plan only, or whatever mode the session is in |
+| Lasts | No end, an hour, a day or a week |
+
+A team has rights to start from, which whoever made it sets. They are filled in when you share a session with that team, and then it is yours to change. Later changes to the team do not touch what is shared already, and someone who joins later never gets in without you, even where others do. A setting for one person counts before those of their teams. With two teams, the stricter one decides what gets in.
+
+The agent is told that such a message comes from another person and is never your approval, and its last words go back to them. Permission requests are only ever yours to answer. Pictures, files, folders, accounts and quotas are not sent, and what looks like a key or token is left out. That last one goes by how known keys begin, so do not rely on it: share what the other person may read.
+
+The two computers talk to each other directly where they can, encrypted from end to end with [iroh](https://www.iroh.computer), so both have to be on with Interline open. Where no direct line can be had, the encrypted data goes through public relay servers of iroh's makers. People you add can see your IP address. The key of this computer is in `~/.interline/people.key`, readable only by you.
+
+Work done for someone else uses your quota, and AI companies may not allow you to share an account. Read the terms of yours before you let messages in by themselves.
 
 ### Models on your own computer
 

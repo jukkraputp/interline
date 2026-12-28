@@ -138,6 +138,10 @@ fn signed_out(a: &Account, why: &str) -> anyhow::Error {
 /// Codex reports `/bin/bash -lc 'npm test'`. People and allow-lists care about `npm test`.
 pub fn unwrap_shell(command: &str) -> String {
     let inner = || -> Option<&str> {
+        // "C:\\…\\powershell.exe" -Command 'npm test'
+        if let Some((sh, rest)) = command.strip_prefix('"').and_then(|c| c.split_once("\" -Command ")) && sh.rsplit('\\').next().is_some_and(|n| matches!(n.to_lowercase().as_str(), "powershell.exe" | "pwsh.exe")) {
+            return rest.strip_prefix('\'')?.strip_suffix('\'').filter(|s| !s.is_empty() && !s.contains('\''));
+        }
         let (sh, rest) = command.split_once(' ')?;
         if !matches!(sh.rsplit('/').next()?, "sh" | "bash" | "zsh" | "dash") { return None; }
         let s = rest.trim_start().strip_prefix("-lc ").or_else(|| rest.trim_start().strip_prefix("-c "))?.trim();
@@ -165,6 +169,8 @@ mod tests {
     fn shell_wrappers_come_off() {
         assert_eq!(unwrap_shell("/bin/bash -lc 'npm test'"), "npm test");
         assert_eq!(unwrap_shell("/bin/zsh -lc ls"), "ls");
+        assert_eq!(unwrap_shell("\"C:\\\\windows\\\\v1.0\\\\powershell.exe\" -Command 'npm test'"), "npm test");
+        assert_eq!(unwrap_shell("\"C:\\x\\powershell.exe\" -Command 'a' 'b'"), "\"C:\\x\\powershell.exe\" -Command 'a' 'b'");
         for c in ["/bin/bash -lc \"echo $HOME\"", "python -c 'x'", "/bin/bash -lc 'a'\\''b'"] { assert_eq!(unwrap_shell(c), c); }
     }
 }

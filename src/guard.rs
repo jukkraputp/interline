@@ -1,7 +1,7 @@
 //! Interline can end without a chance to clean up: a crash, a forced quit, the system out of memory. The CLIs it runs
 //! would then go on alone, still changing files, and nobody would see it. So a small second copy of this program
 //! waits on a pipe that closes when the first one is gone, however that came about, and stops what is left.
-use crate::proc;
+use crate::proc::{self, Quiet};
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::process::{ChildStdin, Command, Stdio};
@@ -15,6 +15,7 @@ pub fn start() {
     let Ok(me) = std::env::current_exe() else { return };
     let mut c = Command::new(me);
     c.arg("guard").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    c.quiet();
     // What ends this program from a terminal must not reach the guard.
     #[cfg(unix)] { use std::os::unix::process::CommandExt; c.process_group(0); }
     match c.spawn() {

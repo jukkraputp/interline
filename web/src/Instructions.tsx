@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Place } from './types.ts';
 import { api, useApp } from './api.ts';
-import { Action } from './bits.tsx';
+import { Action, short as near } from './bits.tsx';
 import { tr } from './tr.ts';
 
 const SAY: Record<Place['state'], [string, string]> = { same: ['done', tr('Same as this text', 'ตรงกับข้อความนี้')], old: ['waiting', tr('Has an older text', 'ยังเป็นข้อความเก่า')], none: ['stopped', tr('Not there yet', 'ยังไม่ได้ใส่')], broken: ['failed', tr('The marks in the file do not pair up', 'เครื่องหมายในไฟล์ไม่ครบคู่')] };
@@ -13,7 +13,7 @@ export function Instructions() {
   const [source, setSource] = useState('');
   const [places, setPlaces] = useState<Place[]>([]);
   useEffect(() => { api<{ source: string; places: Place[] }>('GET', 'instructions').then((r) => { setSaved(r.source); setSource(r.source); setPlaces(r.places); }, fail); }, [fail]);
-  const short = (p: string) => (p.startsWith(`${state.userHome}/`) ? `~${p.slice(state.userHome.length)}` : p);
+  const short = (p: string) => near(p, state.userHome);
   const apply = (accounts: string[], on: boolean) => api<{ places: Place[] }>('POST', 'instructions/apply', { accounts, on }).then((r) => { setPlaces(r.places); toast(on ? tr('Shared instructions updated. Sessions opened from now on see them', 'อัปเดตคำสั่งกลางแล้ว session ที่เปิดใหม่จะเห็น') : tr('Removed', 'เอาออกแล้ว')); });
   const all = async () => {
     try {

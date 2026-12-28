@@ -1,6 +1,6 @@
 [package]
 name = "interline"
-version = "0.37.1"
+version = "0.38.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A bridge between Claude Code and Codex, each used through its own app"
@@ -25,6 +25,8 @@ fs4 = "1.1.1"
 futures-util = "0.3.34"
 getrandom = "0.4.4"
 include_dir = "0.7.4"
+# Other people's Interline: straight from computer to computer, encrypted, each known by its key.
+iroh = { version = "1.7.0", default-features = false, features = ["tls-ring", "portmapper", "fast-apple-datapath"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] } # settings files keep the order the person gave them
 serde_yaml_ng = "0.10.0"

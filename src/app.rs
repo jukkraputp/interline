@@ -68,7 +68,19 @@ pub fn install(exe: &Path, to: &Path, version: &str) -> Result<()> {
 }
 /// `interline app`: makes the app from this program and opens it.
 pub fn make() -> Result<String> {
-    if !cfg!(target_os = "macos") { return Err(user(tr("The app is for macOS only. On other systems use the page in your browser", "แอพมีเฉพาะบน macOS ระบบอื่นใช้หน้าในเบราว์เซอร์ได้ตามเดิม"))); }
+    #[cfg(windows)] return crate::windows::make();
+    #[cfg(not(windows))] make_mac()
+}
+/// Whether this is it.
+pub fn running() -> bool { if cfg!(windows) { std::env::current_exe().is_ok_and(|e| e.file_name().is_some_and(|n| n.eq_ignore_ascii_case(crate::windows::SILENT))) } else { bundle().is_some() } }
+/// Whether that was done already.
+pub fn made() -> bool {
+    #[cfg(windows)] return crate::windows::made();
+    #[cfg(not(windows))] place().exists()
+}
+#[cfg_attr(windows, allow(dead_code))]
+fn make_mac() -> Result<String> {
+    if !cfg!(target_os = "macos") { return Err(user(tr("The app is for macOS and Windows. On other systems use the page in your browser", "แอพมีเฉพาะบน macOS กับ Windows ระบบอื่นใช้หน้าในเบราว์เซอร์ได้ตามเดิม"))); }
     let to = place();
     install(&std::env::current_exe()?, &to, env!("CARGO_PKG_VERSION"))?;
     let _ = Command::new("open").arg(&to).status();
@@ -107,6 +119,7 @@ fn glance(url: &str) -> Option<crate::glance::Glance> { serde_json::from_str(&ge
 
 /// Programs opened from the Dock get a bare PATH, which would not find claude, codex or git. Nor do they get what says that the
 /// CLIs keep their files, and so their login, in another folder than usual.
+#[cfg(unix)]
 const FOLDERS: [&str; 2] = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"];
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
