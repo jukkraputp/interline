@@ -126,8 +126,8 @@ trait Driver: Send {
 enum Do { Send(String), Stop, Answer(Answer), Mode(Mode), Model(String), Effort(Option<String>), StopJob(String), Name(String), Close }
 struct Live { talk: Talk, items: Option<VecDeque<Item>>, words: String, printed: HashMap<String, String>, /** The person has told it to stop. */ halted: bool, tx: Option<mpsc::UnboundedSender<Do>>,
     /// Another session asked for what it does now. How many turns have ended, how often the person stopped it, and the line of messages for it.
-    guest: bool, turns: u64, stops: u64, line: Arc<tokio::sync::Mutex<()>> }
-impl Live { fn new(talk: Talk, items: Option<VecDeque<Item>>) -> Live { Live { talk, items, words: String::new(), printed: HashMap::new(), halted: false, tx: None, guest: false, turns: 0, stops: 0, line: Arc::default() } } }
+    guest: bool, turns: u64, stops: u64, line: Arc<tokio::sync::Mutex<()>>, /** The last line of the conversation when the last turn ended. */ end: String }
+impl Live { fn new(talk: Talk, items: Option<VecDeque<Item>>) -> Live { Live { talk, items, words: String::new(), printed: HashMap::new(), halted: false, tx: None, guest: false, turns: 0, stops: 0, line: Arc::default(), end: String::new() } } }
 pub struct Hosts { bridge: Arc<Bridge>, all: Mutex<HashMap<String, Live>> }
 
 #[derive(Deserialize)]
@@ -566,7 +566,7 @@ impl Hosts {
             if !recent.is_empty() { t.recent = recent; }
         });
         // Last, so that whoever waits for the end finds all of it.
-        if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.turns += 1; }
+        if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.turns += 1; l.end = l.items.iter().flatten().next_back().map(|i| i.id.clone()).unwrap_or_default(); }
         // Not from in here: whoever called this may still have something to put in order.
         if goes && let Some(h) = self.bridge.hosts() { let id = id.to_string(); tokio::spawn(async move { h.next(&id); }); }
     }

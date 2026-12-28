@@ -13,6 +13,7 @@ mod git;
 mod habits;
 mod glance;
 mod guard;
+mod heed;
 mod host;
 mod improve;
 mod instructions;
@@ -53,6 +54,14 @@ fn main() -> ExitCode {
     if std::env::args().skip(1).all(|a| a.starts_with("-psn")) && let Some(b) = app::bundle() {
         lang::load();
         return match app::run(&b) { Ok(()) => ExitCode::SUCCESS, Err(e) => { eprintln!("{e:#}"); ExitCode::FAILURE } };
+    }
+    // Codex waits for this after every step, so it goes past everything else.
+    if std::env::args().next_back().is_some_and(|a| a == "heed") {
+        let all: Vec<String> = std::env::args().collect();
+        // SAFETY: the program has one thread, and nothing has read the environment yet.
+        if all.len() == 4 && all[1] == "--home" { unsafe { std::env::set_var("INTERLINE_HOME", &all[2]); } }
+        heed::run();
+        return ExitCode::SUCCESS;
     }
     // One thread is enough: this program mostly waits for the CLIs, and every extra thread costs memory.
     let rt = match tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(BLOCKING).build() { Ok(r) => r, Err(e) => { eprintln!("{e}"); return ExitCode::FAILURE; } };

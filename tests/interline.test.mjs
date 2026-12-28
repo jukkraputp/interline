@@ -345,7 +345,12 @@ it('a session elsewhere sends a message to one that is open on the page, and it 
   assert.match((await send({ access: 'write' })).text, /keeps its own folder, rights and model/); assert.match((await mac.tool('ask', { task: 'x', folder: repo, wait: true })).text, /only for a message/);
   assert.match((await send({ session: 'nope' })).text, /No helper with session "nope" is known, and no session/);
 
-  // While it works for the person, a message stands in line, and the person's own words come first.
+  // While it works for the person, a message goes in between two steps, unless the person has it wait for the end of the turn.
+  let go; models.brain = async (c) => { if (/STEERED/.test(c.body)) return { text: 'took it in' }; if (c.after) return { text: 'missed it' }; await new Promise((ok) => { go = ok; }); return { call: ['exec_command', { cmd: 'echo one' }] }; };
+  await api('POST', `talks/${id}/send`, { text: 'work' }); await eventually(() => go, 'it works'); const steered = send({ task: 'STEERED' }); await eventually(async () => (await items(id)).some((i) => i.text === 'STEERED'), 'it is in'); go();
+  r = await steered; assert.ok(!r.bad, r.text); assert.match(r.text, /took it in/); await settled(id); assert.equal((await talk(id)).trail.stops.length > 0, true);
+  await api('PUT', `later/${id}`, { on: true }); assert.deepEqual((await api('GET', 'state')).later, [id]);
+  // Then it stands in line, and the person's own words come first.
   let free; models.brain = async (c) => { if (/slow/.test(c.prompt)) await new Promise((ok) => { free = ok; }); return { text: `did ${/upload \w+/.exec(c.prompt)?.[0] ?? 'it'}` }; };
   await api('POST', `talks/${id}/send`, { text: 'slow' }); await eventually(() => free, 'it works');
   r = await send({ task: 'upload sounds', wait: false }); assert.ok(!r.bad); assert.match(r.text, /^In line/); assert.equal((await talk(id)).state, 'working');
@@ -932,12 +937,88 @@ it('reaches sessions that were never opened in Interline, of either CLI', async 
     // In the middle of its work Claude Code reads it between two steps.
     let hold; models.brain = async (c) => (c.cli !== 'claude' ? { text: 'x' } : /GO now/.test(c.body) ? { text: 'saw it' } : c.after ? { text: 'missed it' } : (hold = true, { call: ['Bash', { command: 'sleep 4', description: 'x' }] }));
     type('long work'); await eventually(() => hold, 'at work'); const r = await mac.tool('ask', { task: 'GO now', folder: repo, session: term.id }); assert.match(r.text, /saw it/);
+    // Told to wait for the end of the turn, it reads one after the other, each in a turn of its own, and the person can take back what has not gone.
+    await api('PUT', `later/${term.id}`, { on: true }); hold = false; models.brain = async (c) => (c.cli !== 'claude' ? { text: 'x' } : /LATE \w+/.test(c.prompt ?? '') && !c.after ? { text: `read ${/LATE \w+/.exec(c.prompt)[0]}` } : c.after ? { text: 'done first' } : (hold = true, { call: ['Bash', { command: 'sleep 5', description: 'x' }] }));
+    type('more work'); await eventually(() => hold, 'at work again'); await eventually(async () => (await list()).find((s) => s.id === term.id).state === 'working', 'and is seen to be');
+    const two = ['one', 'two'].map((w) => mac.tool('ask', { task: `LATE ${w}`, folder: repo, session: term.id })); await wait(700); await api('POST', `sessions/${term.id}/send`, { text: 'LATE mine' });
+    const held = await eventually(async () => (await api('GET', 'state')).said.find((x) => x.to === term.id && x.doing), 'it waits'); assert.equal(held.got, 'no'); await api('DELETE', `said/${held.id}`, {});
+    assert.deepEqual((await Promise.all(two)).map((x) => /read LATE \w+/.exec(x.text)?.[0]), ['read LATE one', 'read LATE two']); assert.ok(!models.calls.some((c) => /LATE mine/.test(c.body)));
+
     // One that is closed: Codex keeps the message for later, Claude Code has nobody to give it to.
     app.kill(); cc.kill(); await wait(1500);
     assert.match((await mac.tool('ask', { task: 'later', folder: repo, session: quick })).text, /is not open now\. Codex gives it the message/);
     assert.match((await mac.tool('ask', { task: 'later', folder: repo, session: term.id })).text, /No helper with session/);
     const accounts = JSON.parse((await mac.tool('accounts', {})).text); assert.deepEqual(accounts.filter((a) => a.usual).map((a) => a.id), ['claude', 'codex']); assert.ok(accounts.every((a) => Array.isArray(a.used)));
   } finally { app.kill(); cc.kill(); mac.close(); }
+});
+
+it('puts messages into the work of a Codex session in an app of its own, through a hook', { skip: !hasLsof }, async () => {
+  // Codex lets nothing in from outside. With the hook in it, a step takes along what is waiting.
+  const app = spawn(CODEX, ['app-server'], { cwd: repo, env, stdio: ['pipe', 'pipe', 'ignore'] }), back = {}; let n = 0, hold = false;
+  createInterface({ input: app.stdout }).on('line', (l) => { const j = JSON.parse(l); if (j.id && back[j.id]) back[j.id](j); });
+  const ask = (method, params) => new Promise((ok) => { back[++n] = ok; app.stdin.write(`${JSON.stringify({ id: n, method, params })}\n`); });
+  const mac = client('claude', { INTERLINE_TALK: '' }), list = async () => JSON.parse((await mac.tool('sessions', {})).text);
+  try {
+    await ask('initialize', { clientInfo: { name: 'desktop', title: 'x', version: '1' }, capabilities: { experimentalApi: true } }); app.stdin.write('{"method":"initialized"}\n');
+    const work = (n) => async (c) => (c.cli !== 'codex' ? { text: 'x' } : /INTO|FROM ME/.test(c.body.split('hook work').at(-1)) ? { text: 'saw it in there' } : c.step >= n ? { text: 'missed it' } : (hold = true, { call: ['exec_command', { cmd: 'sleep 2; echo ok' }] }));
+    const own = join(codexHome, 'hooks.json'); writeFileSync(own, JSON.stringify({ hooks: { PostToolUse: [{ matcher: 'nothing', hooks: [{ type: 'command', command: 'true' }] }] } }));
+    assert.deepEqual((await api('GET', 'state')).hooks, []); await api('PUT', 'accounts/codex/hook', { on: true }); assert.deepEqual((await api('GET', 'state')).hooks, ['codex']);
+    assert.match(readFileSync(join(codexHome, 'config.toml'), 'utf8'), /# my own notes/); assert.equal(JSON.parse(readFileSync(own, 'utf8')).hooks.PostToolUse.length, 2);
+    const t2 = (await ask('thread/start', { cwd: repo, approvalPolicy: 'never', sandbox: 'danger-full-access' })).result.thread.id, at = async () => (await list()).find((s) => s.id === t2)?.state;
+    for (const [who, words] of [['agent', 'INTO it'], ['person', 'FROM ME']]) {
+      hold = false; models.calls.length = 0; models.brain = work(99); void ask('turn/start', { threadId: t2, input: [{ type: 'text', text: 'hook work' }] }); await eventually(() => hold, 'Codex works'); await eventually(async () => (await at()) === 'working', 'and is seen to');
+      if (who === 'agent') { const x = await mac.tool('ask', { task: words, folder: repo, session: t2 }); assert.match(x.text, /saw it in there/); } else await api('POST', `sessions/${t2}/send`, { text: words });
+      await eventually(async () => (await at()) === 'free', 'it ends'); const shown = (await api('GET', `sessions/${t2}`)).items.filter((i) => i.kind === 'user' && i.text === words); assert.equal(shown.length, 1); assert.equal(shown[0].detail !== '', who === 'agent');
+    }
+    // What stands in Codex's own queue already goes in too, once the person asks for that.
+    await api('PUT', `later/${t2}`, { on: true }); hold = false; models.calls.length = 0; models.brain = work(99); void ask('turn/start', { threadId: t2, input: [{ type: 'text', text: 'hook work' }] }); await eventually(async () => hold && (await at()) === 'working', 'it works');
+    const waits = mac.tool('ask', { task: 'INTO after all', folder: repo, session: t2 }); await eventually(async () => (await api('GET', 'state')).asks.find((a) => a.task === 'INTO after all')?.post.got === 'handed', 'in the queue'); await wait(2500); assert.ok(!models.calls.some((c) => /INTO after/.test(c.body)));
+    await api('PUT', `later/${t2}`, { on: false }); assert.match((await waits).text, /saw it in there/);
+    await api('PUT', 'accounts/codex/hook', { on: false }); assert.deepEqual((await api('GET', 'state')).hooks, []); assert.equal(JSON.parse(readFileSync(own, 'utf8')).hooks.PostToolUse.length, 1); rmSync(own);
+  } finally { app.kill(); mac.close(); rmSync(join(codexHome, 'hooks.json'), { force: true }); }
+});
+
+it('puts messages into the work of a session that the background Codex runs', { skip: !hasLsof }, async () => {
+  // As with `codex remote-control`, and with a terminal of a Codex that shares one server.
+  const server = spawn(CODEX, ['app-server', '--listen', 'unix://'], { cwd: repo, env, stdio: 'ignore' }), back = {}; let n = 0, hold = false, line;
+  // The other end speaks WebSocket. These are short, and so are most of its answers.
+  const ask = (method, params) => new Promise((ok) => {
+    const id = ++n, b = Buffer.from(JSON.stringify(method === 'initialized' ? { method } : { id, method, params })), head = b.length < 126 ? [0x81, 0x80 | b.length] : [0x81, 0xfe, b.length >> 8, b.length & 255];
+    if (method === 'initialized') ok(); else back[id] = ok; line.stdin.write(Buffer.concat([Buffer.from([...head, 0, 0, 0, 0]), b]));
+  });
+  const mac = client('claude', { INTERLINE_TALK: '' });
+  try {
+    await eventually(() => existsSync(join(codexHome, 'app-server-control/app-server-control.sock')), 'it listens');
+    line = spawn(CODEX, ['app-server', 'proxy'], { env, stdio: ['pipe', 'pipe', 'ignore'] }); let got = Buffer.alloc(0), up; const open = new Promise((ok) => { up = ok; });
+    line.stdout.on('data', (d) => {
+      got = Buffer.concat([got, d]); if (up) { const i = got.indexOf('\r\n\r\n'); if (i < 0) return; got = got.subarray(i + 4); up(); up = null; }
+      for (;;) { if (got.length < 10) return; const s = got[1] & 127, at = s === 126 ? 4 : s === 127 ? 10 : 2, size = s === 126 ? got.readUInt16BE(2) : s === 127 ? Number(got.readBigUInt64BE(2)) : s; if (got.length < at + size) return; if ((got[0] & 15) === 1) { const j = JSON.parse(got.subarray(at, at + size)); back[j.id]?.(j); } got = got.subarray(at + size); }
+    });
+    line.stdin.write('GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: cGVyc29uYWwtaGFybmVzcw==\r\nSec-WebSocket-Version: 13\r\n\r\n'); await open;
+    await ask('initialize', { clientInfo: { name: 'phone', title: 'x', version: '1' }, capabilities: { experimentalApi: true } }); await ask('initialized');
+    const id = (await ask('thread/start', { cwd: repo, approvalPolicy: 'never', sandbox: 'danger-full-access' })).result.thread.id;
+    models.brain = (c) => (c.cli !== 'codex' ? { text: 'x' } : /INTO it/.test(c.body) ? { text: 'saw it at once' } : (hold = true, { call: ['exec_command', { cmd: 'sleep 2; echo ok' }] }));
+    void ask('turn/start', { threadId: id, input: [{ type: 'text', text: 'phone work' }] });
+    await eventually(async () => hold && JSON.parse((await mac.tool('sessions', {})).text).find((s) => s.id === id)?.state === 'working', 'it works');
+    const r = await mac.tool('ask', { task: 'INTO it', folder: repo, session: id }); assert.match(r.text, /saw it at once/); assert.deepEqual((await api('GET', 'state')).hooks, []);
+  } finally { line?.kill(); server.kill(); mac.close(); }
+});
+
+it('what waits for the end of a turn elsewhere outlasts Interline', async () => {
+  const own = { INTERLINE_HOME: join(mkdtempSync(join(base, 'held-')), 'home') }; let [p, at] = await start(own), hold = false;
+  const cc = spawn(CLAUDE, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash'], { cwd: repo, env, stdio: ['pipe', 'pipe', 'ignore'] }); cc.stdout.resume();
+  const mac = client('claude', { ...own, INTERLINE_TALK: '' });
+  try {
+    models.brain = async (c) => (/KEPT \w+/.test(c.prompt ?? '') && !c.after ? { text: `read ${/KEPT \w+/.exec(c.prompt)[0]}` } : c.after ? { text: 'done first' } : (hold = true, { call: ['Bash', { command: 'sleep 12', description: 'x' }] }));
+    cc.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: 'held work' } })}\n`); await eventually(() => hold, 'at work');
+    const { id } = await eventually(async () => JSON.parse((await mac.tool('sessions', {})).text).find((s) => s.title === 'held work' && s.state === 'working'), 'seen');
+    await api('PUT', `later/${id}`, { on: true }, at); await api('POST', `sessions/${id}/send`, { text: 'KEPT mine' }, at); assert.match((await mac.tool('ask', { task: 'KEPT theirs', folder: repo, session: id, wait: false })).text, /^In line/);
+    await quit(p); assert.ok(!models.calls.some((c) => /KEPT/.test(c.body))); [p, at] = await start(own); assert.deepEqual((await api('GET', 'state', null, at)).later, [id]);
+    await eventually(async () => (await api('GET', 'state', null, at)).sessions.some((x) => x.id === id), 'it is found again');
+    const read = async () => (await api('GET', `sessions/${id}`, null, at)).items.filter((i) => i.kind === 'user' && /KEPT/.test(i.text)).map((i) => [i.text, i.detail !== '']).sort();
+    await eventually(async () => (await read()).length === 2, 'both are read after all'); await wait(1500); assert.deepEqual(await read(), [['KEPT mine', false], ['KEPT theirs', true]]);
+    assert.ok(models.calls.every((c) => (c.prompt.match(/KEPT/g) ?? []).length < 2), 'one at a time');
+  } finally { cc.kill(); mac.close(); await quit(p).catch(() => {}); }
 });
 
 it('a message goes on when its sender is cut off, is never sent twice, and is accounted for', async () => {
@@ -949,7 +1030,7 @@ it('a message goes on when its sender is cut off, is never sent twice, and is ac
   let hold = null; const gate = () => new Promise((ok) => { hold = ok; });
   try {
     await api('PUT', 'accounts/claude', { billing: 'api' }, at); await api('PUT', 'settings', { ...(await api('GET', 'state', null, at)).settings, skipSuggestions: true }, at);
-    models.brain = () => ({ text: 'ready' }); const { id } = await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'You are the queue', mode: 'edit' }, at); await free(id);
+    models.brain = () => ({ text: 'ready' }); const { id } = await api('POST', 'talks', { agent: 'codex', folder: repo, text: 'You are the queue', mode: 'edit' }, at); await free(id); await api('PUT', `later/${id}`, { on: true }, at);
 
     // The sender goes away after the message has arrived. It works on, once, and the answer is kept.
     models.brain = async (c) => { if (/RESERVE/.test(c.prompt)) await gate(); return { text: `slot for ${/RESERVE \w+/.exec(c.prompt)?.[0] ?? 'you'}` }; };

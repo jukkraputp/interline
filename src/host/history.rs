@@ -125,6 +125,17 @@ pub fn change_of(name: &str, i: &Value) -> String {
 pub fn arguments(i: &Value) -> String {
     clip(&i.as_object().into_iter().flatten().map(|(k, v)| format!("{k}: {}", v.as_str().map_or_else(|| v.to_string(), String::from))).collect::<Vec<_>>().join("\n"), 4000)
 }
+/// The messages of Interline's that stand one after the other in a text, each with its own marks.
+fn called_out(mut t: &str) -> Vec<&str> {
+    let mut all = vec![];
+    while let Some(id) = t.trim_start().strip_prefix("[Interline ").and_then(|r| r.split_once(": message from ")).map(|(id, _)| id) {
+        let end = format!("\n\n[/Interline {id}]");
+        let Some(i) = t.find(&end) else { break };
+        all.push(t[..i + end.len()].trim_start());
+        t = &t[i + end.len()..];
+    }
+    all
+}
 fn codex_row(r: &Value) -> Vec<Change> {
     let (p, at) = (&r["payload"], when(r));
     if r["type"] != "response_item" { return vec![]; }
@@ -144,6 +155,11 @@ fn codex_row(r: &Value) -> Vec<Change> {
             let mut i = Item::user(t.trim());
             for p in seen { if !i.media.contains(&p) { i.media.push(p); } }
             Item { id: p["id"].as_str().map_or_else(|| format!("{at}.{}.u", r["ordinal"]), String::from), ..i }
+        }
+        // What a hook of Interline's put into the work. Several may stand in one.
+        ("message", Some("developer")) => {
+            let t = words();
+            return called_out(&t).into_iter().enumerate().map(|(n, t)| Change::Item(Item { at, id: format!("{at}.{}.d{n}", r["ordinal"]), ..Item::user(t) })).collect();
         }
         ("message", Some("assistant")) => { let t = words(); if t.trim().is_empty() { return vec![]; } Item::text(p["id"].as_str().unwrap_or(&format!("{at}.{}.a", r["ordinal"])), &t) }
         ("function_call", _) => {

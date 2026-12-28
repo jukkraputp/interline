@@ -26,9 +26,9 @@ use tokio_util::sync::CancellationToken;
 const FRESH: u64 = 30 * 60_000;
 
 /// A session that a message is for. `out` is one that is not run from here, and `by` the session that opened it.
-pub struct Target { id: String, native: Option<String>, title: String, agent: Agent, account: String, folder: String, out: bool, open: bool, by: Option<String>, /** How far the session may go with it, at most. */ cap: Option<Mode>, /** At another computer: whose it is, and their name. */ far: Option<(String, String)> }
+pub struct Target { id: String, native: Option<String>, title: String, agent: Agent, account: String, folder: String, out: bool, open: bool, by: Option<String>, /** How far the session may go with it, at most. */ cap: Option<Mode>, /** At another computer: whose it is, and their name. */ far: Option<(String, String)>, /** It comes from another person, and never goes into the work of this one. */ late: bool }
 impl From<Talk> for Target {
-    fn from(t: Talk) -> Target { Target { id: t.id, native: t.native, title: t.title, agent: t.agent, account: t.account, folder: t.folder, out: false, open: true, by: t.opened_by, cap: None, far: None } }
+    fn from(t: Talk) -> Target { Target { id: t.id, native: t.native, title: t.title, agent: t.agent, account: t.account, folder: t.folder, out: false, open: true, by: t.opened_by, cap: None, far: None, late: false } }
 }
 #[derive(Deserialize)]
 pub struct MessagesArgs { pub id: Option<String> }
@@ -47,7 +47,7 @@ fn state(a: &Ask) -> String {
         (_, AskStatus::Done) => "answered".into(),
         (Got::Yes, AskStatus::Queued | AskStatus::Running) => "delivered, and that session is at work on it".into(),
         (Got::Yes, _) => format!("delivered, but it ended without an answer{why}"),
-        (Got::No, AskStatus::Queued | AskStatus::Running) => "not delivered yet: it stands in line until that session is free".into(),
+        (Got::No, AskStatus::Queued | AskStatus::Running) => "not delivered yet: it goes in between two steps of that session's work, or when it is free".into(),
         (Got::No, _) => format!("not delivered{why}"),
         (Got::Handed, AskStatus::Queued | AskStatus::Running) => "in that session's own line, and not read yet".into(),
         (Got::Handed, _) => format!("in that session's own line, and not seen to be read{why}"),
@@ -60,55 +60,71 @@ impl Bridge {
     pub(super) async fn target(self: &Arc<Self>, s: &str) -> Option<Target> {
         let id = s.trim().rsplit('/').next().unwrap_or_default();
         if let Some(t) = self.others().and_then(|p| p.find(id)) {
-            return Some(Target { id: format!("{}.{}", t.peer, t.session.id), native: None, title: t.session.title, agent: t.session.agent, account: String::new(), folder: String::new(), out: false, open: true, by: None, cap: None, far: Some((t.peer, t.name)) });
+            return Some(Target { id: format!("{}.{}", t.peer, t.session.id), native: None, title: t.session.title, agent: t.session.agent, account: String::new(), folder: String::new(), out: false, open: true, by: None, cap: None, far: Some((t.peer, t.name)), late: false });
         }
         if let Some(t) = self.hosts().and_then(|h| h.find(id)) {
             return Some(match t.native.clone().filter(|_| t.away) { Some(n) => Target { native: Some(n), out: true, ..Target::from(t) }, None => Target::from(t) });
         }
         if let Some(n) = self.around().await.into_iter().find(|n| n.id == id) {
-            return Some(Target { title: n.name.or(n.asked).unwrap_or_else(|| "no name yet".into()), native: Some(n.id.clone()), id: n.id, agent: n.agent, account: n.account, folder: n.folder, out: true, open: true, by: None, cap: None, far: None });
+            return Some(Target { title: n.name.or(n.asked).unwrap_or_else(|| "no name yet".into()), native: Some(n.id.clone()), id: n.id, agent: n.agent, account: n.account, folder: n.folder, out: true, open: true, by: None, cap: None, far: None, late: false });
         }
         let a = accounts::load().ok()?.into_iter().find(|a| a.agent == Agent::Codex && crate::sessions::find_record(a, id, "").is_some())?;
-        Some(Target { id: id.into(), native: Some(id.into()), title: crate::sessions::title(&a, id, "").unwrap_or_else(|| "no name yet".into()), agent: a.agent, account: a.id, folder: String::new(), out: true, open: false, by: None, cap: None, far: None })
+        Some(Target { id: id.into(), native: Some(id.into()), title: crate::sessions::title(&a, id, "").unwrap_or_else(|| "no name yet".into()), agent: a.agent, account: a.id, folder: String::new(), out: true, open: false, by: None, cap: None, far: None, late: false })
     }
     /// What the person typed on Interline's page for a session that is open elsewhere. It stays on the page until that
     /// session has read it: one that asks permission or hangs takes a message in and does not look at it.
-    pub async fn say(self: &Arc<Self>, to: &str, text: &str) -> Result<()> {
+    /// It goes into the work that runs, or with `after` waits for the end of the turn.
+    pub async fn say(self: &Arc<Self>, to: &str, text: &str, after: bool) -> Result<()> {
         let n = self.sessions().into_iter().find(|n| n.id == to).ok_or_else(|| user(tr("This session is closed", "session นี้ปิดไปแล้ว")))?;
         let text = text.trim();
         if text.is_empty() { return Err(user(tr("There is no message yet", "ยังไม่มีข้อความ"))); }
         let (id, account) = (new_id(), accounts::full(&n.account)?);
         let (whole, mark) = if n.agent == Agent::Claude { (letters::own(&id, text), mark(&id)) } else { (text.into(), serde_json::to_string(text)?.trim_matches('"').to_string()) };
         let at = outside::end_of(&account, to, &n.folder);
-        self.said(|all| { { let (text, media) = crate::files::apart(text); all.push(Said { id: id.clone(), to: to.into(), text, at: now(), got: Got::No, lost: None, media }); } if all.len() > 50 { all.remove(0); } });
-        let sure = match outside::put(&account, to, &whole).await {
-            Ok(s) => s,
-            // The page puts the words back where they were typed.
-            Err(e) => { self.said(|all| all.retain(|s| s.id != id)); return Err(e); }
-        };
-        self.settle(to);
-        self.said(|all| if let Some(s) = all.iter_mut().find(|s| s.id == id) { s.got = if sure { Got::Handed } else { Got::Unsure }; });
+        self.said(|all| { { let (text, media) = crate::files::apart(text); all.push(Said { id: id.clone(), to: to.into(), text, at: now(), got: Got::No, doing: String::new(), lost: None, media }); } if all.len() > 50 { all.remove(0); } });
+        let (stop, (tx, rx)) = (CancellationToken::new(), tokio::sync::oneshot::channel());
+        self.live.lock().unwrap().insert(id.clone(), stop.clone());
         let (me, to) = (self.clone(), to.to_string());
         tokio::spawn(async move {
+            let one = |f: &dyn Fn(&mut Said)| me.said(|all| if let Some(s) = all.iter_mut().find(|s| s.id == id) { f(s); });
+            // The page waits only until it is handed over, or is known to wait here.
+            let first = std::sync::Mutex::new(Some(tx));
+            let answer = |r: Result<()>| first.lock().unwrap().take().map_or(Some(()), |tx| { let _ = tx.send(r); None });
+            let given = me.give(&id, &account, &to, &whole, after, |s| { one(&|m| s.clone_into(&mut m.doing)); let _ = answer(Ok(())); }, &stop).await;
+            me.live.lock().unwrap().remove(&id);
+            let mine = match given {
+                Ok((sure, mine)) => { one(&|m| { m.got = if sure { Got::Handed } else { Got::Unsure }; m.doing.clear(); }); let _ = answer(Ok(())); mine }
+                Err(e) if e.is::<Stopped>() => { me.said(|all| all.retain(|s| s.id != id)); return; }
+                Err(e) => {
+                    let why = format!("{e:#}");
+                    // The page puts the words back where they were typed, unless it has long gone on.
+                    if answer(Err(e)).is_none() { me.said(|all| all.retain(|s| s.id != id)); } else { one(&|m| m.lost = Some(why.clone())); }
+                    return;
+                }
+            };
             let read = CancellationToken::new();
-            tokio::select! {
-                r = outside::listen(&account, &to, &n.folder, &mark, at, |n| match n {
-                    News::Read => read.cancel(),
-                    News::Lined => me.said(|all| if let Some(s) = all.iter_mut().find(|s| s.id == id) { s.got = Got::Handed; }),
-                    News::Quiet(_) => {}
-                }) => if let Err(e) = r && !read.is_cancelled() { me.said(|all| if let Some(s) = all.iter_mut().find(|s| s.id == id) { s.lost = Some(format!("{e:#}")); }); return; },
-                () = read.cancelled() => {}
-            }
+            let heard = outside::listen(&account, &to, &n.folder, &mark, at, |n| match n {
+                News::Read => read.cancel(),
+                News::Lined => one(&|m| m.got = Got::Handed),
+                News::Quiet(_) => {}
+            });
+            tokio::pin!(heard);
+            let early = tokio::select! { r = &mut heard => Some(r), () = read.cancelled() => None };
+            if let Some(Err(e)) = &early && !read.is_cancelled() { let why = format!("{e:#}"); one(&|m| m.lost = Some(why.clone())); return; }
             me.said(|all| all.retain(|s| s.id != id));
+            // The next one waits until this turn is over.
+            if mine.is_some() && early.is_none() { let _ = heard.await; }
         });
+        rx.await.unwrap_or(Ok(()))?;
+        self.settle(&n.id);
         Ok(())
     }
     pub fn unread(&self) -> Vec<Said> { self.said.lock().unwrap().clone() }
-    /// The person has seen what became of it. It cannot be taken back from where it is.
-    pub fn unsay(&self, id: &str) { self.said(|all| all.retain(|s| s.id != id)); }
+    /// The person has seen what became of it, or takes back what still waits here. From anywhere else it cannot be.
+    pub fn unsay(&self, id: &str) { if let Some(t) = self.live.lock().unwrap().get(id) { t.cancel(); } self.said(|all| all.retain(|s| s.id != id)); }
     fn said(&self, f: impl FnOnce(&mut Vec<Said>)) {
         let mut all = self.said.lock().unwrap();
-        let of = |all: &[Said]| all.iter().map(|s| (s.id.clone(), s.got, s.lost.clone())).collect::<Vec<_>>();
+        let of = |all: &[Said]| all.iter().map(|s| (s.id.clone(), s.got, s.doing.clone(), s.lost.clone())).collect::<Vec<_>>();
         let was = of(&all);
         f(&mut all);
         if of(&all) != was { self.push(&Push::Said { said: &all }); }
@@ -217,7 +233,7 @@ impl Bridge {
         // Someone else's Interline says itself who it is from.
         let text = if t.far.is_some() { a.task.trim().into() } else { letters::wrap(&id, &sender, back.as_deref(), wait, again, &a.task) };
         // On disk before it goes anywhere, so that it can be accounted for whatever happens next.
-        if !t.out && t.far.is_none() { self.unsent(|all| { all.insert(id.clone(), text.clone()); }); }
+        if t.far.is_none() { self.unsent(|all| { all.insert(id.clone(), text.clone()); }); }
         self.keep();
         let open = t.open;
         let guest = self.guest(c);
@@ -229,7 +245,7 @@ impl Bridge {
     #[allow(clippy::too_many_arguments)]
     pub async fn from_person(self: &Arc<Self>, to: &str, person: &str, name: &str, agent: Option<&str>, text: &str, read: bool, cap: Option<Mode>) -> Result<String> {
         let name = &agent.map_or_else(|| name.to_string(), |a| format!("{a} for {name}"));
-        let t = Target { cap, ..self.target(to).await.ok_or_else(|| user("That session is closed."))? };
+        let t = Target { cap, late: true, ..self.target(to).await.ok_or_else(|| user("That session is closed."))? };
         if t.out && cap.is_some() { return Err(user("That session does not run in Interline, so it cannot be held back.")); }
         let id = new_id();
         let post = Post { by: format!("person:{person}"), native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: false, told: true, read_at: None, back_at: None, who: Some(name.into()) };
@@ -260,17 +276,18 @@ impl Bridge {
             let r = if let Some((peer, name)) = &t.far {
                 self.afar(&id, peer, name, &t.id, &t.title, Some(text), &stop).await
             } else if t.out {
+                let after = t.late || self.holds(&native);
                 let at = outside::end_of(&account, &native, &t.folder);
-                match outside::put(&account, &native, &text).await {
+                match self.give(&id, &account, &native, &text, after, |s| self.doing(&id, s), &stop).await {
                     Err(e) => Err(e),
-                    Ok(sure) => {
+                    Ok((sure, _mine)) => {
                         self.arrived(&id, if sure { Got::Handed } else { Got::Unsure });
                         self.hear(&id, &account, &native, &t.folder, at).await
                     }
                 }
             } else {
                 match self.hosts() {
-                    Some(h) => h.letter(&t.id, &text, t.cap, |s| self.doing(&id, s), || self.arrived(&id, Got::Yes), &stop).await,
+                    Some(h) => h.letter(&t.id, &text, t.cap, !t.late && !self.holds(&t.id), |s| self.doing(&id, s), || self.arrived(&id, Got::Yes), &stop).await,
                     None => Err(user("Interline is closing.")),
                 }
             };
@@ -279,6 +296,72 @@ impl Bridge {
             self.end(&id, &r);
         });
         Ok(())
+    }
+    /// Hands a message to a session that is open in another app or terminal. While that is at work, the message goes in between two steps,
+    /// or with `after` at the end of the turn. What the CLI cannot do of the two is done from here. The guard stands for its place in line.
+    #[allow(clippy::too_many_arguments)]
+    async fn give(self: &Arc<Self>, id: &str, a: &Account, native: &str, text: &str, after: bool, doing: impl Fn(&str), stop: &CancellationToken) -> Result<(bool, Option<tokio::sync::OwnedMutexGuard<()>>)> {
+        let busy = async || self.around().await.into_iter().any(|n| n.id == native && n.state != NativeState::Idle);
+        let beat = async || tokio::select! { () = stop.cancelled() => false, () = tokio::time::sleep(Duration::from_millis(500)) => true };
+        // Codex does not say of a hook's words whose they are.
+        let framed = if text.starts_with("[Interline ") { text.to_string() } else { letters::own(id, text) };
+        // The person takes it back. When it is Interline that ends, it stays there for the next time.
+        let off = |l: crate::heed::Laid| self.closing.load(Relaxed) || l.back();
+        match a.agent {
+            // Claude Code reads its inbox between two steps, so one for later waits here. One at a time, or the second would come into the work on the first.
+            Agent::Claude if after => {
+                        let line = self.lines.lock().unwrap().entry(native.into()).or_default().clone();
+                let turn = line.lock_owned();
+                tokio::pin!(turn);
+                // On disk meanwhile, so that it is not lost when Interline closes.
+                let laid = crate::heed::Laid::new(native, id, &framed)?;
+                doing(tr("Waiting for that session to be free", "รอ session นั้นว่าง"));
+                let mine = tokio::select! { g = &mut turn => g, () = stop.cancelled() => { off(laid); return Err(Stopped.into()); } };
+                while busy().await { if !beat().await { off(laid); return Err(Stopped.into()); } }
+                laid.back();
+                return Ok((outside::put(a, native, text).await?, Some(mine)));
+            }
+            Agent::Codex if !after && busy().await => {
+                if crate::remote::steer(a, native, text).await.unwrap_or(false) { return Ok((true, None)); }
+                if crate::heed::installed(a) && text.len() <= crate::heed::LONGEST {
+                    let (laid, since) = (crate::heed::Laid::new(native, id, &framed)?, tokio::time::Instant::now());
+                    loop {
+                        if laid.taken() { return Ok((true, None)); }
+                        doing(tr("Goes in after the step that runs now", "จะแทรกหลังขั้นที่ทำอยู่"));
+                        // A session from before the hook was there never looks. Its own queue is left, as without the hook.
+                        if !beat().await { return if off(laid) { Err(Stopped.into()) } else { Ok((true, None)) }; }
+                        if !busy().await || since.elapsed() > Duration::from_secs(600) { if laid.back() { break; } return Ok((true, None)); }
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok((outside::put(a, native, text).await?, None))
+    }
+    /// The person chooses how a session takes what comes while it works. What Codex has in its own queue by now goes into the work too, if it can.
+    pub async fn hold(self: &Arc<Self>, id: &str, on: bool) {
+        self.repin(|m| m.hold(id, on));
+        if !on { self.pull(id).await; }
+    }
+    async fn pull(self: &Arc<Self>, id: &str) {
+        let Some(n) = self.sessions().into_iter().find(|n| n.id == id && n.agent == Agent::Codex && n.state != NativeState::Idle) else { return };
+        // Those of other people stay where they are.
+        let marks: Vec<String> = self.asks.lock().unwrap().iter().filter(|m| m.to.as_deref() == Some(id) && m.post.as_ref().is_some_and(|p| p.got == Got::Handed && !p.by.starts_with("person:"))).map(|m| mark(&m.id)).collect();
+        let words: Vec<String> = self.said.lock().unwrap().iter().filter(|s| s.to == id && s.media.is_empty()).map(|s| s.text.clone()).collect();
+        if marks.is_empty() && words.is_empty() { return; }
+        let Ok(a) = accounts::full(&n.account) else { return };
+        if !crate::heed::installed(&a) && !crate::remote::reaches(&a, id).await { return; }
+        let Ok(all) = crate::heed::pull(&a, id, |t| marks.iter().any(|m| t.contains(m)) || words.iter().any(|w| w == t)).await else { return };
+        for t in all { self.again(&a, id, t, false).await; }
+    }
+    /// Sends a message on its way once more, without anyone who waits for that. Its sender listens in the record, whichever way it gets there.
+    async fn again(self: &Arc<Self>, a: &Account, native: &str, text: String, after: bool) {
+        if !after && a.agent == Agent::Codex && crate::remote::steer(a, native, &text).await.unwrap_or(true) { return; }
+        let (me, a, native, laid) = (self.clone(), a.clone(), native.to_string(), Arc::new(tokio::sync::Notify::new()));
+        let there = laid.clone();
+        tokio::spawn(async move { if let Err(e) = me.give(&new_id(), &a, &native, &text, after, |_| laid.notify_one(), &CancellationToken::new()).await { eprintln!("message: {e:#}"); } laid.notify_one(); });
+        // One after the other, so that they stay in order.
+        there.notified().await;
     }
     /// Takes a message to a session at another computer, and hears what comes of it. Without `text` it is there already.
     #[allow(clippy::too_many_arguments)]
@@ -328,7 +411,7 @@ impl Bridge {
     /// Stays with a message for its sender: until the answer with `wait`, and otherwise until it is known where it stands.
     async fn follow(self: &Arc<Self>, id: &str, wait: bool, open: bool, tell: &mpsc::Sender<String>, stop: &CancellationToken) -> Result<String> {
         if wait { self.post(id, |p| p.waits = true); }
-        let (since, mut last) = (tokio::time::Instant::now(), String::new());
+        let (since, mut last, mut looked) = (tokio::time::Instant::now(), String::new(), tokio::time::Instant::now());
         loop {
             let a = self.message(id).ok_or_else(|| user("That message is too long ago."))?;
             let p = a.post.as_ref().expect("a message");
@@ -355,6 +438,15 @@ impl Bridge {
                 self.post(id, |p| p.told = true);
                 return Err(user(format!("The person ended the wait for an answer. Message {id} is {}.", state(&a))));
             }
+            // Codex keeps a message for a session that is closed meanwhile. Nobody stays for that.
+            if wait && p.got == Got::Handed && p.who.is_none() && a.agent == Agent::Codex && looked.elapsed() > Duration::from_secs(8) {
+                looked = tokio::time::Instant::now();
+                if let Some(to) = a.to.as_deref() && self.hosts().is_none_or(|h| h.find(to).is_none()) && !self.around().await.iter().any(|n| n.id == to) {
+                    self.post(id, |p| { p.waits = false; p.told = true; });
+                    self.keep();
+                    return Ok(format!("In line for {about} as message {id}. It is not open now. Codex gives it the message once the person opens it. `messages` tells what came of it."));
+                }
+            }
             if !wait {
                 let line = match p.got {
                     Got::No if p.who.is_some() => (since.elapsed() > Duration::from_secs(2)).then(|| format!("Message {id} to {about} waits for the person here to allow sending it.")),
@@ -364,7 +456,7 @@ impl Bridge {
                     // Codex looks for new messages every few seconds.
                     Got::Handed if since.elapsed() > Duration::from_secs(15) => Some(format!("In line for {about} as message {id}, which is busy. Its CLI holds the message and gives it over when it is free.")),
                     Got::Unsure if since.elapsed() > Duration::from_secs(15) => Some(format!("Not sure whether {about} got message {id}. Do not send it again. Look with `messages` in a while, or ask the person to look there.")),
-                    Got::No if since.elapsed() > Duration::from_secs(2) => Some(format!("In line for {about} as message {id}, which is busy. It gets the message when it is free.")),
+                    Got::No if since.elapsed() > Duration::from_secs(2) => Some(format!("In line for {about} as message {id}, which is busy. It gets the message between two steps of its work, or when it is free.")),
                     _ => None,
                 };
                 if let Some(l) = line { self.post(id, |p| p.told = true); self.keep(); return Ok(format!("{l} `messages` tells what came of it.")); }
@@ -394,6 +486,16 @@ impl Bridge {
     /// Goes on with the messages that were under way when Interline last ended.
     pub async fn pick_up(self: Arc<Self>) {
         let cut = std::mem::take(&mut *self.cut.lock().unwrap());
+        for (native, id, text) in crate::heed::left() {
+            // Those between two agents are looked at below.
+            if self.message(&id).is_some() { continue; }
+            let Some(n) = self.around().await.into_iter().find(|n| n.id == native) else { eprintln!("{}", say!("A message for a session that is closed now was not delivered", "มีข้อความที่ส่งไม่ถึง เพราะ session ปลายทางปิดไปแล้ว")); continue };
+            let after = self.holds(&native);
+            match letters::unwrap(&text) {
+                Some((from, words)) if from.is_empty() => if let Err(e) = self.say(&native, &words, after).await { eprintln!("message: {e:#}"); },
+                _ => if let Ok(a) = accounts::full(&n.account) { self.again(&a, &native, text, after).await; },
+            }
+        }
         for id in cut {
             let Some(m) = self.message(&id) else { continue };
             let (Some(p), Some(to)) = (m.post.clone(), m.to.clone()) else { continue };
@@ -416,7 +518,7 @@ impl Bridge {
                 Heard::Broken(why) => { self.arrived(&id, Got::Yes); self.end(&id, &Err(user(why))); }
                 Heard::Arrived if here.is_some() => { self.arrived(&id, Got::Yes); self.end(&id, &Err(user("Interline was closed while that session worked on it."))); }
                 _ if here.is_some() && p.got == Got::Yes => self.end(&id, &Err(user("Interline was closed while that session worked on it."))),
-                heard if here.is_none() && p.got != Got::No => {
+                heard if here.is_none() && (p.got != Got::No || heard != Heard::Nothing) => {
                     if heard == Heard::Arrived { self.arrived(&id, Got::Yes); } else if heard == Heard::Lined { self.arrived(&id, Got::Handed); }
                     let me = self.clone();
                     self.live.lock().unwrap().insert(id.clone(), CancellationToken::new());
@@ -425,8 +527,9 @@ impl Bridge {
                 // It never left Interline.
                 _ => {
                     let text = self.unsent.lock().unwrap().get(&id).cloned();
-                    match (here, text) {
-                        (Some(t), Some(text)) if !p.waits && now().saturating_sub(m.started_at) < FRESH => { if let Err(e) = self.clone().carry(id.clone(), t.into(), text) { self.end(&id, &Err(e)); } }
+                    let away = if here.is_none() { self.target(&to).await.filter(|t| t.open) } else { None };
+                    match (here.map(Target::from).or(away), text) {
+                        (Some(t), Some(text)) if !p.waits && now().saturating_sub(m.started_at) < FRESH => { if let Err(e) = self.clone().carry(id.clone(), t, text) { self.end(&id, &Err(e)); } }
                         _ => {
                             self.end(&id, &Err(user("Interline was closed before that session was free, so the message was not delivered.")));
                             if !p.waits { self.own_up(&id).await; }
@@ -443,7 +546,7 @@ impl Bridge {
         let Some(t) = self.target(&p.by).await.filter(|t| t.open) else { return };
         let text = letters::wrap(&new_id(), "Interline itself", None, false, false, &format!("Your message {id} to the session \"{}\" was not delivered: Interline was closed before that session was free. It began: \"{}\". Send it again if it still matters.", p.title, proc::headline(&m.task, 160)));
         let Ok(a) = accounts::get(&t.account) else { return };
-        let sent = if t.out { outside::put(&a, t.native.as_deref().unwrap_or_default(), &text).await.is_ok() } else if let Some(h) = self.hosts() { tokio::spawn(async move { let _ = h.letter(&t.id, &text, None, |_| {}, || {}, &CancellationToken::new()).await; }); true } else { false };
+        let sent = if t.out { outside::put(&a, t.native.as_deref().unwrap_or_default(), &text).await.is_ok() } else if let Some(h) = self.hosts() { tokio::spawn(async move { let _ = h.letter(&t.id, &text, None, false, |_| {}, || {}, &CancellationToken::new()).await; }); true } else { false };
         if sent { self.post(id, |p| p.told = true); self.keep(); }
     }
 }

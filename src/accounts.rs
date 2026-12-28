@@ -186,7 +186,7 @@ pub fn bin(agent: Agent) -> String {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Status { pub id: String, pub installed: bool, pub logged_in: bool, pub detail: String, pub bridge: bool,
+pub struct Status { pub id: String, pub installed: bool, pub logged_in: bool, pub detail: String, pub bridge: bool, /** Codex runs the hook that hands messages to a session at work. */ pub hook: bool,
     /// The CLI is from before it could sign in from a command.
     pub old: bool,
     /// The folder the login is read from.
@@ -199,7 +199,7 @@ pub struct Status { pub id: String, pub installed: bool, pub logged_in: bool, pu
 pub async fn status(a: &Account) -> Status {
     let var = var_of(a);
     if var.is_some() { read_shell(std::slice::from_ref(a)).await; }
-    let mut s = Status { id: a.id.clone(), installed: true, logged_in: false, detail: String::new(), bridge: bridge_installed(a), home: home(a).to_string_lossy().into_owned(), old: false, problem: String::new(), key_found: var.map(|v| secret(v).is_some()) };
+    let mut s = Status { id: a.id.clone(), installed: true, logged_in: false, detail: String::new(), bridge: bridge_installed(a), hook: crate::heed::installed(a), home: home(a).to_string_lossy().into_owned(), old: false, problem: String::new(), key_found: var.map(|v| secret(v).is_some()) };
     if let Some(l) = &a.local {
         // There is no login. It works when the CLI is here and the server answers with the model.
         s.installed = which::which(bin(a.agent)).is_ok();

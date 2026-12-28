@@ -119,7 +119,7 @@ The people icon next to it sets the accounts for this session: the one it runs o
 
 When a session needs you, the command, the change, the question or the plan appears above the message box. Type instead of pressing a button to say no and what to do instead. "For this session" lasts only that long and is not written to your project's settings. Esc stops it.
 
-A message sent with Enter while it works goes into that work: Codex hears it at once, and Claude Code at its next step. ⌘Enter (Ctrl+Enter on Windows and Linux) queues it for after the turn instead. The queue stands above the message box, where you can put a message in now or take it out. It goes on by itself after each turn, but not after you pressed Stop or something broke. Shift+Enter starts a new line.
+A message sent with Enter while it works goes into that work: Codex hears it at once, and Claude Code at its next step. ⌘Enter (Ctrl+Enter on Windows and Linux) queues it for after the turn instead. The queue stands above the message box, where you can put a message in now or take it out. It goes on by itself after each turn, but not after you pressed Stop or something broke. Shift+Enter starts a new line. Steer or Queue beside the message box sets which of the two Enter does in that session, and ⌘Enter then does the other.
 
 A session that is open in a terminal or another app can be read here, but its settings are changed there. You can write to it, and a button names the app and brings it to the front. In Codex, Terminal and iTerm it goes to the session itself, for which macOS asks once whether Interline may control the terminal. In an editor it goes to the window with that folder, and in the Claude app you pick the session yourself, since there is no link to one. Go on here in a copy makes a copy of its conversation and goes on from there. The original is left alone, but both work in the same files.
 
@@ -283,9 +283,13 @@ Leave Interline open, and every session on this computer can write to every othe
 
 | The receiver | How the message gets there |
 | --- | --- |
-| Runs on Interline's page | When it is free |
-| Codex elsewhere: the app, VS Code or a terminal | Through `codex queue` (0.149 or later), within seconds, or when it is free. One that is closed gets it once you open it |
+| Runs on Interline's page | Between two steps of its work, or when it is free |
+| Codex elsewhere: the app, VS Code or a terminal | Through `codex queue` (0.149 or later), within seconds, or when it is free. Into the work where that is possible, see below. One that is closed gets it once you open it |
 | Claude Code elsewhere | Through its own inbox (2.1.224 or later, macOS and Linux only), also between two steps of its work |
+
+Each session has a choice beside its message box for what comes while it works. **Steer**, the default, puts it into the work. **Queue** has it wait for the end of the turn, and then one message at a time gets a turn and an answer of its own. Queue suits a session that others ask for things, since with Steer all who asked during one turn get the last words of that turn. Messages of other people always wait, and so does everything for AGY.
+
+Codex can be steered only from inside. Where its background server runs the session, as with a remote or `codex remote-control`, Interline asks that server. The ChatGPT app and editors run a server of their own that nobody else can reach. For these, the same menu can add a hook to Codex, `interline heed` in `hooks.json`, and marks this one hook as trusted. Codex then runs it after every step, and it hands over what is waiting. Your other hooks are not touched, and the accounts page takes it out again. Sessions that are open have to be opened again to use it, and it is not there on Windows. Without it, or if no step comes, the message waits in Codex's queue as before.
 
 To send, a session's account needs the bridge: the accounts page puts it on all of them at once, for sessions opened after that. To receive, nothing is needed.
 

@@ -309,38 +309,69 @@ fn explain(line: &str) -> Option<String> {
     Some(say!("{known}\nCodex says: {raw}", "{known}\nCodex บอกว่า: {raw}"))
 }
 
-/// Asks the background Codex one question. `app-server proxy` only passes bytes along, and the
+/// Asks the background Codex something. `app-server proxy` only passes bytes along, and the
 /// other end of its socket speaks WebSocket, so this does the small part of that needed here.
-async fn codex_call(a: &Account, method: &str, params: Value) -> Result<Value> {
+async fn codex_call(a: &Account, method: &str, params: Value) -> Result<Value> { codex_talk(a, async |b| b.ask(method, params).await).await }
+type Pipe = BufReader<tokio::process::ChildStdout>;
+/// An open line to the background Codex.
+struct Back { i: tokio::process::ChildStdin, o: Pipe, n: u64 }
+impl Back {
+    async fn ask(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.n += 1;
+        self.i.write_all(&frame(&json!({ "id": self.n, "method": method, "params": params }))?).await?;
+        while let Some(mut v) = message(&mut self.o).await? {
+            if v["id"] == self.n && v.get("method").is_none() { if v["error"].is_null() { return Ok(v["result"].take()); } anyhow::bail!("{}", v["error"]["message"]); }
+        }
+        anyhow::bail!("{}", say!("The Codex in the background closed the connection", "ตัว Codex เบื้องหลังปิดการเชื่อมต่อ"))
+    }
+}
+async fn codex_talk<T>(a: &Account, work: impl AsyncFnOnce(&mut Back) -> Result<T>) -> Result<T> {
     let mut c = proc::command(bin(Agent::Codex), &HOME, &env_for(a));
     let mut child = c.args(["app-server", "proxy"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()?;
-    let (mut i, mut o) = (child.stdin.take().context("stdin")?, BufReader::new(child.stdout.take().context("stdout")?));
+    let mut b = Back { i: child.stdin.take().context("stdin")?, o: BufReader::new(child.stdout.take().context("stdout")?), n: 0 };
     let talk = async {
         // The key only has to be 16 bytes in base64. Nothing here depends on it being secret.
-        i.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: cGVyc29uYWwtaGFybmVzcw==\r\nSec-WebSocket-Version: 13\r\n\r\n").await?;
+        b.i.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: cGVyc29uYWwtaGFybmVzcw==\r\nSec-WebSocket-Version: 13\r\n\r\n").await?;
         let (mut line, mut first) = (String::new(), true);
         loop {
             line.clear();
-            if o.read_line(&mut line).await? == 0 { anyhow::bail!("{}", say!("The Codex in the background is not running", "ตัว Codex เบื้องหลังไม่ได้วิ่งอยู่")); }
+            if b.o.read_line(&mut line).await? == 0 { anyhow::bail!("{}", say!("The Codex in the background is not running", "ตัว Codex เบื้องหลังไม่ได้วิ่งอยู่")); }
             if first && !line.contains(" 101 ") { anyhow::bail!("{}", say!("The Codex in the background did not accept the connection: {}", "ตัว Codex เบื้องหลังไม่รับการเชื่อมต่อ: {}", line.trim())); }
             first = false;
             if line.trim().is_empty() { break; }
         }
-        let init = json!({ "id": 1, "method": "initialize", "params": { "clientInfo": { "name": "interline", "title": "Interline", "version": env!("CARGO_PKG_VERSION") }, "capabilities": { "experimentalApi": true, "requestAttestation": false } } });
-        i.write_all(&frame(&init)?).await?;
-        while let Some(v) = message(&mut o).await? {
-            if v["id"] == 1 {
-                if !v["error"].is_null() { anyhow::bail!("{}", v["error"]["message"]); }
-                i.write_all(&frame(&json!({ "method": "initialized" }))?).await?;
-                i.write_all(&frame(&json!({ "id": 2, "method": method, "params": params }))?).await?;
-            }
-            if v["id"] == 2 { if v["error"].is_null() { return Ok(v["result"].clone()); } anyhow::bail!("{}", v["error"]["message"]); }
-        }
-        anyhow::bail!("{}", say!("The Codex in the background closed the connection", "ตัว Codex เบื้องหลังปิดการเชื่อมต่อ"))
+        b.ask("initialize", json!({ "clientInfo": { "name": "interline", "title": "Interline", "version": env!("CARGO_PKG_VERSION") }, "capabilities": { "experimentalApi": true, "requestAttestation": false } })).await?;
+        b.i.write_all(&frame(&json!({ "method": "initialized" }))?).await?;
+        work(&mut b).await
     };
     let r = tokio::time::timeout(Duration::from_secs(10), talk).await.unwrap_or_else(|_| Err(anyhow::anyhow!("{}", say!("The Codex in the background did not answer", "ตัว Codex เบื้องหลังไม่ตอบ"))));
     let _ = child.kill().await;
     r
+}
+/// Whether the background Codex runs a session, so that its turns can be reached.
+pub async fn reaches(a: &Account, thread: &str) -> bool {
+    (!cfg!(unix) || accounts::home(a).join("app-server-control/app-server-control.sock").exists())
+        && codex_call(a, "thread/read", json!({ "threadId": thread, "includeTurns": false })).await.is_ok_and(|v| v["thread"]["status"]["type"] == "active")
+}
+/// Puts a message into the turn that a session is at, where the background Codex runs it. False when it does not, or is at no turn:
+/// a session in an app of its own is out of reach. An error means that it is not known whether the message went in.
+pub async fn steer(a: &Account, thread: &str, text: &str) -> Result<bool> {
+    // Without one running there is nobody to ask.
+    if cfg!(unix) && !accounts::home(a).join("app-server-control/app-server-control.sock").exists() { return Ok(false); }
+    let mut sent = false;
+    let r = codex_talk(a, async |b| {
+        if b.ask("thread/read", json!({ "threadId": thread, "includeTurns": false })).await?["thread"]["status"]["type"] != "active" { return Ok(false); }
+        let t = b.ask("thread/turns/list", json!({ "threadId": thread, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded" })).await?["data"][0].take();
+        let Some(turn) = t["id"].as_str().filter(|_| t["status"] == "inProgress") else { return Ok(false) };
+        sent = true;
+        // It says no when that turn is over, or is of a kind that takes nothing.
+        match b.ask("turn/steer", json!({ "threadId": thread, "expectedTurnId": turn, "input": [{ "type": "text", "text": text, "text_elements": [] }] })).await {
+            Ok(_) => Ok(true),
+            Err(e) if e.downcast_ref::<std::io::Error>().is_some() => Err(e),
+            Err(_) => { sent = false; Ok(false) }
+        }
+    }).await;
+    if sent { r } else { Ok(r.unwrap_or(false)) }
 }
 /// One WebSocket text message from a client, which has to be masked.
 fn frame(v: &Value) -> Result<Vec<u8>> {

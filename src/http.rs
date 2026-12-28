@@ -84,7 +84,7 @@ fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 #[derive(Deserialize)] struct Files { files: Vec<Taken> }
 #[derive(Deserialize)] struct Helpers { helpers: Option<Vec<String>> }
 #[derive(Deserialize)] struct At { path: String }
-#[derive(Deserialize)] struct Words { text: String, #[serde(default)] files: Vec<String> }
+#[derive(Deserialize)] struct Words { text: String, #[serde(default)] files: Vec<String>, /** Not before the turn is over. Without it as the person chose for this session. */ #[serde(default)] after: Option<bool> }
 #[derive(Deserialize)] struct On { on: bool }
 #[derive(Deserialize)] struct Under { parent: Option<String> }
 #[derive(Deserialize)] struct Key { key: String }
@@ -162,7 +162,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/talks/{id}/seen", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.hosts.seen(&id, body::<Look>(&b)?.all)?; done() }))
         .route("/api/sessions/{id}/seen", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.settle(&id); done() }))
         // What the person types here for a session that is open elsewhere.
-        .route("/api/sessions/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let w = body::<Words>(&b)?; e.bridge.say(&id, &named::with(&w.text, &w.files)?).await?; done() }))
+        .route("/api/sessions/{id}/send", post(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let w = body::<Words>(&b)?; e.bridge.say(&id, &named::with(&w.text, &w.files)?, w.after.unwrap_or_else(|| e.bridge.holds(&id))).await?; done() }))
         // Brings the window that it is open in to the front.
         .route("/api/sessions/{id}/show", post(|State(e): App, Seg(id): Seg<String>| async move { let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user(tr("This session is closed", "session นี้ปิดไปแล้ว")))?; ok(json!({ "exact": crate::front::show(&n).await? })) }))
         // Files that a conversation names.
@@ -174,6 +174,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         // A session run from here by its id in Interline, one open elsewhere by its CLI's.
         .route("/api/said/{id}", delete(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.unsay(&id); done() }))
         .route("/api/order", put(|State(e): App, b: Bytes| async move { let o = body::<Order>(&b)?; e.bridge.repin(|m| m.arrange(o.list == Where::Pins, &o.ids)); done() }))
+        .route("/api/later/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.hold(&id, body::<Pin>(&b)?.on).await; done() }))
         .route("/api/pins/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.pin(&id, body::<Pin>(&b)?.on); done() }))
         .route("/api/sessions/{id}", get(|State(e): App, Seg(id): Seg<String>| async move {
             let n = e.bridge.sessions().into_iter().find(|n| n.id == id).ok_or_else(|| user(tr("This session is closed", "session นี้ปิดไปแล้ว")))?;
@@ -234,6 +235,7 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/accounts/{id}/status", get(|Seg(id): Seg<String>| async move { ok(accounts::status(&accounts::get(&id)?).await) }))
         .route("/api/accounts/{id}/login", post(|Seg(id): Seg<String>| async move { let line = accounts::own_command(&["login", &accounts::get(&id)?.id]); ok(json!({ "opened": accounts::open_terminal(&line)?, "command": line })) }))
         .route("/api/accounts/{id}/update", post(|Seg(id): Seg<String>| async move { let a = accounts::get(&id)?; accounts::update_agy(&a).await?; models::forget(&id); done() }))
+        .route("/api/accounts/{id}/hook", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let a = accounts::full(&id)?; crate::heed::set(&a, body::<On>(&b)?.on).await?; changed(&e) }))
         .route("/api/accounts/{id}/bridge", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { accounts::set_bridge(&accounts::full(&id)?, body::<On>(&b)?.on).await?; changed(&e) }))
         .route("/api/accounts/{id}/kit/plugins", get(|Seg(id): Seg<String>| async move { ok(plugins::shop(&accounts::full(&id)?).await?) }).post(|Seg(id): Seg<String>, b: Bytes| async move { let d: Deed<plugins::Do> = body(&b)?; plugins::act(&accounts::full(&id)?, &d.id, d.what).await?; done() }))
         .route("/api/accounts/{id}/kit/markets", post(|Seg(id): Seg<String>, b: Bytes| async move { let d: Deed<plugins::DoMarket> = body(&b)?; plugins::market(&accounts::full(&id)?, &d.id, d.what).await?; done() }))
@@ -329,7 +331,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
 
 async fn state(State(e): App) -> Reply {
     let mut v = serde_json::to_value(library::load(None))?;
-    let more = json!({ "home": *HOME, "userHome": user_home(), "editors": named::editors(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "people": e.people.view(), "habits": crate::habits::all(), "pins": e.bridge.pins(), "order": e.bridge.order(), "said": e.bridge.unread(), "limits": e.limits.all(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "windows": cfg!(windows), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::running(), "made": app::made() } });
+    let more = json!({ "home": *HOME, "userHome": user_home(), "editors": named::editors(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "people": e.people.view(), "habits": crate::habits::all(), "pins": e.bridge.pins(), "order": e.bridge.order(), "later": e.bridge.later(), "hooks": accounts::load()?.iter().filter(|a| crate::heed::installed(a)).map(|a| a.id.clone()).collect::<Vec<_>>(), "said": e.bridge.unread(), "limits": e.limits.all(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "windows": cfg!(windows), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::running(), "made": app::made() } });
     if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
     Ok(Json(v))
 }

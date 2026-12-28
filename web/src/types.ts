@@ -86,6 +86,8 @@ export interface AccountStatus { /** The folder the login is read from. */ home:
   loggedIn: boolean;
   detail: string;
   bridge: boolean;
+  /** Codex runs the hook that lets messages into the work. */
+  hook: boolean;
   problem: string;
   keyFound: boolean | null;
 }
@@ -182,7 +184,7 @@ export interface Errand { id: string; what: What['what']; account?: string; name
 export interface Limit { minutes: number; scope: string | null; used: number; resetsAt: number | null }
 export interface Reading { windows: Limit[]; note: string | null; at: number }
 /** What the person wrote to a session open elsewhere, until it has read it. */
-export interface Said { id: string; to: string; text: string; at: number; got: 'no' | 'handed' | 'yes' | 'unsure'; /** Why it never will be read. */ lost: string | null; media: string[] }
+export interface Said { id: string; to: string; text: string; at: number; got: 'no' | 'handed' | 'yes' | 'unsure'; /** What it waits for before it leaves. */ doing: string; /** Why it never will be read. */ lost: string | null; media: string[] }
 /** What someone may do with a session of another person. */
 export interface Rights { see: 'no' | 'status' | 'talk' | 'all'; write: boolean; receive: 'ask' | 'auto'; /** How far a turn goes that began with a message nobody read. */ guard: 'own' | 'ask' | 'plan'; perHour: number; until: number | null }
 /** `to` is `p:` and a person, or `t:` and a team. */
@@ -195,7 +197,7 @@ export interface Note { id: string; from: string; name: string; /** The CLI, whe
 export interface Friend { id: string; name: string; /** Added one by one, and not only through a team. */ friend: boolean; /** An invitation of theirs was used here, for this team or none. null when that is settled. */ joining: string | null; online: boolean; why: string; sessions: Shown[]; mine: Note[] }
 export interface Team { id: string; name: string; admin: string; mine: boolean; rights: Rights; members: { id: string; name: string }[] }
 export interface People { on: boolean; ready: boolean; error: string | null; id: string | null; name: string; people: Friend[]; teams: Team[]; knocks: { id: string; name: string; team: string | null; at: number }[]; shares: Record<string, Grant[]>; inbox: Note[]; outbox: Out[]; /** Those whose sessions agents here may write to unasked. */ agents: string[] }
-export type Push = { t: 'people'; people: People } | { t: 'said'; said: Said[] } | { t: 'limits'; limits: Record<string, Reading> } | { t: 'errands'; errands: Errand[] } | { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'pins'; pins: string[]; order: string[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'improve'; improve: Improve } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
+export type Push = { t: 'people'; people: People } | { t: 'said'; said: Said[] } | { t: 'limits'; limits: Record<string, Reading> } | { t: 'errands'; errands: Errand[] } | { t: 'ask'; ask: Ask } | { t: 'run'; run: Run } | { t: 'sessions'; sessions: Native[] } | { t: 'pins'; pins: string[]; order: string[]; later: string[] } | { t: 'remotes'; remotes: RemoteStatus[] } | { t: 'memory'; memory: Memory } | { t: 'library' } | { t: 'improve'; improve: Improve } | { t: 'update'; update: Update } | { t: 'talk'; talk: Talk } | { t: 'talkgone'; id: string } | { t: 'item'; talk: string; item: Item } | { t: 'words'; talk: string; text: string };
 
 /** A skill or an agent, as an account's CLI finds it. */
 export interface KitEntry { name: string; about: string; from: 'own' | 'shared' | 'plugin' | 'cli'; plugin: string | null; path: string; on: boolean; canSwitch: boolean; problem: string }

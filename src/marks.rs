@@ -30,6 +30,8 @@ pub struct Marks {
     #[serde(default)] pub pins: Vec<String>,
     /// How the person has arranged the rest: sessions by their id, and folders by their path.
     #[serde(default)] pub order: Vec<String>,
+    /// Sessions that take what comes while they work only at the end of the turn. The rest take it at once.
+    #[serde(default)] pub later: Vec<String>,
     /// Sessions open elsewhere whose last words the person has dealt with, and which words those were.
     #[serde(default)] done: Vec<(String, u64)>,
 }
@@ -41,13 +43,18 @@ impl Marks {
         if on { self.pins.push(id.into()); if self.pins.len() > KEPT { self.pins.remove(0); } }
         self.save();
     }
+    pub fn hold(&mut self, id: &str, on: bool) {
+        self.later.retain(|p| p != id);
+        if on { self.later.push(id.into()); if self.later.len() > KEPT { self.later.remove(0); } }
+        self.save();
+    }
     /// A session that goes on under another id keeps its place.
     pub fn rename(&mut self, from: &str, to: &str) {
-        for all in [&mut self.pins, &mut self.order] { all.retain(|p| p != to); if let Some(p) = all.iter_mut().find(|p| *p == from) { *p = to.into(); } }
+        for all in [&mut self.pins, &mut self.order, &mut self.later] { all.retain(|p| p != to); if let Some(p) = all.iter_mut().find(|p| *p == from) { *p = to.into(); } }
         self.save();
     }
     /// Nothing is left of a session that is gone.
-    pub fn forget(&mut self, id: &str) { if self.pins.iter().chain(&self.order).any(|p| p == id) { for all in [&mut self.pins, &mut self.order] { all.retain(|p| p != id); } self.save(); } }
+    pub fn forget(&mut self, id: &str) { if self.pins.iter().chain(&self.order).chain(&self.later).any(|p| p == id) { for all in [&mut self.pins, &mut self.order, &mut self.later] { all.retain(|p| p != id); } self.save(); } }
     pub fn arrange(&mut self, pins: bool, ids: &[String]) { arrange(if pins { &mut self.pins } else { &mut self.order }, ids); self.save(); }
     pub fn settle(&mut self, id: &str, words: u64) { self.done.retain(|(i, _)| i != id); self.done.push((id.into(), words)); if self.done.len() > KEPT { self.done.remove(0); } self.save(); }
     pub fn settled(&self, id: &str, words: u64) -> bool { self.done.iter().any(|(i, w)| i == id && *w == words) }

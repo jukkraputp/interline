@@ -15,7 +15,7 @@ use std::time::Duration;
 /// A command line holds only so much.
 const MOST: usize = 100_000;
 
-fn plain(id: &str) -> bool { !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !id.starts_with('-') }
+pub fn plain(id: &str) -> bool { !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !id.starts_with('-') }
 /// One that was killed leaves its note and its inbox behind.
 #[cfg(unix)]
 fn running(pid: u64) -> bool {

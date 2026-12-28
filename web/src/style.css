@@ -417,6 +417,7 @@ section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.q
   .side > :not(.brand, .menu) { display: none; } .side.open { position: fixed; inset: 0; z-index: 8; height: 100dvh; display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto minmax(0, 1fr); grid-auto-rows: auto; align-items: start; }
   .side.open > :not(.brand, .menu) { grid-column: 1 / -1; } .side.open > :is(.lines, section) { display: block; } .side.open > :is(.quotas, .meter) { display: grid; } .side.open > :is(.start, .newer, .links) { display: flex; } .side .start { width: 100%; margin-top: 8px; } .start .narrow { display: inline; } .limits li { grid-template-columns: 6rem minmax(0, 1fr); } .limits li > :last-child { grid-column: 1 / -1; }
   button, .button, .tabs a, .fit, .pair label { min-height: 44px; } .tools > .clip { order: 1; width: 44px; } .tray button { min-height: 28px; width: 28px; height: 28px; } .tools .pair label { padding: 0 8px; gap: 6px; white-space: nowrap; } .composer .send { width: 44px; } .tabs a { padding-block: 10px; }
+  .composer > .row:has(> .tools + button + button) { flex-wrap: wrap; justify-content: end; } .composer > .row > .tools:has(+ button + button) { flex-basis: 100%; }
   .does summary, .switch { min-height: 44px; } .place > .picker > button { width: 44px; }
   /* The panel takes the width of the message box, wherever its button is. */
   .acct.pick { min-height: 44px; }

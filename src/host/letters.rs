@@ -81,44 +81,79 @@ impl Hosts {
         if let Err(e) = self.hand(id, Do::Send(text.into())) { self.over(id, Some(format!("{e:#}"))); return Err(e); }
         Ok(Some(begun))
     }
-    /// Sends one message, once the session is free, and hears its answer. `doing` hears how far it is, and `begun` that it has arrived.
-    /// `stop` takes it back, which is possible only until then. With `cap` the session goes no further than that mode for this one turn.
-    pub async fn letter(self: &Arc<Self>, id: &str, text: &str, cap: Option<Mode>, doing: impl Fn(&str), begun: impl FnOnce(), stop: &CancellationToken) -> Result<String> {
+    /// Puts it into the turn that runs, between two steps. Not for one that the person is stopping, and AGY has no way to take it.
+    fn join(self: &Arc<Self>, id: &str, text: &str) -> Result<Option<Begun>> {
+        let (turns, stops) = {
+            let all = self.all.lock().unwrap();
+            let Some(l) = all.get(id) else { return Err(user("That session has been closed in Interline.")) };
+            if l.talk.state == TalkState::Idle || l.halted || l.talk.agent == Agent::Agy || l.tx.is_none() { return Ok(None); }
+            (l.turns, l.stops)
+        };
+        let item = Item::user(text);
+        let begun = Begun { item: item.id.clone(), turns, stops, before: None, _held: None };
+        self.item(id, item);
+        self.hand(id, Do::Send(text.into()))?;
+        Ok(Some(begun))
+    }
+    /// The last words of the turn that has just ended, as far as they come after this line.
+    fn words_after(&self, id: &str, item: &str) -> Option<String> {
+        let all = self.all.lock().unwrap();
+        let l = all.get(id)?;
+        let mut said = None;
+        for i in l.items.as_ref()?.iter().skip_while(|i| i.id != item) {
+            if i.kind == ItemKind::Text { said = Some(i.text.clone()); }
+            if i.id == l.end { break; }
+        }
+        said
+    }
+    /// Sends one message and hears its answer. With `steer` it goes into the work at once, and otherwise it waits until the session is free.
+    /// `doing` hears how far it is, and `begun` that it has arrived. `stop` takes it back, which is possible only until then.
+    /// With `cap` the session goes no further than that mode for this one turn, which therefore has to be a turn of its own.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn letter(self: &Arc<Self>, id: &str, text: &str, cap: Option<Mode>, steer: bool, doing: impl Fn(&str), begun: impl FnOnce(), stop: &CancellationToken) -> Result<String> {
         self.takes(id)?;
         // What the person stopped stays stopped, and so does what stood in line behind it.
         let (line, stops) = { let all = self.all.lock().unwrap(); let l = all.get(id).ok_or_else(|| user("That session has been closed in Interline."))?; (l.line.clone(), l.stops) };
         let stopped = || user("The person stopped that session, so the message was not delivered.");
         let turn = line.lock_owned();
         tokio::pin!(turn);
-        let _mine = loop { tokio::select! { g = &mut turn => break g, () = stop.cancelled() => return Err(Stopped.into()), () = tokio::time::sleep(Duration::from_secs(1)) => doing(tr("Waiting for that session to be free", "รอ session นั้นว่าง")) } };
-        self.bring(id).await?;
-        let b = loop {
+        // Those that wait go one at a time, each with a turn of its own.
+        let (mut mine, mut joined) = (None, false);
+        let mut b = loop {
             self.takes(id)?;
             if self.stops(id) != stops { return Err(stopped()); }
-            self.read(id)?; // brings the earlier conversation in before the first new line
-            if let Some(b) = self.begin(id, text, cap)? { break b; }
-            doing(tr("Waiting for that session to be free", "รอ session นั้นว่าง"));
-            tokio::select! { () = stop.cancelled() => return Err(Stopped.into()), () = tokio::time::sleep(BEAT) => {} }
+            if steer && cap.is_none() && let Some(b) = self.join(id, text)? { joined = true; break b; }
+            if mine.is_some() {
+                self.bring(id).await?;
+                self.read(id)?; // brings the earlier conversation in before the first new line
+                if let Some(b) = self.begin(id, text, cap)? { break b; }
+            }
+            if self.get(id).is_ok_and(|t| t.state != TalkState::Idle) { doing(tr("Waiting for that session to be free", "รอ session นั้นว่าง")); }
+            tokio::select! { g = &mut turn, if mine.is_none() => mine = Some(g), () = stop.cancelled() => return Err(Stopped.into()), () = tokio::time::sleep(BEAT) => {} }
         };
         begun();
-        loop {
-            {
+        let mut late = 0;
+        let said = loop {
+            let over = {
                 let all = self.all.lock().unwrap();
                 let l = all.get(id).ok_or_else(|| user("The person closed that session before it answered."))?;
-                if l.turns != b.turns { break; }
-                doing(&if l.talk.pending.is_empty() { l.talk.doing.clone().unwrap_or_else(|| tr("Working", "กำลังทำงาน").into()) } else { tr("Waiting for the person to allow or answer something in that session", "รอผู้ใช้อนุญาตหรือตอบใน session นั้น").into() });
+                if l.turns == b.turns { doing(&if l.talk.pending.is_empty() { l.talk.doing.clone().unwrap_or_else(|| tr("Working", "กำลังทำงาน").into()) } else { tr("Waiting for the person to allow or answer something in that session", "รอผู้ใช้อนุญาตหรือตอบใน session นั้น").into() }); }
+                l.turns != b.turns
+            };
+            if over {
+                let said = self.words_after(id, &b.item);
+                // One that came in as the turn was ending is taken up in another right after it.
+                let t = self.get(id)?;
+                if said.is_some() || !joined || t.error.is_some() || self.stops(id) != b.stops || late > 15 { break said; }
+                if t.state == TalkState::Idle { late += 1; } else { (b.turns, late) = (self.all.lock().unwrap().get(id).map_or(0, |l| l.turns), 0); }
             }
             tokio::time::sleep(BEAT).await;
-        }
+        };
         // What the person was asked before this is still theirs to answer.
         if let Some(n @ (Needs::Answer | Needs::Plan)) = b.before { self.change(id, |t| if t.state == TalkState::Idle && t.needs == Some(Needs::Look) { t.needs = Some(n); }); self.save(); }
         let t = self.get(id)?;
         if self.stops(id) != b.stops { return Err(user("The person stopped that session before it was done.")); }
         if let Some(e) = &t.error { return Err(user(format!("That session could not finish: {e}"))); }
-        let said = self.all.lock().unwrap().get(id).and_then(|l| {
-            let i = l.items.as_ref()?;
-            i.iter().skip_while(|i| i.id != b.item).skip(1).take_while(|i| i.kind != ItemKind::User).filter(|i| i.kind == ItemKind::Text).last().map(|i| i.text.clone())
-        });
         Ok(clip(&said.unwrap_or_else(|| "(It ended without a word.)".into()), 45_000))
     }
 }

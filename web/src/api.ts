@@ -7,7 +7,7 @@ import { thai, tr } from './tr.ts';
 export interface AppState {
   people: People;
   /** By folder: the accounts work there used last. */ habits: Record<string, Habit>;
-  home: string; userHome: string; /** Editors on this computer: the start of their links, and their names. */ editors: [string, string][]; mac: boolean; windows: boolean; version: string; update: Update; improve: Improve; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; /** Sessions kept at the top, by the id in their address. */ pins: string[]; /** Sessions and folders in the order the person gave them. */ order: string[]; said: Said[]; /** By account, once read. */ limits: Record<string, Reading>; talks: Talk[]; remotes: RemoteStatus[]; errands: Errand[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
+  home: string; userHome: string; /** Editors on this computer: the start of their links, and their names. */ editors: [string, string][]; mac: boolean; windows: boolean; version: string; update: Update; improve: Improve; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; /** Sessions kept at the top, by the id in their address. */ pins: string[]; /** Sessions and folders in the order the person gave them. */ order: string[]; /** Sessions that take what comes while they work only after the turn. */ later: string[]; /** Codex accounts with the hook that lets messages into the work. */ hooks: string[]; said: Said[]; /** By account, once read. */ limits: Record<string, Reading>; talks: Talk[]; remotes: RemoteStatus[]; errands: Errand[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
   broken: { kind: string; id: string; source: string; error: string }[];
 }
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
@@ -89,7 +89,7 @@ export function useAppState(): { app: App | null; error: string; notice: { text:
       if (m.t === 'run') setState((s) => s && { ...s, runs: s.runs.some((r) => r.id === m.run.id) ? s.runs.map((r) => (r.id === m.run.id ? m.run : r)) : [m.run, ...s.runs] });
       if (m.t === 'limits') setState((s) => s && { ...s, limits: m.limits });
       if (m.t === 'said') setState((s) => s && { ...s, said: m.said });
-      if (m.t === 'pins') setState((s) => s && { ...s, pins: m.pins, order: m.order });
+      if (m.t === 'pins') setState((s) => s && { ...s, pins: m.pins, order: m.order, later: m.later });
       if (m.t === 'sessions') setState((s) => s && { ...s, sessions: m.sessions });
       if (m.t === 'ask') setState((s) => s && { ...s, asks: s.asks.some((a) => a.id === m.ask.id) ? s.asks.map((a) => (a.id === m.ask.id ? m.ask : a)) : [m.ask, ...s.asks] });
     };
