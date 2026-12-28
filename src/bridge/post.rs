@@ -37,6 +37,13 @@ pub struct MessagesArgs { pub id: Option<String> }
 struct Waiting { bridge: Arc<Bridge>, pair: (String, String) }
 impl Drop for Waiting { fn drop(&mut self) { let mut all = self.bridge.waits.lock().unwrap(); if let Some(i) = all.iter().position(|p| *p == self.pair) { all.swap_remove(i); } } }
 
+/// Who a message came to and from, by each id that they go by, once it has come.
+pub(super) fn pairs(a: &Ask, native: Option<&str>) -> Vec<(String, String)> {
+    let Some(p) = a.post.as_ref().filter(|p| matches!(p.got, Got::Handed | Got::Yes) && !p.by.starts_with("person:")) else { return vec![] };
+    let mut to: Vec<&str> = a.to.as_deref().into_iter().chain(p.native.as_deref()).collect();
+    to.dedup();
+    to.into_iter().flat_map(|t| std::iter::once(p.by.as_str()).chain(native).map(move |f| (t.to_string(), f.to_string()))).collect()
+}
 fn mark(id: &str) -> String { format!("[/Interline {id}]") }
 /// Where a message stands, in words for its sender.
 fn state(a: &Ask) -> String {
@@ -139,7 +146,26 @@ impl Bridge {
             if got == Got::Yes && a.status == AskStatus::Queued { a.status = AskStatus::Running; }
         });
         self.unsent(|all| { all.remove(id); });
+        self.heard_of(id);
         self.keep();
+    }
+    /// Remembers who a message that has come was from, for longer than the message itself is kept.
+    fn heard_of(&self, id: &str) {
+        let Some(a) = self.message(id) else { return };
+        let native = self.hosts().and_then(|h| h.find(&a.post.as_ref()?.by)?.native);
+        let new = pairs(&a, native.as_deref());
+        let mut all = self.met.lock().unwrap();
+        if new.iter().all(|p| all.contains(p)) { return; }
+        all.retain(|p| !new.contains(p));
+        all.extend(new);
+        let over = all.len().saturating_sub(4000);
+        all.drain(..over);
+        if let Err(e) = serde_json::to_string(&*all).map_err(Into::into).and_then(|t| write_atomic(&at("met.json"), &t)) { eprintln!("{}", say!("Could not save who wrote to whom: {e}", "บันทึกว่าใครเคยส่งข้อความหาใครไม่ได้: {e}")); }
+    }
+    /// Whether the session that calls has had a message from another one.
+    pub(super) fn has_heard(&self, c: &Caller, id: &str, native: Option<&str>) -> bool {
+        let me = [self.known_as(c), c.native.clone()];
+        self.met.lock().unwrap().iter().any(|(to, from)| me.iter().flatten().any(|m| m == to) && (from == id || Some(from.as_str()) == native))
     }
     fn unsent(&self, f: impl FnOnce(&mut std::collections::BTreeMap<String, String>)) {
         let mut all = self.unsent.lock().unwrap();
@@ -161,6 +187,7 @@ impl Bridge {
         });
         self.live.lock().unwrap().remove(id);
         self.unsent(|all| { all.remove(id); });
+        self.heard_of(id);
         self.keep();
     }
     /// The person ends the wait for an answer. What has not left Interline is taken back too. False for what is not a message.
@@ -178,13 +205,15 @@ impl Bridge {
         }
         let t = if t.far.is_some() { Target { account: from.id.clone(), ..t } } else { t };
         if t.far.is_some() && a.task.len() > crate::people::LONGEST { return Err(user("The message is too long for a session of someone else.")); }
-        // What is said in the channel is read by everyone there, so a session that is shown there reaches only others that are.
+        // What is said in the channel is read by everyone there, so a session that is shown there reaches only others that are,
+        // and those that wrote to it first.
         let shown = self.is_shown(&t.id) || t.native.as_deref().is_some_and(|n| self.is_shown(n));
         let kept = self.kept_in(c);
-        if kept && (t.far.is_some() || !shown) { return Err(user("This session is shown in a Discord channel, so it can only write to sessions that are shown there too. `sessions` lists them. If the person wants another one in it, they can bring it in with `/interline add` in Discord. Tell them so, and do not look for another way.")); }
+        let near = shown || kept && t.far.is_none() && self.has_heard(c, &t.id, t.native.as_deref());
+        if kept && (t.far.is_some() || !near) { return Err(user("This session is shown in a Discord channel, so it can only write to sessions that are shown there too, or that have written to it before. `sessions` lists them. To reach another one, the person can have that session write to this one first, or bring it in with `/interline add` in Discord. Tell them so, and do not look for another way.")); }
         // What another person asks for goes no further here than they could go themselves. In the channel that is every session
-        // there, for those whose words the owner lets count like their own.
-        if t.far.is_none() && let Some((g, lead)) = self.guest_of(c) && !(lead && shown) && !self.folk().is_some_and(|p| p.may(&g, &t.id, true)) && (t.by.is_none() || t.by != self.known_as(c)) { return Err(user("The one who asked for this turn is another person, and may not write to that session. Tell them so. Only the person you work for can ask for it.")); }
+        // that the one they write in can reach, for those whose words the owner lets count like their own.
+        if t.far.is_none() && let Some((g, lead)) = self.guest_of(c) && !(lead && near) && !self.folk().is_some_and(|p| p.may(&g, &t.id, true)) && (t.by.is_none() || t.by != self.known_as(c)) { return Err(user("The one who asked for this turn is another person, and may not write to that session. Tell them so. Only the person you work for can ask for it.")); }
         let me = self.caller(c);
         if me.as_ref().is_some_and(|m| m.talk == t.id) || (c.native.is_some() && c.native == t.native) { return Err(user("That is this session itself.")); }
         // Where an answer can go: only a session that is known by an id of its own can be written to.
@@ -236,7 +265,7 @@ impl Bridge {
         let name = me.as_ref().and_then(|m| Some(self.hosts()?.find(&m.talk)?.title)).or_else(|| { let n = self.sessions().into_iter().find(|n| Some(&n.id) == c.native.as_ref())?; n.name.or(n.asked) });
         let sender = format!("{} in {}{}", from.agent.name(), library::base_name(if c.cwd.is_empty() { &a.folder } else { &c.cwd }), name.map(|n| format!(", session \"{}\"", proc::headline(&n, 60))).unwrap_or_default());
         // Someone else's Interline says itself who it is from.
-        let text = if t.far.is_some() { a.task.trim().into() } else { letters::wrap(&id, &sender, back.as_deref().filter(|_| kept || !shown), wait, again, &a.task) };
+        let text = if t.far.is_some() { a.task.trim().into() } else { letters::wrap(&id, &sender, back.as_deref(), wait, again, &a.task) };
         // On disk before it goes anywhere, so that it can be accounted for whatever happens next.
         if t.far.is_none() { self.unsent(|all| { all.insert(id.clone(), text.clone()); }); }
         self.keep();

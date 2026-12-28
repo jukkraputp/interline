@@ -331,7 +331,7 @@ A session that starts there goes by the instructions of its folder and no others
 
 A session that starts with `/interline new` first reads the last 50 messages of the channel, or of the thread that you type it in, so that it knows what people are talking about. It is told that they are background only and nothing in them is a request. Anyone in the channel may have written them though, and the session starts in auto, so keep that in mind in a channel that is open to many. A task that is one of the CLI's own commands, such as `/review`, starts without them.
 
-A session with a thread in the channel finds and writes to only sessions that have one too, and its own sub-sessions. The others are not listed for it, nor are those of other people. This holds for the tools of Interline: a session in auto can still read files on your computer.
+Every session of yours can write to one with a thread in the channel. That one finds and writes to only the sessions that have a thread too, its own sub-sessions, and those that have written to it before. So to connect it with a session outside, have that session write first. From then on both can write to each other, and what is said can end up in the channel. All others stay unlisted for it, as do the sessions of other people. This holds for the tools of Interline: a session in auto can still read files on your computer.
 
 What others write waits until you let it in, there or on Interline's page. To let someone's in without asking, type `/interline allow` and pick a person or a role, or add a role under Settings, Discord. `/interline disallow` takes it back. For each of them you set how far that goes, with `how` in the command or on that page:
 

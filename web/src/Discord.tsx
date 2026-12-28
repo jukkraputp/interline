@@ -47,7 +47,7 @@ export function DiscordPage() {
       <ul className="todo">
         <li>{tr('Open a session here, press Share, then Show in the channel. Or type ', 'เปิด session ที่นี่ กดแชร์ แล้วกดส่งเข้า channel หรือพิมพ์ ')}<code>/interline add</code>{tr(' there', ' ใน Discord')}</li>
         <li><code>/interline new</code>{tr(' starts one from Discord. ', ' เริ่ม session ใหม่จาก Discord ส่วน ')}<code>/interline stop</code>{tr(' in its thread stops the work', ' ใน thread หยุดงานที่ทำอยู่')}</li>
-        <li>{tr('A session started from Discord reads the last 50 messages of the channel first. One that has a thread there finds and writes to only the others that do', 'session ที่เริ่มจาก Discord จะอ่าน 50 ข้อความล่าสุดใน channel ก่อน ส่วน session ที่มี thread จะเห็นและส่งข้อความได้เฉพาะ session ที่มี thread ด้วยกัน')}</li>
+        <li>{tr('A session started from Discord reads the last 50 messages of the channel first. One that has a thread there finds and writes to the others that do, and to any that wrote to it first', 'session ที่เริ่มจาก Discord จะอ่าน 50 ข้อความล่าสุดใน channel ก่อน ส่วน session ที่มี thread จะเห็นและส่งข้อความได้เฉพาะ session ที่มี thread ด้วยกัน กับ session ที่เคยส่งข้อความมาหามันก่อน')}</li>
         <li>{tr('What you write in a thread goes to the session as your own words', 'สิ่งที่คุณพิมพ์ใน thread จะเข้า session เป็นคำสั่งของคุณ')}</li>
         <li>{tr('Others can read. What they write waits for you to let it in, unless you allow them below', 'คนอื่นอ่านได้ ข้อความของเขารอคุณกดรับ เว้นแต่คุณอนุญาตไว้ด้านล่าง')}</li>
         <li>{tr('What looks like a key or token is left out, but do not rely on that', 'สิ่งที่ดูเหมือน key หรือ token จะถูกตัดออก แต่อย่าพึ่งส่วนนี้อย่างเดียว')}</li>
