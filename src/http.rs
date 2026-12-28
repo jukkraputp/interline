@@ -179,6 +179,8 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/discord/profile", put(|State(e): App, b: Bytes| async move { e.discord.set_profile(body::<On>(&b)?.on)?; done() }))
         .route("/api/discord/channel/{id}", put(|State(e): App, Seg(id): Seg<String>| async move { e.discord.set_channel(&id).await?; done() }))
         .route("/api/discord/people/{id}", delete(|State(e): App, Seg(id): Seg<String>| async move { e.discord.trust(&id, None)?; done() }))
+        .route("/api/discord/roles/{id}", put(|State(e): App, Seg(id): Seg<String>| async move { e.discord.trust_role(&id, true)?; done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.discord.trust_role(&id, false)?; done() }))
+        .route("/api/discord/outside", put(|State(e): App, b: Bytes| async move { e.discord.set_outside(body::<On>(&b)?.on)?; done() }))
         .route("/api/discord/threads/{id}", put(|State(e): App, Seg(id): Seg<String>| async move { e.discord.put(&id, false).await?; done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.discord.take_out(&id).await?; done() }))
         .route("/api/later/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.hold(&id, body::<Pin>(&b)?.on).await; done() }))
         .route("/api/pins/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.pin(&id, body::<Pin>(&b)?.on); done() }))

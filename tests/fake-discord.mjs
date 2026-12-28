@@ -51,7 +51,7 @@ export async function fakeDiscord(dir) {
           me.hellos.push(v); if (me.close) { one.end(me.close); return; } socks.add(one);
           if (v.op === 6) { one.send({ op: 0, t: 'RESUMED', s: ++seq, d: {} }); return; }
           one.send({ op: 0, t: 'READY', s: ++seq, d: { session_id: 'sess', resume_gateway_url: `${made ? 'wss' : 'ws'}://localhost:${server.address().port}`, user: { id: '9' } } });
-          one.send({ op: 0, t: 'GUILD_CREATE', s: ++seq, d: { id: '10', name: 'Team', channels } });
+          one.send({ op: 0, t: 'GUILD_CREATE', s: ++seq, d: { id: '10', name: 'Team', channels, roles: [{ id: '10', name: '@everyone' }, { id: '30', name: 'Devs' }, { id: '31', name: 'Line Bot', managed: true }] } });
         }
       }
     });
@@ -62,9 +62,9 @@ export async function fakeDiscord(dir) {
   return Object.assign(me, {
     url, env: { INTERLINE_DISCORD: url, ...(made ? { SSL_CERT_FILE: join(dir, 'cert.pem') } : {}) },
     in: (thread) => me.messages.filter((x) => x.channel === thread),
-    write: (thread, u, content, attachments = []) => tell('MESSAGE_CREATE', { id: id(), channel_id: thread, guild_id: '10', type: 0, content, attachments, author: user(u), member: { nick: null } }),
+    write: (thread, u, content, attachments = [], roles = []) => tell('MESSAGE_CREATE', { id: id(), channel_id: thread, guild_id: '10', type: 0, content, attachments, author: user(u), member: { nick: null, roles } }),
     press: (msg, custom_id, u, values) => { me.pressed = msg.id; const x = id(); tell('INTERACTION_CREATE', { id: x, token: 'tk', type: 3, guild_id: '10', channel_id: msg.channel, member: { user: user(u) }, data: { custom_id, values } }); return x; },
-    command: (u, name, options = [], channel_id = '20', type = 2) => { const x = id(); tell('INTERACTION_CREATE', { id: x, token: 'tk', type, guild_id: '10', channel_id, member: { user: user(u) }, data: { name: 'interline', options: [{ name, type: 1, options }] } }); return x; },
+    command: (u, name, options = [], channel_id = '20', type = 2, resolved = undefined) => { const x = id(); tell('INTERACTION_CREATE', { id: x, token: 'tk', type, guild_id: '10', channel_id, member: { user: user(u) }, data: { name: 'interline', resolved, options: [{ name, type: 1, options }] } }); return x; },
     drop: () => { for (const s of socks) s.cut(); }, stop: () => { for (const s of socks) s.cut(); server.closeAllConnections(); server.close(); },
   });
 }

@@ -375,7 +375,7 @@ impl People {
     }
     /// Someone wrote in the Discord channel that a session is shown in. It waits as any other, or goes in held back to asking first.
     /// Gives the message's id, and whether it waits.
-    pub fn from_channel(self: &Arc<Self>, from: &str, name: &str, session: &str, text: &str, auto: bool) -> Result<(String, bool)> {
+    pub fn from_channel(self: &Arc<Self>, from: &str, name: &str, session: &str, text: &str, auto: bool, outside: bool) -> Result<(String, bool)> {
         let f = self.faces().into_iter().find(|f| f.id == session).ok_or_else(|| user(tr("This session is closed", "session นี้ปิดไปแล้ว")))?;
         if text.len() > LONGEST { return Err(user(tr("This message is too long", "ข้อความนี้ยาวเกินไป"))); }
         {
@@ -384,10 +384,10 @@ impl People {
             if mine().filter(|n| n.stage == Stage::Waits).count() >= WAITING { return Err(user(tr("Too many of your messages still wait to be let in", "ข้อความของคุณที่รอกดรับมีมากเกินไปแล้ว"))); }
             if mine().filter(|n| n.session == session && n.at + 3_600_000 > now()).count() >= 20 { return Err(user(tr("That is 20 messages in an hour to this session. Try again later", "ส่งถึง session นี้ครบ 20 ข้อความในหนึ่งชั่วโมงแล้ว ลองใหม่ทีหลัง"))); }
         }
-        // Only a session that runs here can be held back in what it does with a message.
-        let (id, auto) = (new_id(), auto && f.hosted);
+        // Only a session that runs here can be held back in what it does with a message. For others the owner has to want it.
+        let (id, auto) = (new_id(), auto && (f.hosted || outside));
         self.write_notes(|n| n.push(Note { id: id.clone(), from: from.into(), name: name.into(), agent: None, session: session.into(), text: text.into(), at: now(), stage: Stage::Waits, auto, ask: None, answer: String::new(), doing: String::new() }));
-        if auto { self.pass(&id, Some(Mode::Ask)); }
+        if auto { self.pass(&id, f.hosted.then_some(Mode::Ask)); }
         Ok((id, !auto))
     }
     pub fn stage(&self, id: &str) -> Option<Stage> { self.notes.lock().unwrap().iter().find(|n| n.id == id).map(|n| n.stage) }
