@@ -102,7 +102,7 @@ struct Room {
     hold: Option<tokio::time::Instant>,
 }
 #[derive(Clone)]
-enum About { Ask { session: String, p: Box<Pending>, got: HashMap<String, Vec<String>> }, Note(String) }
+enum About { Ask { session: String, p: Box<Pending>, got: HashMap<String, Vec<String>> }, Note(String), /** A message to someone at another computer, which the owner lets out. */ Out(String) }
 /// A message with buttons.
 #[derive(Clone)]
 struct Card { about: About, thread: String, msg: String, text: String }
@@ -615,6 +615,7 @@ impl Discord {
         };
         match card.about.clone() {
             About::Note(n) => over(self.people.decide(&n, act != "n", "", act == "a"), match act { "y" => tr("Let in", "รับแล้ว"), "a" => tr("Let in, and from now on without asking", "รับแล้ว ครั้งต่อไปเข้าเองเลย"), _ => tr("Not let in", "ไม่รับ") }),
+            About::Out(o) => over(self.people.let_out(&o, act != "n", act == "a"), match act { "y" => tr("Sent", "ส่งแล้ว"), "a" => tr("Sent, and from now on without asking", "ส่งแล้ว ครั้งต่อไปส่งได้เลย"), _ => tr("Not sent", "ไม่ส่ง") }),
             About::Ask { session, p, mut got } => {
                 let say_ = |a: Answer| self.hosts.answer(&session, Answer { id: p.id.clone(), ..a });
                 if let Some(n) = act.strip_prefix('q').and_then(|n| n.parse::<usize>().ok()) {
@@ -655,6 +656,7 @@ impl Discord {
         for (key, card) in cards {
             let how = match &card.about {
                 About::Note(n) => match self.people.stage(n) { Some(Stage::Waits) => continue, Some(Stage::No) => tr("Not let in", "ไม่รับ"), _ => tr("Let in", "รับแล้ว") },
+                About::Out(o) => if self.people.leaving(None).iter().any(|x| x.id == *o) { continue } else { tr("Answered in Interline", "ตอบใน Interline แล้ว") },
                 About::Ask { session, p, .. } => if self.face(session).is_some_and(|f| f.pending.iter().any(|x| x.id == p.id)) { continue } else { tr("Answered in Interline", "ตอบใน Interline แล้ว") },
             };
             if self.cards.lock().unwrap().remove(&key).is_none() { continue; }
@@ -747,6 +749,15 @@ impl Discord {
     /// A card for everything that the session waits for.
     async fn ask(self: &Arc<Self>, session: &str, thread: &str, f: &Face) -> Result<()> {
         let owner = self.conf().owner.id;
+        for o in self.people.leaving(Some(session)) {
+            if self.cards.lock().unwrap().values().any(|c| matches!(&c.about, About::Out(x) if *x == o.id)) { continue; }
+            let (key, name) = (new_id(), bare(&o.name));
+            let text = format!("<@{owner}> {}\n{}\n-# {}", say!("{} wants to write to {name}, session \"{}\"", "{} ขอส่งข้อความถึง {name} ใน session \"{}\"", o.agent, bare(&clip(&veil(&o.title), 100))), block("", &clip(&veil(&o.text), 1200)), tr("The answer can be read in this channel", "คำตอบจะอ่านได้ใน channel นี้"));
+            let parts = row(vec![button(&key, "y", tr("Send", "ส่ง"), 1), button(&key, "a", &say!("Always to {}", "ส่งถึง {} ได้ทุกครั้ง", o.name), 2), button(&key, "n", tr("Do not send", "ไม่ส่ง"), 2)]);
+            let msg = self.post(thread, &text, Some(json!({ "allowed_mentions": ping(&owner), "components": [parts] }))).await?;
+            let shown = cut(&text, ROOM).pop().unwrap_or_default();
+            self.cards.lock().unwrap().insert(key, Card { about: About::Out(o.id), thread: thread.into(), msg, text: shown });
+        }
         if !f.hosted {
             let (was, is) = { let mut all = self.rooms.lock().unwrap(); let r = all.entry(session.into()).or_default(); (std::mem::replace(&mut r.waits, f.state == TalkState::Waiting), f.state == TalkState::Waiting) };
             if is && !was { let app = f.app.clone().unwrap_or_else(|| f.agent.name().into()); self.post(thread, &(say!("<@{owner}> it waits for you. Answer in {app}", "<@{owner}> session รอคุณ ไปตอบใน {app}") + &f.waiting.as_ref().map(|w| format!("\n{}", bare(&clip(&veil(w), 300)))).unwrap_or_default()), Some(json!({ "allowed_mentions": ping(&owner) }))).await?; }

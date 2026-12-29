@@ -90,7 +90,7 @@ function Leaving({ o, more }: { o: Out; more: number }) {
   return <section className="decide" aria-label={tr(`Message to ${o.name}`, `ข้อความถึง ${o.name}`)}>
     <h2>{tr(`${o.agent} wants to write to ${o.name}`, `${o.agent} ขอส่งข้อความถึง ${o.name}`)}{more > 0 && <em>{tr(`, ${more} more waiting`, ` และอีก ${more} ข้อความรออยู่`)}</em>}</h2>
     <div className="box pre"><Linked text={o.text} /></div>
-    <small>{tr(`Goes to the session "${o.title}" at their computer`, `ส่งถึง session "${o.title}" ที่เครื่องของเขา`)}</small>
+    <small>{tr(`Goes to the session "${o.title}" at their computer`, `ส่งถึง session "${o.title}" ที่เครื่องของเขา`)}{o.shown && tr('. This session is in a Discord channel, so the answer can be read there', ' session นี้อยู่ใน Discord คำตอบจะอ่านได้ใน channel นั้น')}</small>
     <div className="row"><Action className="primary" run={() => say({ yes: true })}>{tr('Send', 'ส่ง')}</Action><Action run={() => say({ yes: true, always: true })}>{tr(`Always to ${o.name}`, `ส่งถึง ${o.name} ได้ทุกครั้ง`)}</Action><Action run={() => say({ yes: false })}>{tr('Do not send', 'ไม่ส่ง')}</Action></div>
   </section>;
 }
@@ -172,7 +172,7 @@ function Person({ f }: { f: Friend }) {
   return <li className="row grow">
     {name !== null ? <form className="row grow" onSubmit={(e) => { e.preventDefault(); void api('PUT', `people/${f.id}`, { name }).then(() => setName(null), fail); }}><input autoFocus aria-label={tr('Name', 'ชื่อ')} value={name} maxLength={40} onChange={(e) => setName(e.target.value)} /><button>{tr('Save', 'บันทึก')}</button></form>
       : <div className="what"><b>{f.name}</b><small>{f.online ? <span className="status s-done">{tr('Online', 'ออนไลน์')}</span> : f.why || tr('Offline', 'ออฟไลน์')}{f.online && f.sessions.length > 0 && tr(`, shows you ${qty(f.sessions.length, 'session')}`, ` แชร์ให้คุณ ${f.sessions.length} session`)}</small></div>}
-    {name === null && <>{f.joining === null && agents.includes(f.id) && <Action className="quiet" title={tr('Agents write to them without asking you', 'agent ส่งข้อความถึงเขาได้โดยไม่ถามคุณ')} run={() => api('PUT', `people/${f.id}/agents`, { on: false }).catch(fail)}>{tr('Ask me before agents write', 'ให้ agent ถามก่อนส่ง')}</Action>}{!f.online && <Action className="quiet" run={() => api('POST', 'people/retry', {}).catch(fail)}>{tr('Try again', 'ลองใหม่')}</Action>}<button type="button" className="quiet" onClick={() => setName(f.name)}>{tr('Rename', 'เปลี่ยนชื่อ')}</button><Sure say={tr('Remove', 'เอาออก')} sure={tr(`Remove ${f.name}`, `เอา ${f.name} ออก`)} run={() => api('DELETE', `people/${f.id}`).catch(fail)} /></>}
+    {name === null && <>{f.joining === null && agents.some((a) => a === f.id || a === `d:${f.id}`) && <Action className="quiet" title={tr('Agents write to them without asking you', 'agent ส่งข้อความถึงเขาได้โดยไม่ถามคุณ')} run={() => api('PUT', `people/${f.id}/agents`, { on: false }).catch(fail)}>{tr('Ask me before agents write', 'ให้ agent ถามก่อนส่ง')}</Action>}{!f.online && <Action className="quiet" run={() => api('POST', 'people/retry', {}).catch(fail)}>{tr('Try again', 'ลองใหม่')}</Action>}<button type="button" className="quiet" onClick={() => setName(f.name)}>{tr('Rename', 'เปลี่ยนชื่อ')}</button><Sure say={tr('Remove', 'เอาออก')} sure={tr(`Remove ${f.name}`, `เอา ${f.name} ออก`)} run={() => api('DELETE', `people/${f.id}`).catch(fail)} /></>}
   </li>;
 }
 function TeamCard({ t, p }: { t: Team; p: People }) {

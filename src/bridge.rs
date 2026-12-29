@@ -277,18 +277,18 @@ impl Bridge {
         let kept = self.kept_in(c);
         let near = |id: &str| self.is_shown(id) || self.has_heard(c, id, self.hosts().and_then(|h| h.find(id)?.native).as_deref());
         if kept { all.retain(|e| e.you || near(&e.id)); for e in &mut all { e.parent = e.parent.take().filter(|p| near(p)); e.children.retain(|x| near(x)); } }
-        let (guest, people) = (self.guest_of(c), self.others().filter(|_| !kept));
+        let (guest, people) = (self.guest_of(c), self.others());
         // Someone else's request does not show them more through an agent than they see themselves.
         if let Some((g, lead)) = &guest { let p = self.folk(); all.retain(|e| e.you || e.parent.is_some() && e.parent == self.known_as(c) || g.starts_with(crate::discord::FROM) && (self.is_shown(&e.id) || *lead && kept) || p.as_ref().is_some_and(|p| p.may(g, &e.id, false))); }
         let mut out = all.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?;
-        if kept { return Ok(serde_json::to_string_pretty(&out)? + "\n\nThis session is shown in a Discord channel, so only sessions that are shown there too, or that have written to this one, are listed. To reach another one, the person can have it write to this session first, or bring it in with `/interline add` in Discord."); }
-        let Some(p) = people else { return Ok(serde_json::to_string_pretty(&out)?) };
+        let note = if kept { "\n\nThis session is shown in a Discord channel, so of the person's own sessions only those that are shown there too, or that have written to this one, are listed. To reach another one, the person can have it write to this session first, or bring it in with `/interline add` in Discord. Sessions of other people have `belongs_to`. Those cannot be brought in: write to them with `ask`, and the person here is asked first." } else { "" };
+        let Some(p) = people else { return Ok(serde_json::to_string_pretty(&out)? + note) };
         let book = p.book();
         let seen = |peer: &str| guest.as_ref().is_none_or(|(g, _)| book.mates(g, peer));
         out.extend(p.theirs().into_iter().filter(|t| seen(&t.peer)).map(|t| json!({ "id": crate::people::far_id(&t.peer, &t.session.id), "title": t.session.title, "belongs_to": t.name, "agent": t.session.agent, "state": if t.online { t.session.state.as_str() } else { "offline" }, "takes_messages": t.online && t.session.write, "you": false })));
         let known: Vec<String> = p.known().into_iter().filter(|(id, ..)| seen(id)).map(|(_, name, online, n)| format!("{name} ({}, {})", if online { "online" } else { "offline" }, match n { 0 => "shares no session with this person".into(), n => format!("shares {n}") })).collect();
         let more = if known.is_empty() { String::new() } else { format!("\n\nOther people whose sessions can be listed here, once they share them: {}. If the one you look for is not listed, that person has to open it, press Share in Interline and pick this person or a team of both. Say so, and do not open a new session in its place.", known.join(", ")) };
-        Ok(serde_json::to_string_pretty(&out)? + &more)
+        Ok(serde_json::to_string_pretty(&out)? + note + &more)
     }
     /// Whether an id is that of a session at another computer.
     pub fn is_far(&self, id: &str) -> bool { self.others().is_some_and(|p| p.find(id.trim().rsplit('/').next().unwrap_or_default()).is_some()) }

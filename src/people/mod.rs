@@ -106,7 +106,8 @@ pub struct Peer { pub online: bool, /** Why there is nothing to see, when that i
 
 /// A message of an agent here to a session of someone else, for the person to let out.
 #[derive(Debug, Clone, Serialize)]
-pub struct Out { pub id: String, /** The session that wrote it. */ pub by: String, pub agent: String, pub to: String, pub name: String, pub title: String, pub text: String, pub at: u64 }
+pub struct Out { pub id: String, /** The session that wrote it. */ pub by: String, pub agent: String, pub to: String, pub name: String, pub title: String, pub text: String, pub at: u64, /** The answer can be read in the Discord channel, so a yes for good to that is one of its own. */ pub shown: bool }
+impl Out { fn known_as(&self) -> String { if self.shown { format!("{}{}", crate::discord::FROM, self.to) } else { self.to.clone() } } }
 /// A session of someone else, as an agent here is told of it.
 #[derive(Debug, Clone)]
 pub struct Theirs { pub peer: String, pub name: String, pub online: bool, pub session: Shown }
@@ -184,7 +185,7 @@ impl People {
     pub fn fate(&self, peer: &str, id: &str) -> (Option<Note>, bool) { let all = self.peers.lock().unwrap(); all.get(peer).map_or((None, false), |p| (p.mine.iter().find(|n| n.id == id).cloned(), p.online)) }
     /// Waits for the person to let a message of an agent out. `asked` is set when they have to be asked even if they usually are not.
     pub async fn may_go(&self, o: Out, asked: bool) -> bool {
-        if !asked && self.book().agents.contains(&o.to) { return true; }
+        if !asked && self.book().agents.contains(&o.known_as()) { return true; }
         struct Gone<'a>(&'a People, String);
         impl Drop for Gone<'_> { fn drop(&mut self) { let n = { let mut all = self.0.out.lock().unwrap(); let n = all.len(); all.retain(|(o, _)| o.id != self.1); n != all.len() }; if n { self.0.push(); } } }
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -195,12 +196,14 @@ impl People {
     }
     pub fn let_out(self: &Arc<Self>, id: &str, yes: bool, always: bool) -> Result<()> {
         let (o, tx) = { let mut all = self.out.lock().unwrap(); let i = all.iter().position(|(o, _)| o.id == id).ok_or_else(|| user(tr("This message does not wait any more", "ข้อความนี้ไม่ได้รออยู่แล้ว")))?; all.remove(i) };
-        let r = if yes && always { self.set_agents(&o.to, true) } else { Ok(()) };
+        let r = if yes && always { self.set_agents(&o.known_as(), true) } else { Ok(()) };
         let _ = tx.send(yes);
         self.push();
         r
     }
-    pub fn set_agents(self: &Arc<Self>, peer: &str, on: bool) -> Result<()> { self.edit(|b| { if on { b.agents.insert(peer.into()); } else { b.agents.remove(peer); } Ok(()) }) }
+    pub fn set_agents(self: &Arc<Self>, peer: &str, on: bool) -> Result<()> { self.edit(|b| { if on { b.agents.insert(peer.into()); } else { b.agents.remove(peer); b.agents.remove(&format!("{}{peer}", crate::discord::FROM)); } Ok(()) }) }
+    /// The messages that a session wants to send to other people, and wait for the owner.
+    pub fn leaving(&self, by: Option<&str>) -> Vec<Out> { self.out.lock().unwrap().iter().filter(|(o, _)| by.is_none_or(|b| b == o.by)).map(|(o, _)| o.clone()).collect() }
     /// Whether someone may see, or with `write` also write to, a session here.
     pub fn may(&self, peer: &str, session: &str, write: bool) -> bool { let b = self.book(); self.faces().into_iter().find(|f| f.id == session || f.native.as_deref() == Some(session)).and_then(|f| self.rights_to(&b, peer, &f)).is_some_and(|r| !write || r.write) }
     /// Sessions that are open elsewhere are only looked at while a page is open. For someone who is shown one they are looked at now and then.
@@ -271,7 +274,7 @@ impl People {
         let me = self.net.id().unwrap_or_default();
         self.edit(|b| {
             if b.teams.iter().any(|t| t.admin != me && (t.admin == id || t.members.iter().any(|m| m.id == id))) && !b.people.iter().any(|p| p.id == id && p.friend) { return Err(user(tr("You know this person through a team of someone else. Leave the team to lose the line to them", "คุณรู้จักคนนี้ผ่านทีมของคนอื่น ออกจากทีมเพื่อเลิกติดต่อ"))); }
-            b.agents.remove(id);
+            b.agents.remove(id); b.agents.remove(&format!("{}{id}", crate::discord::FROM));
             b.people.retain(|p| p.id != id); b.joining.retain(|j| j.peer != id); b.knocks.retain(|k| k.id != id);
             for t in b.teams.iter_mut().filter(|t| t.admin == me) { t.members.retain(|m| m.id != id); t.asked.remove(id); }
             for g in b.shares.values_mut() { g.retain(|g| g.to.strip_prefix("p:") != Some(id)); }

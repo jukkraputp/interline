@@ -192,7 +192,7 @@ export interface Grant { to: string; rights: Rights; known: string[] }
 export interface Shown { id: string; title: string; agent: Agent; state: 'working' | 'waiting' | 'idle'; see: Rights['see']; write: boolean; auto: boolean }
 /** A message from one person to a session of another. */
 /** What an agent here wants to say to a session of someone else. */
-export interface Out { id: string; by: string; agent: string; to: string; name: string; title: string; text: string; at: number }
+export interface Out { id: string; by: string; agent: string; to: string; name: string; title: string; text: string; at: number; /** The answer can be read in the Discord channel. */ shown: boolean }
 export interface Note { id: string; from: string; name: string; /** The CLI, when an agent of theirs wrote it. */ agent?: string | null; session: string; text: string; at: number; stage: 'waits' | 'no' | 'in' | 'done' | 'lost'; auto: boolean; answer: string; doing: string }
 export interface Friend { id: string; name: string; /** Added one by one, and not only through a team. */ friend: boolean; /** An invitation of theirs was used here, for this team or none. null when that is settled. */ joining: string | null; online: boolean; why: string; sessions: Shown[]; mine: Note[]; /** Teams of theirs that they want this one in. */ offers: { id: string; name: string; people: number }[] }
 export interface Team { id: string; name: string; admin: string; mine: boolean; rights: Rights; members: { id: string; name: string }[]; /** Asked to join, without an answer yet. */ asked: string[] }

@@ -37,6 +37,8 @@ pub struct MessagesArgs { pub id: Option<String> }
 struct Waiting { bridge: Arc<Bridge>, pair: (String, String) }
 impl Drop for Waiting { fn drop(&mut self) { let mut all = self.bridge.waits.lock().unwrap(); if let Some(i) = all.iter().position(|p| *p == self.pair) { all.swap_remove(i); } } }
 
+/// Told to someone at another computer, since they cannot see where the answer goes.
+const IN_CHANNEL: &str = "\n\n(From a session that is shown in a Discord channel. Everyone there may read the answer.)";
 /// Who a message came to and from, by each id that they go by, once it has come.
 pub(super) fn pairs(a: &Ask, native: Option<&str>) -> Vec<(String, String)> {
     let Some(p) = a.post.as_ref().filter(|p| matches!(p.got, Got::Handed | Got::Yes) && !p.by.starts_with("person:")) else { return vec![] };
@@ -205,13 +207,13 @@ impl Bridge {
             return Err(user("That is an open session of the person's, which keeps its own folder, rights and model. Give only `task`, `folder`, `session` and, if you like, `wait`."));
         }
         let t = if t.far.is_some() { Target { account: from.id.clone(), ..t } } else { t };
-        if t.far.is_some() && a.task.len() > crate::people::LONGEST { return Err(user("The message is too long for a session of someone else.")); }
+        if t.far.is_some() && a.task.len() > crate::people::LONGEST - IN_CHANNEL.len() { return Err(user("The message is too long for a session of someone else.")); }
         // What is said in the channel is read by everyone there, so a session that is shown there reaches only others that are,
-        // and those that wrote to it first.
+        // and those that wrote to it first. What goes to someone else's session has the owner's yes each on its own.
         let shown = self.is_shown(&t.id) || t.native.as_deref().is_some_and(|n| self.is_shown(n));
         let kept = self.kept_in(c);
         let near = shown || kept && t.far.is_none() && self.has_heard(c, &t.id, t.native.as_deref());
-        if kept && (t.far.is_some() || !near) { return Err(user("This session is shown in a Discord channel, so it can only write to sessions that are shown there too, or that have written to it before. `sessions` lists them. To reach another one, the person can have that session write to this one first, or bring it in with `/interline add` in Discord. Tell them so, and do not look for another way.")); }
+        if kept && t.far.is_none() && !near { return Err(user("This session is shown in a Discord channel, so it can only write to sessions that are shown there too, or that have written to it before. `sessions` lists them. To reach another one, the person can have that session write to this one first, or bring it in with `/interline add` in Discord. Tell them so, and do not look for another way.")); }
         // What another person asks for goes no further here than they could go themselves. In the channel that is every session
         // that the one they write in can reach, for those whose words the owner lets count like their own.
         if t.far.is_none() && let Some((g, lead)) = self.guest_of(c) && !(lead && near) && !self.folk().is_some_and(|p| p.may(&g, &t.id, true)) && (t.by.is_none() || t.by != self.known_as(c)) { return Err(user("The one who asked for this turn is another person, and may not write to that session. Tell them so. Only the person you work for can ask for it.")); }
@@ -266,7 +268,7 @@ impl Bridge {
         let name = me.as_ref().and_then(|m| Some(self.hosts()?.find(&m.talk)?.title)).or_else(|| { let n = self.sessions().into_iter().find(|n| Some(&n.id) == c.native.as_ref())?; n.name.or(n.asked) });
         let sender = format!("{} in {}{}", from.agent.name(), library::base_name(if c.cwd.is_empty() { &a.folder } else { &c.cwd }), name.map(|n| format!(", session \"{}\"", proc::headline(&n, 60))).unwrap_or_default());
         // Someone else's Interline says itself who it is from.
-        let text = if t.far.is_some() { a.task.trim().into() } else { letters::wrap(&id, &sender, back.as_deref(), wait, again, &a.task) };
+        let text = if t.far.is_some() { format!("{}{}", a.task.trim(), if kept { IN_CHANNEL } else { "" }) } else { letters::wrap(&id, &sender, back.as_deref(), wait, again, &a.task) };
         // On disk before it goes anywhere, so that it can be accounted for whatever happens next.
         if t.far.is_none() { self.unsent(|all| { all.insert(id.clone(), text.clone()); }); }
         self.keep();
@@ -409,7 +411,7 @@ impl Bridge {
         if let Some(text) = text {
             let m = self.message(id).ok_or_else(|| user("That message is gone."))?;
             let agent = accounts::get(&m.from).map_or("Agent", |a| a.agent.name()).to_string();
-            let o = crate::people::Out { id: id.into(), by: m.post.map(|p| p.by).unwrap_or_default(), agent: agent.clone(), to: peer.into(), name: name.into(), title: title.into(), text: text.clone(), at: now() };
+            let o = crate::people::Out { id: id.into(), by: m.post.map(|p| p.by).unwrap_or_default(), agent: agent.clone(), to: peer.into(), name: name.into(), title: title.into(), shown: text.ends_with(IN_CHANNEL), text: text.clone(), at: now() };
             self.doing(id, &say!("Waiting for you to allow sending it to {name}", "รอคุณอนุญาตให้ส่งถึง {name}"));
             let asked = self.asked.lock().unwrap().remove(id);
             let go = tokio::select! { y = people.may_go(o, asked) => y, () = stop.cancelled() => return Err(Stopped.into()) };
