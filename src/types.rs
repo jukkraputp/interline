@@ -153,6 +153,9 @@ pub struct Post {
     /// Written by someone in the Discord channel whose words the owner lets count like their own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lead: bool,
+    /// What the sender asked for: into the work that runs, or after it. Without either the session's own setting decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer: Option<bool>,
     /// The sender's id, and the receiver's own in its CLI.
     pub by: String,
     pub native: Option<String>,

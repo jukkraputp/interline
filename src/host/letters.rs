@@ -108,11 +108,11 @@ impl Hosts {
         }
         said
     }
-    /// Sends one message and hears its answer. With `steer` it goes into the work at once, and otherwise it waits until the session is free.
+    /// Sends one message and hears its answer. While `steer` says so it goes into the work at once, and otherwise it waits until the session is free.
     /// `doing` hears how far it is, and `begun` that it has arrived. `stop` takes it back, which is possible only until then.
     /// With `cap` the session goes no further than that mode for this one turn, which therefore has to be a turn of its own.
     #[allow(clippy::too_many_arguments)]
-    pub async fn letter(self: &Arc<Self>, id: &str, text: &str, cap: Option<Mode>, steer: bool, doing: impl Fn(&str), begun: impl FnOnce(), stop: &CancellationToken) -> Result<String> {
+    pub async fn letter(self: &Arc<Self>, id: &str, text: &str, cap: Option<Mode>, steer: impl Fn() -> bool, doing: impl Fn(&str), begun: impl FnOnce(), stop: &CancellationToken) -> Result<String> {
         self.takes(id)?;
         // What the person stopped stays stopped, and so does what stood in line behind it.
         let (line, stops) = { let all = self.all.lock().unwrap(); let l = all.get(id).ok_or_else(|| user("That session has been closed in Interline."))?; (l.line.clone(), l.stops) };
@@ -124,7 +124,7 @@ impl Hosts {
         let mut b = loop {
             self.takes(id)?;
             if self.stops(id) != stops { return Err(stopped()); }
-            if steer && cap.is_none() && let Some(b) = self.join(id, text)? { joined = true; break b; }
+            if steer() && cap.is_none() && let Some(b) = self.join(id, text)? { joined = true; break b; }
             if mine.is_some() {
                 self.bring(id).await?;
                 self.read(id)?; // brings the earlier conversation in before the first new line

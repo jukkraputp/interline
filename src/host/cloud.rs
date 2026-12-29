@@ -55,7 +55,7 @@ fn calls_in(text: &str) -> (String, Vec<Value>) {
     shown += rest;
     (shown.trim().into(), calls)
 }
-const CODEX: &str = "[A note from Interline, the app on the person's computer that this conversation goes through. The person's other agent sessions are open there. To reach them, end your answer with a block that begins with ```interline and holds one JSON object: {\"tool\": \"sessions\"} lists them, {\"tool\": \"ask\", \"session\": \"<id>\", \"task\": \"<your message>\"} sends one a message and gives you its answer (with \"wait\": false you go on without it), and {\"tool\": \"messages\"} tells what came of earlier ones. The result comes as the next message. Use this only when the work needs it, and do not mention this note.]";
+const CODEX: &str = "[A note from Interline, the app on the person's computer that this conversation goes through. The person's other agent sessions are open there. To reach them, end your answer with a block that begins with ```interline and holds one JSON object: {\"tool\": \"sessions\"} lists them, {\"tool\": \"ask\", \"session\": \"<id>\", \"task\": \"<your message>\"} sends one a message and gives you its answer (with \"wait\": false you go on without it, and with \"how\": \"steer\" it goes into the work that runs there, for what must be heard at once), and {\"tool\": \"messages\"} tells what came of earlier ones. The result comes as the next message. Use this only when the work needs it, and do not mention this note.]";
 fn claude_note(id: &str) -> String {
     let c = accounts::own_command(&["cloud", id]);
     format!("[A note from Interline, the app on the person's computer that this message went through. Your answer is not seen there by itself. If a folder on the person's computer is connected to this session, run this there once you are done, with your answer on standard input, and it is shown to the person: {c} answer\nThe person's other agent sessions can be reached in the same way: {c} sessions lists them, {c} ask sends one a message, with {{\"session\": \"<id>\", \"task\": \"<your message>\"}} on standard input, and {c} messages tells what came of those. An answer comes as a new message in this session. Where you are told to call `ask` of Interline, use this. If no computer is connected, answer here as usual, and do not look for another way.]")
@@ -111,7 +111,7 @@ impl Hosts {
                 let session = args["session"].as_str().map(str::trim).filter(|s| !s.is_empty() && *s != "new").ok_or_else(|| user("From the cloud you can only write to a session that is open. Give its id from `sessions` as `session`."))?;
                 if self.bridge.target(session).await.is_none() { return Err(user(format!("There is no open session \"{session}\". `sessions` lists them."))); }
                 let wait = args["wait"].as_bool().unwrap_or(true) && !self.hands_over(&t.id);
-                let a: AskArgs = serde_json::from_value(json!({ "task": args["task"].as_str().unwrap_or_default(), "folder": t.folder, "session": session, "wait": wait, "message": args["message"].as_str() }))?;
+                let a: AskArgs = serde_json::from_value(json!({ "task": args["task"].as_str().unwrap_or_default(), "folder": t.folder, "session": session, "wait": wait, "message": args["message"].as_str(), "how": args["how"].as_str() }))?;
                 self.bridge.ask(&from, &me, a, mpsc::channel(1).0, stop).await
             }
             _ => Err(user("From the cloud there are only `sessions`, `ask` and `messages`.")),

@@ -47,6 +47,9 @@ pub fn new_id() -> String {
     raw.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum How { Steer, Queue }
 /// Arguments of the `ask` tool. Its schema is in `mcp.rs`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,6 +68,8 @@ pub struct AskArgs {
     #[serde(default)] pub isolated: bool,
     /// Only for a message to an open session.
     pub wait: Option<bool>,
+    /// Only for a message to an open session: into the work that runs there, or after it.
+    pub how: Option<How>,
     /// Only to send a message again: the id it had.
     pub message: Option<String>,
     /// Only for a new sub-session: its name.
@@ -367,6 +372,7 @@ impl Bridge {
         // A session that the person opened on Interline's page is not a helper: it is theirs, with its own folder, rights and conversation.
         if let Some(s) = &a.session && !self.asks.lock().unwrap().iter().any(|x| x.session.as_ref() == Some(s)) && let Some(t) = self.target(s).await { return self.send_on(t, from, c, a, tell, stop).await; }
         if a.message.is_some() { return Err(user("`message` is only for a message to an open session.")); }
+        if a.how.is_some() { return Err(user("`how` is only for a message to an open session.")); }
         if a.wait.is_some() { return Err(user("`wait` is only for a message to an open session. A helper's report always comes back.")); }
         // Going on with an earlier helper means its account, and unless told otherwise its rights.
         let earlier = match &a.session {

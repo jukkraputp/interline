@@ -288,6 +288,8 @@ Leave Interline open, and every session on this computer can write to every othe
 
 Each session has a choice beside its message box for what comes while it works. **Steer**, the default, puts it into the work. **Queue** has it wait for the end of the turn, and then one message at a time gets a turn and an answer of its own. Queue suits a session that others ask for things, since with Steer all who asked during one turn get the last words of that turn. Messages of other people always wait, and so does everything for AGY.
 
+The session that writes can say it too, whatever is set here: `ask` takes `how`, with `steer` for what must be heard at once and `queue` for what can wait. So you can tell an agent "send GO and HOLD by steering". If a message like that is stuck in line, the agent is told so and why.
+
 Codex can be steered only from inside. Where its background server runs the session, as with a remote or `codex remote-control`, Interline asks that server. The ChatGPT app and editors run a server of their own that nobody else can reach. For these, the same menu can add a hook to Codex, `interline heed` in `hooks.json`, and marks this one hook as trusted. Codex then runs it after every step, and it hands over what is waiting. Your other hooks are not touched, and the accounts page takes it out again. Sessions that are open have to be opened again to use it, and it is not there on Windows. Without it, or if no step comes, the message waits in Codex's queue as before.
 
 To send, a session's account needs the bridge: the accounts page puts it on all of them at once, for sessions opened after that. To receive, nothing is needed.

@@ -47,6 +47,14 @@ pub(super) fn pairs(a: &Ask, native: Option<&str>) -> Vec<(String, String)> {
     to.into_iter().flat_map(|t| std::iter::once(p.by.as_str()).chain(native).map(move |f| (t.to_string(), f.to_string()))).collect()
 }
 fn mark(id: &str) -> String { format!("[/Interline {id}]") }
+/// Why one that was meant for the work that runs is in line all the same. A sender that says "stop" has to know.
+fn unsteered(a: &Ask) -> String {
+    if a.agent != Agent::Codex || a.post.as_ref().and_then(|p| p.steer) != Some(true) { return String::new(); }
+    let why = if cfg!(windows) { "On Windows nothing can put it into the work of a Codex session in another app." }
+        else if accounts::get(&a.account).is_ok_and(|a| crate::heed::installed(&a)) { "It was too long for Interline's hook, no step of that session came by to take it, or the session was open before the hook was there, and then it has to be opened again." }
+        else { "To put it into the work of a Codex session in another app, Interline needs its hook there. The person adds it beside that session's message box on Interline's page, and then opens the session again." };
+    format!(". If that session is at work now, it reads this only at the end of its turn, although you asked for steer. {why} Until it is read, do not count on it, and tell the person if it cannot wait")
+}
 /// Where a message stands, in words for its sender.
 fn state(a: &Ask) -> String {
     let Some(p) = &a.post else { return String::new() };
@@ -56,9 +64,10 @@ fn state(a: &Ask) -> String {
         (_, AskStatus::Done) => "answered".into(),
         (Got::Yes, AskStatus::Queued | AskStatus::Running) => "delivered, and that session is at work on it".into(),
         (Got::Yes, _) => format!("delivered, but it ended without an answer{why}"),
+        (Got::No, AskStatus::Queued | AskStatus::Running) if p.steer == Some(false) => "not delivered yet: it goes in when that session's turn is over".into(),
         (Got::No, AskStatus::Queued | AskStatus::Running) => "not delivered yet: it goes in between two steps of that session's work, or when it is free".into(),
         (Got::No, _) => format!("not delivered{why}"),
-        (Got::Handed, AskStatus::Queued | AskStatus::Running) => "in that session's own line, and not read yet".into(),
+        (Got::Handed, AskStatus::Queued | AskStatus::Running) => format!("in that session's own line, and not read yet{}", unsteered(a)),
         (Got::Handed, _) => format!("in that session's own line, and not seen to be read{why}"),
         (Got::Unsure, _) => format!("not sure whether it arrived{why}"),
     }
@@ -204,7 +213,7 @@ impl Bridge {
     /// Passes a message on to an open session, as what it is: from another agent.
     pub(super) async fn send_on(self: &Arc<Self>, t: Target, from: &Account, c: &Caller, a: AskArgs, tell: mpsc::Sender<String>, stop: CancellationToken) -> Result<String> {
         if a.access.is_some() || a.role.is_some() || a.model.is_some() || a.effort.is_some() || a.account.is_some() || a.diff_from.is_some() || a.isolated || a.agent.is_some_and(|x| x != t.agent) {
-            return Err(user("That is an open session of the person's, which keeps its own folder, rights and model. Give only `task`, `folder`, `session` and, if you like, `wait`."));
+            return Err(user("That is an open session of the person's, which keeps its own folder, rights and model. Give only `task`, `folder`, `session` and, if you like, `wait` and `how`."));
         }
         let t = if t.far.is_some() { Target { account: from.id.clone(), ..t } } else { t };
         if t.far.is_some() && a.task.len() > crate::people::LONGEST - IN_CHANNEL.len() { return Err(user("The message is too long for a session of someone else.")); }
@@ -235,6 +244,8 @@ impl Bridge {
             if wait { all.push((who.clone(), t.id.clone())); }
             wait.then(|| Waiting { bridge: self.clone(), pair: (who.clone(), t.id.clone()) })
         };
+        // Someone else's request goes in as the session is set, unless their words count like the owner's.
+        let steer = a.how.filter(|_| self.guest_of(c).is_none_or(|(_, lead)| lead)).map(|h| h == super::How::Steer);
         // One whose fate the sender never heard, or that is still on its way, is not sent a second time.
         let task = clip(a.task.trim(), 4000);
         let old = match &a.message {
@@ -245,6 +256,11 @@ impl Bridge {
             let p = m.post.as_ref().expect("a message");
             // Not on its way any more and never arrived: this is the one case in which it goes out again.
             if !(p.got == Got::No && m.ended_at.is_some()) {
+                // Still in line, and now wanted in the work that runs.
+                if steer == Some(true) && p.steer != steer && m.ended_at.is_none() && p.got != Got::Yes && t.far.is_none() {
+                    self.post(&m.id, |p| p.steer = steer);
+                    if t.out && p.got == Got::Handed && let Some(n) = &t.native { self.pull(n, Some(&m.id)).await; }
+                }
                 let said = self.follow(&m.id, wait && p.got != Got::Unsure, t.open, &tell, &stop).await?;
                 return Ok(format!("You sent this same message before, so it was not sent again. {said}"));
             }
@@ -259,7 +275,7 @@ impl Bridge {
         if t.by.is_some() && t.by == me.as_ref().map(|m| m.talk.clone()) { self.helped(c, &t.account); }
         let again = old.is_some();
         let id = old.map_or_else(new_id, |m| m.id);
-        let post = Post { lead: false, by: who, native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: wait, told: false, read_at: None, back_at: None, who: t.far.as_ref().map(|f| f.1.clone()) };
+        let post = Post { lead: false, steer: steer.filter(|_| t.far.is_none()), by: who, native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: wait, told: false, read_at: None, back_at: None, who: t.far.as_ref().map(|f| f.1.clone()) };
         let ask = Ask { id: id.clone(), from: from.id.clone(), run: Some(c.run.clone()).filter(|r| !r.is_empty()), step: a.step.map(|s| clip(s.trim(), 60)).filter(|s| !s.is_empty()), agent: t.agent, account: t.account.clone(), role: None, model: None, access: Access::Read, folder: t.folder.clone(),
             task, status: AskStatus::Queued, activity: String::new(), output: String::new(), session: None, to: Some(t.id.clone()), post: Some(post), branch: None, changed: String::new(), blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None };
         { let mut all = self.asks.lock().unwrap(); all.retain(|x| x.id != id); all.push_front(ask); all.truncate(KEPT); }
@@ -288,7 +304,7 @@ impl Bridge {
         let id = new_id();
         // Someone in the Discord channel gets in unread and without a limit only where the owner has said that they may give orders.
         let lead = !read && cap.is_none() && person.starts_with(crate::discord::FROM);
-        let post = Post { lead, by: format!("person:{person}"), native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: false, told: true, read_at: None, back_at: None, who: Some(name.into()) };
+        let post = Post { lead, steer: None, by: format!("person:{person}"), native: t.native.clone(), title: t.title.clone(), got: Got::No, waits: false, told: true, read_at: None, back_at: None, who: Some(name.into()) };
         let ask = Ask { id: id.clone(), from: t.account.clone(), run: None, step: None, agent: t.agent, account: t.account.clone(), role: None, model: None, access: Access::Read, folder: t.folder.clone(),
             task: clip(text.trim(), 4000), status: AskStatus::Queued, activity: String::new(), output: String::new(), session: None, to: Some(t.id.clone()), post: Some(post), branch: None, changed: String::new(), blocked: vec![], usage: None, peak_mb: None, started_at: now(), ended_at: None };
         { let mut all = self.asks.lock().unwrap(); all.push_front(ask); all.truncate(KEPT); }
@@ -316,7 +332,7 @@ impl Bridge {
             let r = if let Some((peer, name)) = &t.far {
                 self.afar(&id, peer, name, &t.id, &t.title, Some(text), &stop).await
             } else if t.out {
-                let after = t.late || self.holds(&native);
+                let after = self.after(&id, t.late, &native);
                 let at = outside::end_of(&account, &native, &t.folder);
                 match self.give(&id, &account, &native, &text, after, |s| self.doing(&id, s), &stop).await {
                     Err(e) => Err(e),
@@ -327,7 +343,7 @@ impl Bridge {
                 }
             } else {
                 match self.hosts() {
-                    Some(h) => h.letter(&t.id, &text, t.cap, !t.late && !self.holds(&t.id), |s| self.doing(&id, s), || self.arrived(&id, Got::Yes), &stop).await,
+                    Some(h) => h.letter(&t.id, &text, t.cap, || !self.after(&id, t.late, &t.id), |s| self.doing(&id, s), || self.arrived(&id, Got::Yes), &stop).await,
                     None => Err(user("Interline is closing.")),
                 }
             };
@@ -342,6 +358,8 @@ impl Bridge {
     #[allow(clippy::too_many_arguments)]
     async fn give(self: &Arc<Self>, id: &str, a: &Account, native: &str, text: &str, after: bool, doing: impl Fn(&str), stop: &CancellationToken) -> Result<(bool, Option<tokio::sync::OwnedMutexGuard<()>>)> {
         let busy = async || self.around().await.into_iter().any(|n| n.id == native && n.state != NativeState::Idle);
+        // What was seen some seconds ago would send a "stop" to the end of a turn that has just begun.
+        let busy_now = async || { crate::sessions::once(self).await; self.sessions().into_iter().any(|n| n.id == native && n.state != NativeState::Idle) };
         let beat = async || tokio::select! { () = stop.cancelled() => false, () = tokio::time::sleep(Duration::from_millis(500)) => true };
         // Codex does not say of a hook's words whose they are.
         let framed = if text.starts_with("[Interline ") { text.to_string() } else { letters::own(id, text) };
@@ -357,11 +375,13 @@ impl Bridge {
                 let laid = crate::heed::Laid::new(native, id, &framed)?;
                 doing(tr("Waiting for that session to be free", "รอ session นั้นว่าง"));
                 let mine = tokio::select! { g = &mut turn => g, () = stop.cancelled() => { off(laid); return Err(Stopped.into()); } };
-                while busy().await { if !beat().await { off(laid); return Err(Stopped.into()); } }
+                // The sender may want it in the work after all.
+                while !self.steers(id) && (busy().await || busy_now().await) { if !beat().await { off(laid); return Err(Stopped.into()); } }
                 laid.back();
-                return Ok((outside::put(a, native, text).await?, Some(mine)));
+                let alone = !self.steers(id);
+                return Ok((outside::put(a, native, text).await?, alone.then_some(mine)));
             }
-            Agent::Codex if !after && busy().await => {
+            Agent::Codex if !after && busy_now().await => {
                 if crate::remote::steer(a, native, text).await.unwrap_or(false) { return Ok((true, None)); }
                 if crate::heed::installed(a) && text.len() <= crate::heed::LONGEST {
                     let (laid, since) = (crate::heed::Laid::new(native, id, &framed)?, tokio::time::Instant::now());
@@ -381,13 +401,18 @@ impl Bridge {
     /// The person chooses how a session takes what comes while it works. What Codex has in its own queue by now goes into the work too, if it can.
     pub async fn hold(self: &Arc<Self>, id: &str, on: bool) {
         self.repin(|m| m.hold(id, on));
-        if !on { self.pull(id).await; }
+        if !on { self.pull(id, None).await; }
     }
-    async fn pull(self: &Arc<Self>, id: &str) {
+    fn steers(&self, id: &str) -> bool { self.message(id).and_then(|a| a.post?.steer) == Some(true) }
+    /// Whether a message waits for the end of the turn. What the sender says about it counts before how the session is set.
+    fn after(&self, id: &str, late: bool, to: &str) -> bool { late || self.message(id).and_then(|a| a.post?.steer).map_or_else(|| self.holds(to), |s| !s) }
+    /// With `only` it is that one message, whatever else stands in line.
+    async fn pull(self: &Arc<Self>, id: &str, only: Option<&str>) {
+        crate::sessions::once(self).await;
         let Some(n) = self.sessions().into_iter().find(|n| n.id == id && n.agent == Agent::Codex && n.state != NativeState::Idle) else { return };
         // Those of other people stay where they are.
-        let marks: Vec<String> = self.asks.lock().unwrap().iter().filter(|m| m.to.as_deref() == Some(id) && m.post.as_ref().is_some_and(|p| p.got == Got::Handed && !p.by.starts_with("person:"))).map(|m| mark(&m.id)).collect();
-        let words: Vec<String> = self.said.lock().unwrap().iter().filter(|s| s.to == id && s.media.is_empty()).map(|s| s.text.clone()).collect();
+        let marks: Vec<String> = self.asks.lock().unwrap().iter().filter(|m| m.to.as_deref() == Some(id) && only.is_none_or(|o| o == m.id) && m.post.as_ref().is_some_and(|p| p.got == Got::Handed && p.steer != Some(false) && !p.by.starts_with("person:"))).map(|m| mark(&m.id)).collect();
+        let words: Vec<String> = self.said.lock().unwrap().iter().filter(|s| only.is_none() && s.to == id && s.media.is_empty()).map(|s| s.text.clone()).collect();
         if marks.is_empty() && words.is_empty() { return; }
         let Ok(a) = accounts::full(&n.account) else { return };
         if !crate::heed::installed(&a) && !crate::remote::reaches(&a, id).await { return; }
@@ -489,6 +514,7 @@ impl Bridge {
                 }
             }
             if !wait {
+                let when = if p.steer == Some(false) { "when its turn is over" } else { "between two steps of its work, or when it is free" };
                 let line = match p.got {
                     Got::No if p.who.is_some() => (since.elapsed() > Duration::from_secs(2)).then(|| format!("Message {id} to {about} waits for the person here to allow sending it.")),
                     Got::Handed if let Some(w) = &p.who => Some(format!("Message {id} is with {w}, who may have to let it in before {about} reads it.")),
@@ -497,9 +523,9 @@ impl Bridge {
                     Got::Yes => Some(format!("Delivered to {about} as message {id}. It works on it now, and its answer stays there. It can write back to you by itself.")),
                     Got::Handed if !open => Some(format!("In line for {about} as message {id}. It is not open now. Codex gives it the message once the person opens it.")),
                     // Codex looks for new messages every few seconds.
-                    Got::Handed if since.elapsed() > Duration::from_secs(15) => Some(format!("In line for {about} as message {id}, which is busy. Its CLI holds the message and gives it over when it is free.")),
+                    Got::Handed if since.elapsed() > Duration::from_secs(15) => Some(format!("In line for {about} as message {id}, which is busy. Its CLI holds the message and gives it over when it is free{}.", unsteered(&a))),
                     Got::Unsure if since.elapsed() > Duration::from_secs(15) => Some(format!("Not sure whether {about} got message {id}. Do not send it again. Look with `messages` in a while, or ask the person to look there.")),
-                    Got::No if since.elapsed() > Duration::from_secs(2) => Some(format!("In line for {about} as message {id}, which is busy. It gets the message between two steps of its work, or when it is free.")),
+                    Got::No if since.elapsed() > Duration::from_secs(2) => Some(format!("In line for {about} as message {id}, which is busy. It gets the message {when}.")),
                     _ => None,
                 };
                 if let Some(l) = line { self.post(id, |p| p.told = true); self.keep(); return Ok(format!("{l} `messages` tells what came of it.")); }
@@ -589,7 +615,7 @@ impl Bridge {
         let Some(t) = self.target(&p.by).await.filter(|t| t.open) else { return };
         let text = letters::wrap(&new_id(), "Interline itself", None, false, false, &format!("Your message {id} to the session \"{}\" was not delivered: Interline was closed before that session was free. It began: \"{}\". Send it again if it still matters.", p.title, proc::headline(&m.task, 160)));
         let Ok(a) = accounts::get(&t.account) else { return };
-        let sent = if t.out { outside::put(&a, t.native.as_deref().unwrap_or_default(), &text).await.is_ok() } else if let Some(h) = self.hosts() { tokio::spawn(async move { let _ = h.letter(&t.id, &text, None, false, |_| {}, || {}, &CancellationToken::new()).await; }); true } else { false };
+        let sent = if t.out { outside::put(&a, t.native.as_deref().unwrap_or_default(), &text).await.is_ok() } else if let Some(h) = self.hosts() { tokio::spawn(async move { let _ = h.letter(&t.id, &text, None, || false, |_| {}, || {}, &CancellationToken::new()).await; }); true } else { false };
         if sent { self.post(id, |p| p.told = true); self.keep(); }
     }
 }
