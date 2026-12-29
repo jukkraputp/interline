@@ -41,13 +41,16 @@ pub struct Person { pub id: String, pub name: String, /** Added one by one, and 
 pub struct Member { pub id: String, pub name: String, #[serde(default)] pub addr: Option<Value> }
 /// `admin` keeps the list of members. `rights` is what sharing with the team starts from: the owner of a session decides what it is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Team { pub id: String, pub name: String, pub admin: String, pub members: Vec<Member>, #[serde(default)] pub rights: Rights }
+pub struct Team { pub id: String, pub name: String, pub admin: String, pub members: Vec<Member>, #[serde(default)] pub rights: Rights, /** Those who were asked to join and have yet to answer. Only the one who runs the team has them. */ #[serde(default, skip_serializing_if = "BTreeSet::is_empty")] pub asked: BTreeSet<String> }
+/// Someone who is known here wants this one in their team. `people` is how many are in it now.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Offer { pub id: String, pub name: String, #[serde(default)] pub people: usize }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Invite { pub secret: String, #[serde(default)] pub team: Option<String>, pub until: u64 }
 /// Someone used an invitation and waits to be let in.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Knock { pub id: String, pub name: String, #[serde(default)] pub team: Option<String>, pub at: u64, #[serde(default)] pub addr: Option<Value> }
-/// An invitation of someone else that was used here. A team comes in only by one of these.
+/// An invitation of someone else that was used here, or an offer that was accepted. A team comes in only by one of these.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Joining { pub peer: String, #[serde(default)] pub team: Option<String>, #[serde(default)] pub team_name: Option<String> }
 
@@ -99,7 +102,7 @@ pub struct Note { pub id: String, pub from: String, pub name: String, /** The CL
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Shown { pub id: String, pub title: String, pub agent: Agent, pub state: String, pub see: See, pub write: bool, pub auto: bool }
 #[derive(Debug, Clone, Default, Serialize)]
-pub struct Peer { pub online: bool, /** Why there is nothing to see, when that is known. */ pub why: String, pub sessions: Vec<Shown>, pub mine: Vec<Note> }
+pub struct Peer { pub online: bool, /** Why there is nothing to see, when that is known. */ pub why: String, pub sessions: Vec<Shown>, pub mine: Vec<Note>, pub offers: Vec<Offer> }
 
 /// A message of an agent here to a session of someone else, for the person to let out.
 #[derive(Debug, Clone, Serialize)]
@@ -153,9 +156,9 @@ impl People {
         let peers = self.peers.lock().unwrap().clone();
         let all: Vec<Value> = b.peers(me.as_deref().unwrap_or_default()).into_iter().map(|id| {
             let (p, joining) = (peers.get(&id).cloned().unwrap_or_default(), b.joining.iter().find(|j| j.peer == id));
-            json!({ "id": id, "name": b.name_of(&id).unwrap_or_default(), "friend": b.people.iter().any(|x| x.id == id && x.friend), "joining": joining.map(|j| j.team_name.clone().unwrap_or_default()), "online": p.online, "why": p.why, "sessions": p.sessions, "mine": p.mine })
+            json!({ "id": id, "name": b.name_of(&id).unwrap_or_default(), "friend": b.people.iter().any(|x| x.id == id && x.friend), "joining": joining.map(|j| j.team_name.clone().unwrap_or_default()), "online": p.online, "why": p.why, "sessions": p.sessions, "mine": p.mine, "offers": p.offers })
         }).collect();
-        let teams: Vec<Value> = b.teams.iter().map(|t| json!({ "id": t.id, "name": t.name, "admin": t.admin, "mine": Some(&t.admin) == me.as_ref(), "rights": t.rights, "members": t.members.iter().map(|m| json!({ "id": m.id, "name": m.name })).collect::<Vec<_>>() })).collect();
+        let teams: Vec<Value> = b.teams.iter().map(|t| json!({ "id": t.id, "name": t.name, "admin": t.admin, "mine": Some(&t.admin) == me.as_ref(), "rights": t.rights, "asked": t.asked, "members": t.members.iter().map(|m| json!({ "id": m.id, "name": m.name })).collect::<Vec<_>>() })).collect();
         json!({ "on": b.on, "ready": self.net.ready(), "error": self.net.error(), "id": me, "name": b.name, "people": all, "teams": teams, "knocks": b.knocks.iter().map(|k| json!({ "id": k.id, "name": k.name, "team": k.team, "at": k.at })).collect::<Vec<_>>(), "shares": b.shares, "agents": b.agents, "outbox": self.out.lock().unwrap().iter().map(|(o, _)| o.clone()).collect::<Vec<_>>(), "inbox": self.notes.lock().unwrap().iter().filter(|n| n.stage == Stage::Waits).cloned().collect::<Vec<_>>() })
     }
     /// The sessions that have a message for the person to let in or out, each with what to say of it.
@@ -249,7 +252,7 @@ impl People {
             let k = b.knocks.remove(i);
             if !yes { return Ok(()); }
             let mut named = false;
-            if let Some(t) = k.team.as_ref().and_then(|t| b.teams.iter_mut().find(|x| x.id == *t)) { t.members.retain(|m| m.id != k.id); t.members.push(Member { id: k.id.clone(), name: k.name.clone(), addr: k.addr.clone() }); named = true; }
+            if let Some(t) = k.team.as_ref().and_then(|t| b.teams.iter_mut().find(|x| x.id == *t)) { t.asked.remove(&k.id); t.members.retain(|m| m.id != k.id); t.members.push(Member { id: k.id.clone(), name: k.name.clone(), addr: k.addr.clone() }); named = true; }
             match b.people.iter_mut().find(|p| p.id == k.id) {
                 Some(p) => { p.friend |= !named; p.addr = k.addr; }
                 None => b.people.push(Person { id: k.id, name: k.name, friend: !named, at: now(), addr: k.addr }),
@@ -270,7 +273,7 @@ impl People {
             if b.teams.iter().any(|t| t.admin != me && (t.admin == id || t.members.iter().any(|m| m.id == id))) && !b.people.iter().any(|p| p.id == id && p.friend) { return Err(user(tr("You know this person through a team of someone else. Leave the team to lose the line to them", "คุณรู้จักคนนี้ผ่านทีมของคนอื่น ออกจากทีมเพื่อเลิกติดต่อ"))); }
             b.agents.remove(id);
             b.people.retain(|p| p.id != id); b.joining.retain(|j| j.peer != id); b.knocks.retain(|k| k.id != id);
-            for t in b.teams.iter_mut().filter(|t| t.admin == me) { t.members.retain(|m| m.id != id); }
+            for t in b.teams.iter_mut().filter(|t| t.admin == me) { t.members.retain(|m| m.id != id); t.asked.remove(id); }
             for g in b.shares.values_mut() { g.retain(|g| g.to.strip_prefix("p:") != Some(id)); }
             Ok(())
         })?;
@@ -287,7 +290,7 @@ impl People {
         if name.is_empty() { return Err(user(tr("Write a name", "ใส่ชื่อ"))); }
         self.edit(|b| {
             let mine = Member { id: me.clone(), name: b.name.clone(), addr: None };
-            let Some(id) = id else { let id = new_id(); b.teams.push(Team { id: id.clone(), name, admin: me, members: vec![mine], rights }); return Ok(id) };
+            let Some(id) = id else { let id = new_id(); b.teams.push(Team { id: id.clone(), name, admin: me, members: vec![mine], rights, asked: BTreeSet::new() }); return Ok(id) };
             let t = b.teams.iter_mut().find(|t| t.id == id && t.admin == me).ok_or_else(|| user(tr("Only the one who made a team can change it", "แก้ทีมได้เฉพาะคนที่สร้างทีม")))?;
             (t.name, t.rights) = (name, rights);
             Ok(id.into())
@@ -309,8 +312,50 @@ impl People {
             let t = b.teams.iter_mut().find(|t| t.id == team && t.admin == me).ok_or_else(|| user(tr("Only the one who made a team can change it", "แก้ทีมได้เฉพาะคนที่สร้างทีม")))?;
             if id == me { return Err(user(tr("End the team instead of leaving it", "ถ้าจะออก ให้ยุบทีมแทน"))); }
             t.members.retain(|m| m.id != id);
+            t.asked.remove(id);
             Ok(())
         })
+    }
+    /// Asks someone who is known here already to join a team. They are in it once they say yes, since the others in it then get to know them.
+    pub fn ask_in(self: &Arc<Self>, team: &str, id: &str) -> Result<()> {
+        let me = self.net.id().unwrap_or_default();
+        self.edit(|b| {
+            if !b.knows(id) { return Err(user(tr("This person is not known here. Invite them first", "ยังไม่รู้จักคนนี้ เชิญเขาก่อน"))); }
+            let t = b.teams.iter_mut().find(|t| t.id == team && t.admin == me).ok_or_else(|| user(tr("Only the one who made a team can change it", "แก้ทีมได้เฉพาะคนที่สร้างทีม")))?;
+            if !t.members.iter().any(|m| m.id == id) { t.asked.insert(id.into()); }
+            Ok(())
+        })
+    }
+    /// The teams run from here that someone was asked to join.
+    fn offers_to(b: &Book, me: &str, peer: &str) -> Vec<Offer> { b.teams.iter().filter(|t| t.admin == me && t.asked.contains(peer)).map(|t| Offer { id: t.id.clone(), name: t.name.clone(), people: t.members.len() }).collect() }
+    /// What someone who was asked says to it. Without having been asked, nobody gets in.
+    pub(super) fn answered(self: &Arc<Self>, peer: &str, team: &str, yes: bool) -> Result<()> {
+        let me = self.net.id().unwrap_or_default();
+        self.edit(|b| {
+            let (name, addr) = (b.name_of(peer).unwrap_or_default(), b.addr_of(peer));
+            let t = b.teams.iter_mut().find(|t| t.id == team && t.admin == me && t.asked.contains(peer)).ok_or_else(|| user("not asked"))?;
+            t.asked.remove(peer);
+            if yes { t.members.retain(|m| m.id != peer); t.members.push(Member { id: peer.into(), name, addr }); }
+            Ok(())
+        })
+    }
+    /// Says yes or no to an offer of someone else.
+    pub async fn take_offer(self: &Arc<Self>, peer: &str, team: &str, yes: bool) -> Result<()> {
+        let gone = || user(tr("This offer is gone", "คำชวนนี้ไม่อยู่แล้ว"));
+        let o = self.peers.lock().unwrap().get(peer).and_then(|p| p.offers.iter().find(|o| o.id == team).cloned()).ok_or_else(gone)?;
+        let settled = |b: &mut Book| { b.joining.retain(|j| j.peer != peer || j.team.as_deref() != Some(team)); };
+        // Noted first, since the team may come in before the answer to this does.
+        self.edit(|b| { settled(b); if yes { b.joining.push(Joining { peer: peer.into(), team: Some(o.id), team_name: Some(o.name) }); } Ok(()) })?;
+        let taken = self.enter(peer, team, yes).await;
+        // Without an answer the yes may have arrived, so it still counts here.
+        if matches!(taken, Ok(false)) { self.edit(|b| { settled(b); Ok(()) })?; }
+        if !taken? { return Err(gone()); }
+        // It goes from the list with their next word. Taken off here, the same offer made anew right after would never be seen.
+        for _ in 0..25 {
+            if !self.peers.lock().unwrap().get(peer).is_some_and(|p| p.offers.iter().any(|o| o.id == team)) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        Ok(())
     }
     pub fn share(self: &Arc<Self>, session: &str, mut with: Vec<Grant>) -> Result<()> {
         self.edit(|b| {
@@ -474,7 +519,7 @@ mod tests {
     use super::*;
     fn member(id: &str) -> Member { Member { id: id.into(), name: id.into(), addr: None } }
     fn book() -> Book {
-        Book { people: vec![Person { id: "ann".into(), name: "Ann".into(), friend: true, at: 0, addr: None }], teams: vec![Team { id: "t1".into(), name: "T".into(), admin: "me".into(), members: vec![member("me"), member("bob"), member("ann")], rights: Rights::default() }, Team { id: "t2".into(), name: "U".into(), admin: "bob".into(), members: vec![member("me"), member("bob")], rights: Rights::default() }], ..Book::default() }
+        Book { people: vec![Person { id: "ann".into(), name: "Ann".into(), friend: true, at: 0, addr: None }], teams: vec![Team { id: "t1".into(), name: "T".into(), admin: "me".into(), members: vec![member("me"), member("bob"), member("ann")], rights: Rights::default(), asked: BTreeSet::new() }, Team { id: "t2".into(), name: "U".into(), admin: "bob".into(), members: vec![member("me"), member("bob")], rights: Rights::default(), asked: BTreeSet::new() }], ..Book::default() }
     }
     fn grant(to: &str, rights: Rights, known: &[&str]) -> Grant { Grant { to: to.into(), rights, known: known.iter().map(|s| (*s).into()).collect() } }
     #[test]

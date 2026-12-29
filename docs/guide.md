@@ -320,6 +320,8 @@ You can show single sessions to other people who use Interline, and let them wri
 | One that goes in by itself may | Ask first (default), plan only, or whatever mode the session is in |
 | Lasts | No end, an hour, a day or a week |
 
+To put someone you know already in a team, open the team under Settings, People and press **Ask to join** next to their name. They see it on their page once they are online, and are in the team when they say yes, since everyone in it then sees their name and IP address. Until then you can take it back. Both of you need Interline 0.48 or later. Someone new gets a code for the team instead. Only whoever made the team can do either.
+
 A team has rights to start from, which whoever made it sets. They are filled in when you share a session with that team, and then it is yours to change. Later changes to the team do not touch what is shared already, and someone who joins later never gets in without you, even where others do. A setting for one person counts before those of their teams. With two teams, the stricter one decides what gets in.
 
 Your agents see those sessions too: tell one to write to Ann's session about the login page, and it finds it with `sessions` and writes to it with `ask`. You are asked before the message leaves this computer, each time or only the first time for that person, and Ann decides on her side as she does for any message. The answer comes back to your agent. When a turn was begun by another person's message, the agent sees and writes to no more of your sessions than that person may.

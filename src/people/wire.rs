@@ -1,5 +1,5 @@
 //! The line between two computers. It is encrypted from end to end, and each side is known by its key: the id of a person is that key.
-use super::{Book, Knock, Member, Note, Peer, People, Rights, Shown, Team, tidy};
+use super::{Offer, Book, Knock, Member, Note, Peer, People, Rights, Shown, Team, tidy};
 use crate::bridge::now;
 use crate::error::user;
 use crate::lang::tr;
@@ -45,10 +45,10 @@ fn place(v: &Value) -> Result<EndpointAddr> { serde_json::from_value(v.clone()).
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", tag = "ask")]
-enum Ask { Join { secret: String, name: String, addr: Value }, News { addr: Value, seen: String }, Read { session: String, seen: String }, Say { session: String, id: String, text: String, /** The name of the CLI, when an agent wrote it and not the person. */ #[serde(default, skip_serializing_if = "Option::is_none")] agent: Option<String> } }
+enum Ask { Join { secret: String, name: String, addr: Value }, News { addr: Value, seen: String }, Read { session: String, seen: String }, Say { session: String, id: String, text: String, /** The name of the CLI, when an agent wrote it and not the person. */ #[serde(default, skip_serializing_if = "Option::is_none")] agent: Option<String> }, /** The answer to an offer of a team. */ Enter { team: String, yes: bool } }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", tag = "is")]
-enum Reply { News { seen: String, sessions: Vec<Shown>, mine: Vec<Note>, teams: Vec<Team> }, Talk { seen: String, items: Vec<Item>, words: String }, Same, Done, /** `wait` when the other person has yet to decide. */ No { why: String, #[serde(default)] wait: bool } }
+enum Reply { News { seen: String, sessions: Vec<Shown>, mine: Vec<Note>, teams: Vec<Team>, /** Older ones do not send it. */ #[serde(default)] offers: Vec<Offer> }, Talk { seen: String, items: Vec<Item>, words: String }, Same, Done, /** `wait` when the other person has yet to decide. */ No { why: String, #[serde(default)] wait: bool } }
 
 struct Up { end: Endpoint, stop: CancellationToken, /** One for each person there is a line to. */ lines: BTreeMap<String, CancellationToken> }
 #[derive(Default)]
@@ -168,11 +168,12 @@ impl People {
         let mut seen = String::new();
         loop {
             match call(&c, &Ask::News { addr: serde_json::to_value(end.addr())?, seen: seen.clone() }).await? {
-                Reply::News { seen: s, sessions, mine, teams } => {
+                Reply::News { seen: s, sessions, mine, teams, offers } => {
                     (seen, *pause) = (s, 2);
                     self.heard_teams(peer, teams)?;
                     let sessions = sessions.into_iter().take(200).map(|mut s| { s.title = tidy(&s.title); s }).collect();
-                    { let mut all = self.peers.lock().unwrap(); *all.entry(peer.into()).or_default() = Peer { online: true, why: String::new(), sessions, mine }; }
+                    let offers = { let b = self.book(); offers.into_iter().filter(|o| o.id.len() <= 64 && !b.teams.iter().any(|t| t.id == o.id)).take(20).map(|o| Offer { name: tidy(&o.name), ..o }).collect() };
+                    { let mut all = self.peers.lock().unwrap(); *all.entry(peer.into()).or_default() = Peer { online: true, why: String::new(), sessions, mine, offers }; }
                     self.push();
                 }
                 Reply::Same => {}
@@ -229,10 +230,12 @@ impl People {
                     let b = self.book();
                     if !b.knows(peer) { return no("unknown"); }
                     let me = self.net.id().unwrap_or_default();
-                    let teams: Vec<Team> = b.teams.into_iter().filter(|t| t.admin == me && t.members.iter().any(|m| m.id == peer)).collect();
-                    let all = (self.shown_to(peer), self.mine(peer), teams);
+                    let offers = People::offers_to(&b, &me, peer);
+                    // Who else was asked is nobody's business.
+                    let teams: Vec<Team> = b.teams.into_iter().filter(|t| t.admin == me && t.members.iter().any(|m| m.id == peer)).map(|t| Team { asked: Default::default(), ..t }).collect();
+                    let all = (self.shown_to(peer), self.mine(peer), teams, offers);
                     let now = mark(&all);
-                    if now != seen { let (sessions, mine, teams) = all; return Reply::News { seen: now, sessions, mine, teams }; }
+                    if now != seen { let (sessions, mine, teams, offers) = all; return Reply::News { seen: now, sessions, mine, teams, offers }; }
                     if since.elapsed() > HOLD { return Reply::Same; }
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
@@ -245,6 +248,7 @@ impl People {
                 if since.elapsed() > HOLD { return Reply::Same; }
                 tokio::time::sleep(beat).await;
             },
+            Ask::Enter { team, yes } => match self.answered(peer, &team, yes) { Ok(()) => Reply::Done, Err(_) => no("not asked") },
             Ask::Say { session, id, text, agent } => match self.take_in(peer, &id, &session, &text, agent.as_deref()) { Ok(()) => Reply::Done, Err(e) => no(&format!("{e:#}")) },
         }
     }
@@ -276,6 +280,14 @@ impl People {
             _ => Err(user(tr("The message did not get through. Send it again", "ส่งไม่ถึง ลองส่งอีกครั้ง"))),
         }
     }
+    /// Tells the one who runs a team yes or no. False when they do not ask any more.
+    pub(super) async fn enter(&self, peer: &str, team: &str, yes: bool) -> Result<bool> {
+        match call(&self.net.line(peer)?, &Ask::Enter { team: team.into(), yes }).await {
+            Ok(Reply::Done) => Ok(true),
+            Ok(_) => Ok(false),
+            Err(_) => Err(user(tr("The other computer did not answer. Try again", "อีกเครื่องไม่ตอบ ลองอีกครั้ง"))),
+        }
+    }
     /// Tries again at once, instead of after a while.
     pub fn retry(&self) { self.net.again.notify_waiters(); }
     pub async fn close(&self) { if let Some(u) = self.net.take() { u.stop.cancel(); let _ = tokio::time::timeout(Duration::from_secs(1), u.end.close()).await; } }
@@ -292,6 +304,7 @@ fn heard(b: &mut Book, peer: &str, me: &str, teams: Vec<Team>) {
         t.name = tidy(&t.name); t.members.truncate(200);
         t.members = t.members.into_iter().map(|m| Member { name: tidy(&m.name), ..m }).collect();
         t.rights = Rights { until: None, ..t.rights };
+        t.asked.clear();
         match b.teams.iter_mut().find(|x| x.id == t.id) { Some(x) => *x = t, None => b.teams.push(t) }
     }
 }
@@ -307,7 +320,7 @@ mod tests {
     #[test]
     fn a_team_comes_only_from_the_one_who_runs_it_and_by_an_invitation_used_here() {
         let m = |id: &str| Member { id: id.into(), name: id.into(), addr: None };
-        let team = |id: &str, admin: &str, who: &[&str]| Team { id: id.into(), name: id.into(), admin: admin.into(), members: who.iter().map(|w| m(w)).collect(), rights: Rights::default() };
+        let team = |id: &str, admin: &str, who: &[&str]| Team { id: id.into(), name: id.into(), admin: admin.into(), members: who.iter().map(|w| m(w)).collect(), rights: Rights::default(), asked: Default::default() };
         let mut b = Book::default();
         heard(&mut b, "bob", "me", vec![team("t", "bob", &["bob", "me"])]); assert!(b.teams.is_empty(), "nobody is put in a team unasked");
         b.joining.push(super::super::Joining { peer: "bob".into(), team: Some("t".into()), team_name: None });
