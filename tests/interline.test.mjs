@@ -2470,3 +2470,53 @@ it('shows what goes on beside the conversation, stops one thing at a time, and s
   await eventually(async () => (await job(two, 'tick')).state === 'stopped', 'it is stopped');
   await api('DELETE', `talks/${two}`, {});
 });
+
+it('sessions in the cloud: Codex runs its turns there and reaches the others, and Claude Code takes messages and answers through this computer', async () => {
+  if (process.platform === 'win32') return;
+  const dir = mkdtempSync(join(base, 'cloud-')), log = join(dir, 'log'), bin = (name, body) => { const f = join(dir, name); writeFileSync(f, `#!/bin/bash\n${body}`, { mode: 0o755 }); return f; };
+  // There is no cloud here. The commands for it are written down, and Codex then does the turn on this computer.
+  const codex = bin('codex', `if [[ " $* " == *" --cloud "* ]]; then echo "codex $*" >> ${log}; a=(); skip=; for x in "$@"; do if [ -n "$skip" ]; then skip=; elif [ "$x" = --env ]; then skip=1; elif [ "$x" != --cloud ]; then a+=("$x"); fi; done; exec ${CODEX} "\${a[@]}"; fi\nexec ${CODEX} "$@"`);
+  const S = 'session_01HJKLMNOPQRSTUVWXYZ', claude = bin('claude', `if [[ " $* " == *" --cloud "* ]]; then if [ "$1" = -p ]; then echo "claude $*" >> ${log}; x=$(cat); echo "$x" >> ${log}; if [[ "$x" == *LOST* ]]; then echo '{"ok":false,"session_id":"x","error":"This session is archived"}'; exit 1; fi; echo '{"ok":true,"session_id":"x","url":"y"}'; exit; fi; echo "began $*" >> ${log}; printf 'Trust this folder? (y/n) '; read -r y; printf 'Created\\r\\nView: https://claude.ai/code/${S}?from=cli\\r\\nWorking'; sleep 60; fi\nexec ${CLAUDE} "$@"`);
+  const own = { INTERLINE_HOME: join(dir, 'home'), INTERLINE_CLAUDE_BIN: claude, INTERLINE_CODEX_BIN: codex }; let [p, at] = await start(own);
+  const talk = async (id) => (await api('GET', 'state', null, at)).talks.find((t) => t.id === id), idle = (id) => eventually(async () => { const t = await talk(id); return t.state === 'idle' && t; }, 'idle'), words = async (id) => (await api('GET', `talks/${id}`, null, at)).items, did = () => readFileSync(log, 'utf8');
+  const cloud = (id, tool, input = '') => new Promise((ok) => { const c = spawn(BIN, ['cloud', id, tool], { env: { ...env, ...own }, stdio: ['pipe', 'pipe', 'pipe'] }); let out = ''; c.stdout.on('data', (d) => (out += d)); c.stderr.on('data', (d) => (out += d)); c.on('exit', (code) => ok({ code, out })); c.stdin.end(input); });
+  try {
+    await api('PUT', 'settings', { ...(await api('GET', 'state', null, at)).settings, skipSuggestions: true }, at);
+    const begin = (more) => api('POST', 'talks', { agent: 'codex', folder: repo, text: 'HELLO there', cloud: '', ...more }, at);
+    await assert.rejects(begin({ files: ['/x'] }), /./); await assert.rejects(begin({ link: 'nothing' }), /ลิงก์/); await assert.rejects(begin({ agent: 'claude', folder: '' }), /folder/);
+    // Codex: a turn there is a turn here, with its steps, and the next one goes on in the same thread.
+    models.brain = (c) => (c.after ? { text: 'made it' } : /HELLO/.test(c.prompt) ? { call: ['exec_command', { cmd: 'echo from-there' }] } : { text: 'second answer' });
+    const { id } = await begin({ cloud: 'env_1' }); let t = await idle(id); assert.equal(t.error, null); assert.match(t.native, /^[0-9a-f-]{36}$/); assert.match(did(), /codex exec --cloud --json --skip-git-repo-check --env env_1 -\n/);
+    let all = await words(id); assert.deepEqual(all.map((i) => i.kind), ['user', 'step', 'text']); assert.match(all[1].text, /echo from-there/); assert.match(all[1].output, /from-there/); assert.equal(all[2].text, 'made it'); assert.equal(all[0].text, 'HELLO there', 'the note is not shown'); assert.match(models.calls[0].prompt, /```interline/);
+    await api('POST', `talks/${id}/send`, { text: 'and now' }, at); t = await idle(id); assert.equal((await words(id)).at(-1).text, 'second answer'); assert.match(did(), new RegExp(`codex exec resume --cloud --json --skip-git-repo-check ${t.native} -\n`)); assert.equal(models.calls.at(-1).prompt.split('```interline').length, 1, 'told once');
+    await assert.rejects(api('POST', `talks/${id}/terminal`, {}, at), /cloud/);
+    // It reaches the others at the end of an answer, and hears what came of it.
+    await api('PUT', 'accounts/claude', { billing: 'api' }, at); await api('PUT', 'accounts/claude/bridge', { on: true }, at);
+    models.brain = () => ({ text: 'hi from here' }); const here = (await api('POST', 'talks', { agent: 'claude', folder: repo, text: 'LOCAL', mode: 'auto' }, at)).id; await idle(here);
+    models.brain = (c) => { const p = c.prompt; return /the result of what you asked for/.test(p) ? { text: `RELAY ${/ask:\n([\s\S]*)/.exec(p)?.[1].slice(0, 400)}` } : /PING/.test(p) && c.cli === 'claude' ? { text: 'PONG' } : { text: `I ask it.\n\n\`\`\`interline\n${JSON.stringify({ tool: 'ask', session: here, task: 'PING' })}\n\`\`\`` }; };
+    await api('POST', `talks/${id}/send`, { text: 'ask the other' }, at); await idle(id); all = await words(id); assert.deepEqual(all.slice(-3).map((i) => [i.kind, i.state]), [['text', all.at(-3).state], ['step', 'done'], ['text', all.at(-1).state]]); assert.equal(all.at(-3).text, 'I ask it.'); assert.match(all.at(-1).text, /^RELAY [\s\S]*PONG/);
+    // Work on this computer is not to be had that way.
+    models.brain = (c) => (/the result of/.test(c.prompt) ? { text: `RELAY ${c.prompt.slice(-300)}` } : { text: `\`\`\`interline\n${JSON.stringify({ tool: 'ask', task: 'rm', access: 'write' })}\n\`\`\`` }); const asks = (await api('GET', 'state', null, at)).asks.length;
+    await api('POST', `talks/${id}/send`, { text: 'help' }, at); await idle(id); assert.match((await words(id)).at(-1).text, /only write to a session that is open/); assert.equal((await api('GET', 'state', null, at)).asks.length, asks);
+    // One that keeps on asking is stopped after a while.
+    models.brain = () => ({ text: '```interline\n{"tool":"sessions"}\n```' }); await api('POST', `talks/${id}/send`, { text: 'on and on' }, at); await idle(id); assert.match((await words(id)).at(-1).text, /8 ครั้ง/);
+    // A failure is said, and Stop ends it here.
+    let free; models.brain = async () => { await new Promise((ok) => { free = ok; }); return { text: 'late' }; }; await api('POST', `talks/${id}/send`, { text: 'long' }, at); await eventually(() => free, 'at work'); await api('POST', `talks/${id}/stop`, {}, at); t = await idle(id); assert.equal(t.error, null); assert.match((await words(id)).at(-1).text, /หยุดแล้ว/); free();
+
+    // Claude Code: begun in a terminal behind the page, where the person answers what it asks.
+    await api('PUT', 'accounts/claude', { billing: 'subscription' }, at); models.brain = () => ({ text: 'ok' });
+    const far = (await begin({ agent: 'claude', text: 'BUILD it' })).id, errand = async () => (await api('GET', 'state', null, at)).errands.find((e) => e.talk === far); const e = await eventually(async () => { const x = await errand(); return /Trust/.test(x?.screen ?? '') && x; }, 'it asks');
+    assert.equal((await talk(far)).state, 'working'); await api('POST', `errands/${e.id}`, { text: 'y\r' }, at); t = await eventually(async () => { const x = await talk(far); return x.native && x; }, 'it has begun'); assert.equal(t.native, S); assert.equal(t.state, 'idle'); assert.match(did(), /began --cloud BUILD it/); assert.ok(did().includes(`'cloud' '${far}' answer`)); await eventually(async () => (await errand())?.state === 'done', 'the terminal is closed');
+    await assert.rejects(begin({ agent: 'claude', text: '', link: `https://claude.ai/code/${S}` }), /มีอยู่ในรายการแล้ว/);
+    // A message goes there, and nobody waits for an answer that does not come by itself.
+    await api('POST', `talks/${far}/send`, { text: 'MORE words' }, at); t = await idle(far); assert.equal(t.error, null); assert.equal(t.needs, null); assert.match(did(), new RegExp(`claude -p --cloud ${S} --output-format json\nMORE words\n`));
+    const c = client('claude', own); await c.send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } }); const r = await c.tool('ask', { task: 'STATUS please', folder: repo, session: far }); assert.equal(r.bad, false, r.text); assert.match(r.text, /Delivered to [\s\S]*runs in the cloud/); assert.match(did(), /message from Claude/); const lost = await c.tool('ask', { task: 'LOST too', folder: repo, session: far }); assert.equal(lost.bad, true, lost.text); assert.match(lost.text, /archived/); c.close();
+    await api('POST', `talks/${far}/send`, { text: 'LOST words' }, at); t = await idle(far); assert.match(t.error, /archived/); assert.equal(t.needs, 'error');
+    // It answers, looks around and writes to others by a command on this computer.
+    assert.equal((await cloud(far, 'answer', 'ALL DONE\n')).code, 0); t = await talk(far); assert.equal(t.needs, 'look'); assert.equal(t.cloud.linked, true); assert.equal((await words(far)).at(-1).text, 'ALL DONE');
+    assert.ok((await cloud(far, 'sessions')).out.includes(here)); models.brain = () => ({ text: 'heard' }); const sent = await cloud(far, 'ask', JSON.stringify({ session: here, task: 'over to you' })); assert.equal(sent.code, 0, sent.out); assert.match(sent.out, /Delivered to/); await eventually(() => models.calls.some((x) => /over to you/.test(x.prompt) && x.prompt.includes(far)), 'it arrives'); await idle(here);
+    const no = await cloud(far, 'ask', JSON.stringify({ task: 'rm' })); assert.notEqual(no.code, 0); assert.match(no.out, /only write to a session that is open/); assert.notEqual((await cloud(id, 'answer', 'x')).code, 0, 'not for one of Codex'); assert.notEqual((await cloud('nope', 'sessions')).code, 0);
+    // It is all there after Interline was closed, and gone when the session is taken off.
+    await quit(p); [p, at] = await start(own); assert.equal((await words(far)).at(-1).text, 'ALL DONE'); assert.equal((await words(id))[0].text, 'HELLO there'); await api('DELETE', `talks/${far}`, {}, at); assert.ok(!existsSync(join(own.INTERLINE_HOME, 'cloud', `${far}.json`)));
+  } finally { await quit(p); }
+});

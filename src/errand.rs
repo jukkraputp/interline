@@ -32,6 +32,8 @@ pub enum What {
     Connector { account: String, name: String },
     /// The questions Claude Code asks before its first remote in a folder.
     Remote { #[serde(rename(serialize = "key_of"))] key: String },
+    /// Claude Code begins a session in the cloud only in a terminal, where it may ask something first.
+    Cloud { talk: String },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -61,6 +63,7 @@ impl Errands {
     pub fn new(bridge: Arc<Bridge>, remotes: Arc<Remotes>) -> Arc<Errands> { Arc::new(Errands { bridge, remotes, all: Mutex::default() }) }
     pub fn list(&self) -> Vec<Errand> { self.all.lock().unwrap().values().map(|l| l.errand.clone()).collect() }
 
+    fn hosts(&self) -> Result<Arc<crate::host::Hosts>> { self.bridge.hosts().ok_or_else(|| user(tr("Interline is closing", "Interline กำลังปิด"))) }
     fn plan(&self, what: &What) -> Result<Plan> {
         let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
         Ok(match what {
@@ -70,6 +73,7 @@ impl Errands {
                 let r = self.remotes.list().into_iter().find(|r| r.key == *key).ok_or_else(|| user(tr("This remote was not found", "ไม่พบรีโมตนี้")))?.remote;
                 Plan { account: accounts::get_for(&r.account, Agent::Claude)?, cwd: r.path.as_deref().unwrap_or(".").into(), args: remote::claude_args(&r), terminal: true, key: false }
             }
+            What::Cloud { talk } => { let (t, words) = self.hosts()?.first_words(talk)?; Plan { account: accounts::get_for(&t.account, Agent::Claude)?, cwd: t.folder.into(), args: vec!["--cloud".into(), words], terminal: true, key: false } }
         })
     }
     pub fn start(self: &Arc<Self>, what: What) -> Result<Errand> {
@@ -81,7 +85,7 @@ impl Errands {
         let stop = CancellationToken::new();
         // Only where a terminal can be had behind the page.
         if !cfg!(unix) && plan.terminal {
-            let line = accounts::own_command(&match &what { What::Login { account } => vec!["login", account], What::Connector { account, name } => vec!["connect", account, name], What::Remote { .. } => vec!["remote", &plan.account.id, plan.cwd.to_str().unwrap_or(".")] });
+            let line = accounts::own_command(&match &what { What::Login { account } => vec!["login", account], What::Connector { account, name } => vec!["connect", account, name], What::Remote { .. } => vec!["remote", &plan.account.id, plan.cwd.to_str().unwrap_or(".")], What::Cloud { talk } => vec!["begin", talk] });
             accounts::open_terminal(&line)?;
             let errand = Errand { id: crate::bridge::new_id(), what, state: State::Away, screen: line, url: None, key: false };
             self.all.lock().unwrap().insert(errand.id.clone(), Live { errand: errand.clone(), say, stop });
@@ -114,6 +118,7 @@ impl Errands {
     fn change(&self, id: &str, f: impl FnOnce(&mut Errand)) { if let Some(l) = self.all.lock().unwrap().get_mut(id) { f(&mut l.errand); } self.tell(); }
 
     async fn see_through(self: Arc<Self>, id: String, mut run: Cli, plan: Plan, mut said: mpsc::UnboundedReceiver<String>, stop: CancellationToken) {
+        let cloud = match self.all.lock().unwrap().get(&id).map(|l| &l.errand.what) { Some(What::Cloud { talk }) => Some(talk.clone()), _ => None };
         let first = matches!(self.all.lock().unwrap().get(&id).map(|l| &l.errand.what), Some(What::Remote { .. }));
         let mut screen = vt100::Parser::new(40, WIDE, 0);
         let (mut raw, mut secrets, mut answered) = (String::new(), Vec::<String>::new(), false);
@@ -121,7 +126,7 @@ impl Errands {
         tokio::pin!(over);
         let ok = loop {
             tokio::select! {
-                () = stop.cancelled() => { run.out.close(); proc::stop(&mut run.child).await; return; }
+                () = stop.cancelled() => { run.out.close(); proc::stop(&mut run.child).await; if let Some(t) = &cloud && let Ok(h) = self.hosts() { h.not_begun(t, tr("Starting it was cancelled. If it had begun already, paste its link here", "ยกเลิกการเริ่มแล้ว ถ้ามันเริ่มไปแล้ว วางลิงก์ของมันที่นี่")); } return; }
                 () = &mut over => { run.out.close(); proc::stop(&mut run.child).await; break false; }
                 Some(text) = said.recv() => {
                     answered = true;
@@ -136,13 +141,21 @@ impl Errands {
                         let url = link(&raw);
                         self.change(&id, |e| { e.screen = shown; if url.is_some() { e.url = url; } });
                         // Up and running, so the questions are over. The remote itself is opened anew, and watched, elsewhere.
+                        // It has begun. What it goes on to show here is only a view of it, and closing that leaves it at work.
+                        if let Some(t) = &cloud && let Some(at) = raw.find("claude.ai/code/") && raw[at..].contains(char::is_whitespace) && crate::host::cloud::id_in(Agent::Claude, &raw[at..]).is_some() {
+                            let done = self.hosts().and_then(|h| h.connect(t, &raw[at..]));
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                            run.out.close(); proc::stop(&mut run.child).await;
+                            break done.is_ok();
+                        }
                         if first && answered && remote::find_url(&raw).is_some() && !asks(&screen.screen().contents()) { run.out.close(); proc::stop_gently(&mut run.child).await; break true; }
                     }
-                    None => break run.child.wait().await.is_ok_and(|s| s.success()),
+                    None => { let ok = run.child.wait().await.is_ok_and(|s| s.success()); break ok && cloud.is_none(); }
                 }
             }
         };
         self.change(&id, |e| e.state = if ok { State::Done } else { State::Failed });
+        if !ok && let Some(t) = &cloud && let Ok(h) = self.hosts() { h.not_begun(t, tr("Claude Code did not start it in the cloud", "Claude Code ยังไม่ได้เริ่มมันบน cloud")); }
         if !ok { return; }
         let what = self.all.lock().unwrap().get(&id).map(|l| l.errand.what.clone());
         match what {

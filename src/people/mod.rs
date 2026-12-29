@@ -328,14 +328,14 @@ impl People {
     /// The shares of a session go by the id it had when it was shared, here or in its own CLI.
     fn rights_to(&self, b: &Book, peer: &str, t: &Face) -> Option<Rights> { let at = now(); b.rights(peer, &t.id, at).or_else(|| b.rights(peer, t.native.as_deref()?, at)) }
     fn faces(&self) -> Vec<Face> {
-        let talks = self.hosts.list().into_iter().map(|t| Face { id: t.id, native: t.native, title: t.title, agent: t.agent, state: match t.state { TalkState::Working => "working", TalkState::Waiting => "waiting", TalkState::Idle => "idle" }, hosted: true });
+        let talks = self.hosts.list().into_iter().map(|t| Face { id: t.id, native: t.native, title: t.title, agent: t.agent, state: match t.state { TalkState::Working => "working", TalkState::Waiting => "waiting", TalkState::Idle => "idle" }, hosted: true, holds: t.cloud.is_none() });
         let own: Vec<Face> = talks.collect();
-        let more: Vec<Face> = self.bridge.sessions().into_iter().filter(|n| !own.iter().any(|f| f.native.as_ref() == Some(&n.id))).map(|n| Face { title: n.name.clone().or(n.asked.clone()).unwrap_or_default(), agent: n.agent, state: match n.state { NativeState::Working => "working", NativeState::Waiting => "waiting", _ => "idle" }, native: Some(n.id.clone()), id: n.id, hosted: false }).collect();
+        let more: Vec<Face> = self.bridge.sessions().into_iter().filter(|n| !own.iter().any(|f| f.native.as_ref() == Some(&n.id))).map(|n| Face { title: n.name.clone().or(n.asked.clone()).unwrap_or_default(), agent: n.agent, state: match n.state { NativeState::Working => "working", NativeState::Waiting => "waiting", _ => "idle" }, native: Some(n.id.clone()), id: n.id, hosted: false, holds: false }).collect();
         own.into_iter().chain(more).collect()
     }
     fn shown_to(&self, peer: &str) -> Vec<Shown> {
         let b = self.book();
-        self.faces().into_iter().filter_map(|f| { let r = self.rights_to(&b, peer, &f)?; Some(Shown { id: f.id, title: clip(&veil(&f.title), 120), agent: f.agent, state: f.state.into(), see: r.see, write: r.write, auto: r.write && r.receive == Receive::Auto && f.hosted }) }).take(200).collect()
+        self.faces().into_iter().filter_map(|f| { let r = self.rights_to(&b, peer, &f)?; Some(Shown { id: f.id, title: clip(&veil(&f.title), 120), agent: f.agent, state: f.state.into(), see: r.see, write: r.write, auto: r.write && r.receive == Receive::Auto && f.holds }) }).take(200).collect()
     }
     /// The conversation as far as someone may read it. None when they may not.
     async fn read_for(&self, peer: &str, session: &str) -> Option<((Vec<Item>, String), std::time::Duration)> {
@@ -368,7 +368,7 @@ impl People {
             if r.per_hour > 0 && mine().filter(|n| n.session == session && n.at + 3_600_000 > now()).count() >= r.per_hour as usize { return Err(user(format!("The owner takes {} messages an hour for that session.", r.per_hour))); }
         }
         // Only a session that runs here can be held back in what it does with a message.
-        let auto = r.receive == Receive::Auto && (f.hosted || r.guard == Guard::Own);
+        let auto = r.receive == Receive::Auto && (f.holds || r.guard == Guard::Own);
         self.write_notes(|n| n.push(Note { id: id.into(), from: peer.into(), name: b.name_of(peer).unwrap_or_default(), agent: agent.map(|a| clip(&tidy(a), 20)).filter(|a| !a.is_empty()), session: session.into(), text: text.into(), at: now(), stage: Stage::Waits, auto, ask: None, answer: String::new(), doing: String::new() }));
         if auto { self.pass(id, match r.guard { Guard::Own => None, Guard::Ask => Some(Mode::Ask), Guard::Plan => Some(Mode::Plan) }); }
         Ok(())
@@ -386,7 +386,7 @@ impl People {
         }
         // Only a session that runs here can be held back in what it does with a message. Whose words count like the owner's needs no holding back.
         let full = auto == Some(true);
-        let (id, auto) = (new_id(), full || auto.is_some() && f.hosted);
+        let (id, auto) = (new_id(), full || auto.is_some() && f.holds);
         self.write_notes(|n| n.push(Note { id: id.clone(), from: from.into(), name: name.into(), agent: None, session: session.into(), text: text.into(), at: now(), stage: Stage::Waits, auto, ask: None, answer: String::new(), doing: String::new() }));
         if auto { self.pass(&id, (!full).then_some(Mode::Ask)); }
         Ok((id, !auto))
@@ -433,7 +433,7 @@ impl People {
     }
 }
 /// What there is to know of a session from outside.
-struct Face { id: String, native: Option<String>, title: String, agent: Agent, state: &'static str, /** It runs in Interline, which can hold it back. */ hosted: bool }
+struct Face { id: String, native: Option<String>, title: String, agent: Agent, state: &'static str, /** It is on Interline's page. */ hosted: bool, /** Interline can hold it back in what it does, which it cannot where it does not run here. */ holds: bool }
 
 /// One line of a conversation as someone else gets it.
 fn cover(mut i: Item, see: See) -> Item {

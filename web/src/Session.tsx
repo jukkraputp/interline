@@ -16,6 +16,7 @@ import { api, useApp, useTalk, usePlace } from './api.ts';
 import { NEEDS, clock, standing } from './turn.ts';
 import { keepDraft, useDraft } from './draft.ts';
 import { back, level, newLine, outgoing, shown as points, space, toggle, type Edit } from './list.ts';
+import { CloudBar } from './Cloud.tsx';
 import { Folded, Folder, Place, Shots, picture, type Found } from './Files.tsx';
 import { AttachButton, Tray, pasted, realName, useAttached, type Attached } from './Attach.tsx';
 import { Arrives, useLater } from './Arrives.tsx';
@@ -115,7 +116,7 @@ function Elsewhere({ talk, busy, onTerminal }: { talk: Talk; busy: boolean; onTe
   const [going, setGoing] = useState(false);
   const a = state.accounts.find((x) => x.id === talk.account), app = appOf(talk.agent), apart = !!a?.dir, key = !!a?.local || (talk.agent === 'claude' && a?.billing === 'api');
   const go = (close: () => void, run: () => Promise<unknown>) => { close(); setGoing(true); void run().catch(fail).finally(() => setGoing(false)); };
-  if (!talk.native || talk.forkFrom) return null;
+  if (!talk.native || talk.forkFrom || talk.cloud) return null;
   return (
     <Popover label={tr('Continue elsewhere', 'เปิดต่อที่อื่น')} title={tr('Continue elsewhere', 'เปิดต่อที่อื่น')} end button={<><ExternalLink aria-hidden="true" /><span className="button-text">{going ? tr('Opening', 'กำลังเปิด') : tr('Continue in', 'เปิดต่อใน')}</span></>}>{(close) => <>
       {busy && <p className="muted">{tr('Wait until it is done, or stop it, before you move it', 'รอให้ทำเสร็จหรือหยุดก่อน จึงย้ายได้')}</p>}
@@ -355,7 +356,7 @@ function Branch({ item, ask, me }: { item: Item; ask: Ask | undefined; me: Agent
 function Dock({ talk }: { talk: Talk }) {
   const { state, fail, toast } = useApp(), goesOn = talk.goOn ?? state.settings.goOn;
   const goOn = (on: boolean) => api('PUT', `talks/${talk.id}/go-on`, { on }).catch(fail);
-  const [text, setText] = useDraft(talk.id), files = useAttached(talk.id), later = useLater(talk.id) && talk.agent !== 'agy';
+  const [text, setText] = useDraft(talk.id), files = useAttached(talk.id), later = (useLater(talk.id) || !!talk.cloud) && talk.agent !== 'agy';
   const p = talk.pending[0], busy = talk.state !== 'idle';
   const answer = (more: object) => api('POST', `talks/${talk.id}/answer`, { id: p!.id, ...more }).catch(fail);
   const think = (effort: string | null) => api('PUT', `talks/${talk.id}/effort`, { effort });
@@ -378,22 +379,23 @@ function Dock({ talk }: { talk: Talk }) {
     <Incoming ids={[talk.id, talk.native]} /><Outgoing ids={[talk.id, talk.native]} />
     {p && <Decide key={p.id} p={p} talk={talk} more={talk.pending.length - 1} answer={answer} />}
     <Queue talk={talk} busy={busy} back={(t) => { if (!text.trim()) setText(t); }} />
-    <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
+    {talk.cloud && <CloudBar talk={talk} />}
+    {!(talk.cloud && talk.agent === 'claude' && !talk.native) && <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
       <Tray a={files} />
       <Words onLater={() => send(true)} files={files} up agent={talk.agent} account={talk.account} folder={talk.folder} guess={!busy && !p ? talk.suggestion : null} value={text} onChange={setText} onSend={() => send()} label={tr('Message to the session', 'ข้อความถึง session')} placeholder={p ? (p.kind === 'plan' ? tr('Say what to change in the plan', 'บอกว่าอยากให้ปรับแผนตรงไหน') : p.kind === 'question' ? tr('Or do not answer, and say something else', 'หรือไม่ตอบ แล้วบอกอย่างอื่นแทน') : tr('Say no, and what to do instead', 'ไม่อนุญาต และบอกว่าให้ทำอะไรแทน')) : busy ? whileBusy(later) : talk.forkFrom ? tr('Say how to go on from this conversation', 'บอกว่าจะให้ทำอะไรต่อจากบทสนทนานี้') : tr('Reply', 'สั่งต่อ')} />
       <div className="row">
         <div className="row tools">
-        <AttachButton a={files} />
-        <ModePick value={talk.mode} onPick={(mode) => { void api('PUT', `talks/${talk.id}/mode`, { mode }).catch(fail); }} />
-        <ModelPick up account={talk.account} value={talk.model} using={talk.using} effort={talk.effort} usingEffort={talk.usingEffort} onPick={(m, e) => { if (m) void api('PUT', `talks/${talk.id}/model`, { model: m }).then(() => (e === talk.effort ? undefined : think(e))).catch(fail); }} onEffort={(e) => void think(e).catch(fail)} />
-        {talk.agent !== 'agy' && <Arrives id={talk.id} agent={talk.agent} account={talk.account} />}
+        {!talk.cloud && <AttachButton a={files} />}
+        {!talk.cloud && <ModePick value={talk.mode} onPick={(mode) => { void api('PUT', `talks/${talk.id}/mode`, { mode }).catch(fail); }} />}
+        {!(talk.cloud && talk.agent === 'claude') && <ModelPick up account={talk.account} value={talk.model} using={talk.using} effort={talk.effort} usingEffort={talk.usingEffort} onPick={(m, e) => { if (m) void api('PUT', `talks/${talk.id}/model`, { model: m }).then(() => (e === talk.effort ? undefined : think(e))).catch(fail); }} onEffort={(e) => void think(e).catch(fail)} />}
+        {talk.agent !== 'agy' && !talk.cloud && <Arrives id={talk.id} agent={talk.agent} account={talk.account} />}
         <AccountPick up about={{ id: talk.id, text: talk.about, recent: talk.recent, write: (text) => { void api('PUT', `talks/${talk.id}/about`, { text }).catch(fail); } }} agent={talk.agent} own={talk.account} helpers={talk.helpers} onHelpers={(helpers) => { void api('PUT', `talks/${talk.id}/helpers`, { helpers }).catch(fail); }} />
         </div>
         {busy && <Action run={stop}><Square aria-hidden="true" />{tr('Stop ', 'หยุด ')}<kbd>Esc</kbd></Action>}
         {busy && (!!text.trim() || files.any) && <button type="button" className="quiet send" disabled={files.busy} aria-label={later ? tr('Steer', 'แทรกเลย') : tr('Queue', 'ต่อคิว')} title={later ? tr(`Put it into the work at once (${LATER})`, `แทรกเข้างานที่ทำอยู่ทันที (${LATER})`) : tr(`Queue it for after this turn (${LATER})`, `ต่อคิวไว้หลังรอบนี้ (${LATER})`)} onClick={() => send(true)}>{later ? <CornerDownRight aria-hidden="true" /> : <ListPlus aria-hidden="true" />}</button>}
         <button className="primary send" disabled={(!text.trim() && !files.any) || files.busy} aria-label={tr('Send', 'ส่ง')} title={!busy ? undefined : later ? tr('Waits for the end of this turn (Enter)', 'ต่อคิวไว้หลังรอบนี้ (Enter)') : tr('Goes into the work at once (Enter)', 'แทรกเข้างานที่ทำอยู่ทันที (Enter)')}><ArrowUp aria-hidden="true" /></button>
       </div>
-    </form>
+    </form>}
   </>;
 }
 /** What the person wrote for after this turn, the next one first. It goes by itself, unless the work was stopped or broke. */

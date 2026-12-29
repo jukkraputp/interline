@@ -11,6 +11,7 @@ import type { Row } from './Shell.tsx';
 import { Board } from './Board.tsx';
 import { useDraft } from './draft.ts';
 import { AttachButton, Tray, useAttached } from './Attach.tsx';
+import { CloudHint, HERE, type There, WherePick } from './Cloud.tsx';
 import { LimitWarning } from './Limits.tsx';
 import { outgoing } from './list.ts';
 import { tr } from './tr.ts';
@@ -46,6 +47,7 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
   const [mode, setMode] = useState<Mode>(was.how ?? 'auto');
   const [models, setModels] = useState<Last['models']>(was.models ?? {});
   const [efforts, setEfforts] = useState<Last['efforts']>(was.efforts ?? {});
+  const [place, setPlace] = useState<There>(HERE), cloud = place.on, joins = cloud && !!place.link.trim();
   const [account, setAccount] = useState(parent?.account ?? '');
   const [chosen, setHelpers] = useState<string[] | null | undefined>(parent ? parent.helpers : undefined);
   // Work in a folder goes on with the accounts it used there last, until others are picked.
@@ -58,15 +60,15 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
   const s = used && statuses[used.id], out = s && !s.loggedIn;
   const go = async () => {
     if (files.busy) { toast(tr('Wait for the attachments first', 'รอไฟล์แนบเสร็จก่อน')); return; }
-    if ((!text.trim() && !files.any) || busy) return;
+    if ((!text.trim() && !files.any && !joins) || busy) return;
     setBusy(true);
     if (!parent) try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, how: mode, models, efforts, accounts: { ...was.accounts, ...(used ? { [agent]: used.id } : {}) } })); } catch { /* the choice is only a convenience */ }
-    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder: folder === NONE ? '' : folder, text: outgoing(text), files: files.paths(), mode, model, effort, helpers, parent: parent?.id ?? null }), to = grantsTo(state.people, shared); if (to.length) await api('PUT', `shares/${r.id}`, { with: to }).catch(fail); if (shared.includes(CHANNEL)) await api('PUT', `discord/threads/${r.id}`, {}).catch(fail); setText(''); files.take(); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
+    try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder: folder === NONE ? '' : folder, text: outgoing(text), files: files.paths(), mode, model, effort, helpers, parent: parent?.id ?? null, ...(cloud ? { cloud: place.env, link: place.link } : {}) }), to = grantsTo(state.people, shared); if (to.length) await api('PUT', `shares/${r.id}`, { with: to }).catch(fail); if (shared.includes(CHANNEL)) await api('PUT', `discord/threads/${r.id}`, {}).catch(fail); setText(''); files.take(); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
   };
   const writing = !!text.trim() || files.any;
   useEffect(() => onWriting?.(writing), [writing]);
   const bare = (['claude', 'codex'] as Agent[]).filter((g) => { const all = state.accounts.filter((a) => a.agent === g && statuses[a.id]); return all.length > 0 && !all.some((a) => statuses[a.id]!.bridge); });
-  const hints = <>
+  const hints = cloud ? <CloudHint agent={agent} /> : <>
       {mode === 'auto' && used?.local && <p className="hint">{tr('This account uses a local model, so the check in Auto is that same model and may be worse at stopping risky steps. If you are not sure, use Edit freely or Ask first', 'บัญชีนี้ใช้โมเดลในเครื่อง ตัวตรวจของ Auto จึงเป็นโมเดลเดียวกันด้วย และอาจกันสิ่งที่เสี่ยงได้ไม่ดีเท่า ถ้าไม่แน่ใจให้ใช้แก้ไฟล์ได้เลยหรือถามก่อน')}</p>}
       {mode === 'auto' && !used?.local && <p className="hint">{tr('Auto goes on by itself without asking. ', 'Auto ทำต่อเองโดยไม่ถาม ')}{agent === 'agy' ? tr('AGY decides what is safe, and can also read and write outside the folder', 'AGY ตัดสินเองว่าอะไรปลอดภัย และอ่านเขียนนอกโฟลเดอร์ได้ด้วย') : <>{tr('A check by ', 'และให้ตัวตรวจของ ')}{cliName(agent)}{tr(' stops risky steps, but it can be wrong', ' กันสิ่งที่เสี่ยง ตัวตรวจพลาดได้')}</>}{folder !== NONE && tr('. Use it where git can take you back', ' ใช้กับโปรเจกต์ที่ย้อนกลับด้วย git ได้')}</p>}
       {folder === NONE && <p className="hint">{tr('This session gets an empty folder of its own in ~/.interline/no-folder. It is deleted when you close the session, unless there are files in it', 'session นี้ได้โฟลเดอร์ว่างของตัวเองใน ~/.interline/no-folder ปิด session แล้วโฟลเดอร์ที่ยังว่างจะถูกลบ ถ้ามีไฟล์จะเก็บไว้')}</p>}
@@ -78,6 +80,7 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
       <form className="composer" onSubmit={(e) => { e.preventDefault(); void go(); }}>
         <div className="row where">
           <Picker up={!!docked} folder={folder} onPick={(f) => { setFolder(f); if (state.habits[f]) { setAccount(''); setHelpers(undefined); } }} />
+          <WherePick up={!!docked} agent={agent} value={place} onPick={(p) => { setPlace(p); if (p.on && agent === 'agy') { setAgent('claude'); setAccount(''); } }} />
           <AccountPick up={!!docked} agent={agent} own={used?.id} helpers={helpers} onOwn={setAccount} onHelpers={setHelpers} note={habit && !account && chosen === undefined && habit.accounts[agent] === used?.id ? tr('As in this folder last time', 'ตามที่ใช้กับโฟลเดอร์นี้ครั้งก่อน') : ''} />
           <ShareFirst up={!!docked} to={shared} onPick={setShared} />
         </div>
@@ -85,15 +88,15 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
         <Words files={files} up={!!docked} agent={agent} account={used?.id} folder={folder === NONE ? '' : folder} value={text} onChange={setText} onSend={() => void go()} rows={docked ? 1 : 3} label={tr('What to do', 'งานที่จะให้ทำ')} placeholder={tr(`What should ${cliName(agent)} do`, `ให้ ${cliName(agent)} ทำอะไร`)} />
         <div className="row">
           <div className="row tools">
-          <AttachButton a={files} />
-          <span className="pair" role="radiogroup" aria-label={tr('Which CLI', 'ใช้อะไร')}>{(['claude', 'codex', ...(state.accounts.some((a) => a.agent === 'agy') ? ['agy'] : [])] as Agent[]).map((a) => <label key={a}><input type="radio" name="agent" checked={agent === a} onChange={() => { setAgent(a); setAccount(''); }} /><i className={`bead c-${a}`} />{cliName(a)}</label>)}</span>
-          <ModelPick up={!!docked} key={used?.id} account={used?.id} value={model} effort={effort} onPick={(m, e) => { setModels({ ...models, [agent]: m }); setEfforts({ ...efforts, [agent]: e }); }} onEffort={(e) => setEfforts({ ...efforts, [agent]: e })} />
-          <ModePick value={mode} onPick={setMode} />
+          {!cloud && <AttachButton a={files} />}
+          <span className="pair" role="radiogroup" aria-label={tr('Which CLI', 'ใช้อะไร')}>{(['claude', 'codex', ...(!cloud && state.accounts.some((a) => a.agent === 'agy') ? ['agy'] : [])] as Agent[]).map((a) => <label key={a}><input type="radio" name="agent" checked={agent === a} onChange={() => { setAgent(a); setAccount(''); }} /><i className={`bead c-${a}`} />{cliName(a)}</label>)}</span>
+          {!(cloud && agent === 'claude') && <ModelPick up={!!docked} key={used?.id} account={used?.id} value={model} effort={effort} onPick={(m, e) => { setModels({ ...models, [agent]: m }); setEfforts({ ...efforts, [agent]: e }); }} onEffort={(e) => setEfforts({ ...efforts, [agent]: e })} />}
+          {!cloud && <ModePick value={mode} onPick={setMode} />}
           </div>
-          <button className="primary send" disabled={(!text.trim() && !files.any) || files.busy || busy} aria-label={tr('Start session', 'เริ่ม session')}><ArrowUp aria-hidden="true" /></button>
+          <button className="primary send" disabled={(!text.trim() && !files.any && !joins) || files.busy || busy} aria-label={tr('Start session', 'เริ่ม session')}><ArrowUp aria-hidden="true" /></button>
         </div>
       </form>
-      {!docked ? hints : writing && (mode === 'auto' || folder === NONE) && <div className="hints">{hints}</div>}
+      {!docked ? hints : writing && (cloud || mode === 'auto' || folder === NONE) && <div className="hints">{hints}</div>}
       {used && <LimitWarning id={used.id} model={model} />}
       {out && <p className="queued"><span>{used.label} {used.local && s.problem ? tr(`does not work yet: ${s.problem}`, `ยังใช้ไม่ได้ ${s.problem}`) : s.installed ? tr('does not work yet, because it is not signed in', 'ยังใช้ไม่ได้ เพราะยังไม่ได้ล็อกอิน') : tr(`does not work yet, because ${cliName(agent)} was not found on this computer`, `ยังใช้ไม่ได้ เพราะไม่พบ ${cliName(agent)} ในเครื่อง`)}</span><a className="button" href="#/accounts">{tr('Go to accounts', 'ไปที่บัญชี')}</a></p>}
       {bare.length > 0 && !out && <p className="queued"><span>{bare.map(cliName).join(tr(' and ', ' กับ '))}{tr(': no bridge yet, so no help from the other side', ' ยังไม่ติดสะพาน จึงเรียกอีกฝั่งมาช่วยไม่ได้')}</span><a className="button" href="#/accounts">{tr('Install the bridge', 'ไปติดสะพาน')}</a></p>}

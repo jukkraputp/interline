@@ -105,6 +105,8 @@ async fn start() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["guard"] => { guard::run(); Ok(ExitCode::SUCCESS) }
+        ["begin", id] => Ok(if host::cloud::begin(id).await? { ExitCode::SUCCESS } else { ExitCode::FAILURE }),
+        ["cloud", id, tool] => { println!("{}", host::cloud::command(id, tool).await?); Ok(ExitCode::SUCCESS) }
         ["mcp", from] => { mcp::serve(from.into()).await?; Ok(ExitCode::SUCCESS) }
         ["autostart", "on"] => { println!("{}", service::on(port)?); Ok(ExitCode::SUCCESS) }
         ["autostart", "off"] => { println!("{}", service::off()?); Ok(ExitCode::SUCCESS) }

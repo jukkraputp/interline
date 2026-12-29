@@ -4,7 +4,7 @@ import { api, useApp } from './api.ts';
 import { Action, Field } from './bits.tsx';
 import { tr } from './tr.ts';
 
-const same = (e: Errand, w: What) => e.what === w.what && (w.what === 'remote' ? e.key_of === w.key : e.account === w.account && (w.what !== 'connector' || e.name === w.name));
+const same = (e: Errand, w: What) => e.what === w.what && (w.what === 'remote' ? e.key_of === w.key : w.what === 'cloud' ? e.talk === w.talk : e.account === w.account && (w.what !== 'connector' || e.name === w.name));
 export const startErrand = (w: What) => api<Errand>('POST', 'errands', w);
 const YES_NO = /\((y\/n)\)|\[y\/n\]/i;
 
@@ -27,17 +27,17 @@ export function ErrandBox({ what, claude, onDone, terminal }: { what: What; clau
   );
   if (e.state === 'failed') return (
     <div className="stuck" role="alert">
-      <p><b>{what.what === 'remote' ? tr('The remote could not open', 'ยังเปิดรีโมตไม่ได้') : tr('Sign-in failed', 'ล็อกอินไม่สำเร็จ')}</b>{tr('. The CLI says', ' CLI ตอบว่า')}</p>{screen}
-      <div className="row"><Action className="primary" run={() => startErrand(what).catch(fail)}>{tr('Try again', 'ลองใหม่')}</Action><Action run={end}>{tr('Close', 'ปิด')}</Action><Action className="quiet" run={() => terminal().then((r) => setCommand(r.command), fail)}>{tr('Do it in Terminal instead', 'ทำใน Terminal แทน')}</Action></div>
+      <p><b>{what.what === 'cloud' ? tr('It did not start in the cloud', 'ยังเริ่มบน cloud ไม่ได้') : what.what === 'remote' ? tr('The remote could not open', 'ยังเปิดรีโมตไม่ได้') : tr('Sign-in failed', 'ล็อกอินไม่สำเร็จ')}</b>{tr('. The CLI says', ' CLI ตอบว่า')}</p>{screen}
+      <div className="row"><Action className="primary" run={() => startErrand(what).catch(fail)}>{tr('Try again', 'ลองใหม่')}</Action><Action run={end}>{tr('Close', 'ปิด')}</Action>{what.what !== 'cloud' && <Action className="quiet" run={() => terminal().then((r) => setCommand(r.command), fail)}>{tr('Do it in Terminal instead', 'ทำใน Terminal แทน')}</Action>}</div>
       {command && <p className="hint">{tr('If no window appeared, run this command yourself: ', 'ถ้าไม่มีหน้าต่างขึ้นมา รันคำสั่งนี้เอง ')}<code>{command}</code></p>}
     </div>
   );
-  if (what.what === 'remote') return (
+  if (what.what === 'remote' || what.what === 'cloud') return (
     <div className="stuck">
-      <p><b>{tr('Claude Code asks before it opens a remote for the first time', 'Claude Code ถามก่อนเปิดรีโมตครั้งแรก')}</b>{tr('. Read it and answer for yourself. Your answer goes straight to Claude Code', ' อ่านแล้วตอบเอง คำตอบส่งให้ Claude Code โดยตรง')}</p>{screen}
+      <p>{what.what === 'cloud' ? <><b>{tr('Claude Code is starting it in the cloud', 'Claude Code กำลังเริ่มบน cloud')}</b>{tr('. If it asks something, answer it below', ' ถ้ามันถามอะไร ตอบได้ด้านล่าง')}</> : <><b>{tr('Claude Code asks before it opens a remote for the first time', 'Claude Code ถามก่อนเปิดรีโมตครั้งแรก')}</b>{tr('. Read it and answer for yourself. Your answer goes straight to Claude Code', ' อ่านแล้วตอบเอง คำตอบส่งให้ Claude Code โดยตรง')}</>}</p>{screen}
       {YES_NO.test(last) ? <div className="row"><Action className="primary" run={() => say('y\r')}>{tr('Yes', 'ใช่')}</Action><Action run={() => say('n\r')}>{tr('No', 'ไม่')}</Action><Action className="quiet" run={end}>{tr('Cancel', 'ยกเลิก')}</Action></div> : <>
         <form className="row bottom" onSubmit={(x) => { x.preventDefault(); void say(`${text}\r`); }}><Field label={tr('Answer', 'คำตอบ')}><input value={text} onChange={(x) => setText(x.target.value)} autoComplete="off" /></Field><button className="primary">{tr('Send', 'ส่ง')}</button><button type="button" aria-label={tr('Up', 'เลื่อนขึ้น')} onClick={() => say('\u001b[A')}>↑</button><button type="button" aria-label={tr('Down', 'เลื่อนลง')} onClick={() => say('\u001b[B')}>↓</button></form>
-        <div className="row">{sent && <Action run={() => api('POST', `errands/${e.id}/answered`, {}).catch(fail)}>{tr('All answered, open the remote', 'ตอบครบแล้ว เปิดรีโมต')}</Action>}<Action className="quiet" run={end}>{tr('Cancel', 'ยกเลิก')}</Action></div>
+        <div className="row">{sent && what.what === 'remote' && <Action run={() => api('POST', `errands/${e.id}/answered`, {}).catch(fail)}>{tr('All answered, open the remote', 'ตอบครบแล้ว เปิดรีโมต')}</Action>}<Action className="quiet" run={end}>{tr('Cancel', 'ยกเลิก')}</Action></div>
       </>}
     </div>
   );

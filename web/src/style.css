@@ -258,7 +258,7 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .picks { display: grid; gap: 4px; } .picks legend { font-weight: 500; margin-bottom: 8px; padding: 0; }
 .picks label { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 12px; align-items: start; background: var(--card); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 12px; cursor: pointer; } .picks label:hover, .picks label:has(:checked) { border-color: var(--act); }
 .picks label input { margin-top: 5px; } .picks small { display: block; }
-.outside { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; background: var(--card); border: 1px solid var(--rule); border-radius: 16px; padding: 12px 12px 12px 16px; } .outside p { flex: 1 1 18rem; font-size: .9375rem; }
+.outside { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; background: var(--card); border: 1px solid var(--rule); border-radius: 16px; padding: 12px 12px 12px 16px; } .outside p { flex: 1 1 18rem; font-size: .9375rem; } .outside p small { display: block; margin-top: 4px; } .outside.cloud, .dock > :is(.stuck, .queued):has(+ :is(form, .composer)) { margin-bottom: 8px; } .dock .queued.calm { align-items: end; } .dock .queued.calm > .field { flex: 1 1 18rem; }
 
 /* Pages */
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -421,7 +421,7 @@ section > h2 + .now, section > h2 + .empty { margin-top: 8px; } .now li > :is(.q
   .does summary, .switch { min-height: 44px; } .place > .picker > button { width: 44px; }
   /* The panel takes the width of the message box, wherever its button is. */
   .acct.pick { min-height: 44px; }
-  .composer { position: relative; } .picker { position: static; } .pop { inset-inline: 8px; width: auto; } .head .picker { position: relative; } .head .pop { inset-inline: auto 0; width: min(21rem, calc(100vw - 32px)); }
+  .composer { position: relative; } .picker { position: static; } .pop, .composer .pop:has(.accts) { inset-inline: 8px; width: auto; } .head .picker { position: relative; } .head .pop { inset-inline: auto 0; width: min(21rem, calc(100vw - 32px)); }
   .session, .first { height: calc(100dvh - 53px); } .first { padding: 12px 16px 8px; } .first > header a { display: none; } .board li:has(.row) small { display: none; } .say .row { margin-top: 4px; } .say .row :is(button, .button) { min-height: 40px; } .board .title a { -webkit-line-clamp: 1; } .say { padding: 0; } .rows > ul > li { gap: 2px; } .docked { padding-top: 8px; } .docked .where { display: flex; } .page { padding: 24px 16px 64px; } .home { padding-top: 32px; } .tabs { padding: 4px 16px 0; } .offline { margin-inline: 16px; }
   .head { padding: 8px 16px; flex-wrap: wrap; } .head .what { flex: 1 0 100%; margin: 0; } .head .status { margin-inline-end: auto; } .head .button-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .head button { width: 44px; padding: 0; } .head .name { width: fit-content; min-height: 44px; padding: 0 8px; } .head .name-field { height: 44px; } .view { padding: 24px 16px 16px; } .dock { padding: 0 8px 8px; }
 }

@@ -265,6 +265,12 @@ impl Job {
     pub fn running(&self) -> bool { self.state == JobState::Running }
 }
 
+/// How a session in the cloud is reached. `env` is the saved environment of Codex that it begins in. `told` is whether it knows how to
+/// reach the others, and `linked` whether one of Claude Code has called through this computer yet, so that its answers come back.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Cloud { pub env: String, pub told: bool, pub linked: bool }
+
 /// A session as its own CLI knows it, with the bridge or without. Never stored.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -373,6 +379,8 @@ pub struct Talk {
     #[serde(default)] pub opened_by: Option<String>,
     /// It goes by the instructions of its folder alone, and not by those for the whole computer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] pub plain: bool,
+    /// It runs on the maker's computers and not here.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub cloud: Option<Cloud>,
     /// What it went through so far, for the map on the first page.
     #[serde(default)] pub trail: crate::host::trail::Trail,
     pub created_at: u64,

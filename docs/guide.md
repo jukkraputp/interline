@@ -193,7 +193,7 @@ When a session follows a playbook it reports each step it starts, so the page kn
 
 The page also lists the other Claude Code and Codex sessions open on this computer: your latest request, the command or file it is on, and whether it works, waits for you or is idle. Claude Code's come from `claude agents --json`, Codex's from the session files its programs hold open, found with `lsof`. The details come from the end of either CLI's own session file, whose form may change with any release, in which case they are left out. Interline looks only while its page is open, and stores and sends none of it. A checkbox on the page turns it off.
 
-Not included: sessions in the cloud, ordinary chats in the Claude and ChatGPT apps, and whether Codex is waiting for your approval, which its files do not say.
+Not included: sessions in the cloud that you did not open or bring in here, ordinary chats in the Claude and ChatGPT apps, and whether Codex is waiting for your approval, which its files do not say.
 
 ## Playbooks
 
@@ -252,6 +252,21 @@ To keep several keys apart, give an account another variable name. The choice co
 Interline never writes a key or token to disk or shows one. It reads the variable from its own environment or from your login shell, keeps it in memory, and hands it to `claude`.
 
 Installing the bridge changes that CLI's settings: through `claude mcp add --scope user` for Claude, and by adding `[mcp_servers.interline]` to `config.toml` for Codex, whose earlier file is kept as `config.toml.before-interline`. The remove button undoes both.
+
+### Sessions in the cloud
+
+A session can also run at Anthropic or OpenAI, where it goes on while your computer is off. Press **This computer** over the message box, pick **Cloud**, and start as usual. To bring in one that is there already, paste its link in the same place. It needs an account that is signed in with a plan, and it counts toward that plan. Files on your computer cannot be attached.
+
+**Codex** works on the repo of an environment that you made in Codex on the web. Give its ID, or leave it empty for the one you last used in that folder. Its steps and answers show on the page like those of any session. A message that you send while it works waits for the end of the turn, and Stop ends the turn here, though what it had begun there may still go on. This needs Codex 0.175 or later.
+
+**Claude Code** works on the GitHub repo of the folder, at the branch you are on, so push first. Its CLI starts a cloud session only in a terminal, so Interline shows that terminal on the page and you answer what it asks. On Windows it opens a window instead, and you paste the link of the session afterwards. The CLI sends messages there but gives no answers back, so you read them on claude.ai/code. To have them on Interline's page too, the session needs a way to your computer: in Claude Desktop open Settings, Claude Code, turn on "Let cloud sessions use this computer", and ask the session to use a folder there. Claude asks you first. From then on it can run commands on your computer as far as its mode lets it, so read what that window says.
+
+Other sessions write to one in the cloud like to any other. One in the cloud can list them, write to them and read what came of it, but it cannot start helpers or other work here:
+
+- Codex puts what it wants at the end of its answer, and Interline does it and sends the result back. After eight in a row it waits for you.
+- Claude Code runs `interline cloud` on your computer, and so needs the connection above. Interline tells it how with your first message.
+
+A message from there is marked as one from another agent, never as yours. Interline cannot hold a cloud session back to asking first, so what others write to it always waits for you, unless you gave them the weight of your own orders.
 
 ### Pictures, videos and files
 

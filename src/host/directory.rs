@@ -47,7 +47,7 @@ impl Hosts {
         let under: Vec<(String, String)> = all.iter().filter_map(|t| Some((t.parent.clone()?, t.id.clone()))).filter(|(p, _)| all.iter().any(|t| t.id == *p)).collect();
         all.into_iter().map(|t| {
             let description = if t.about.is_empty() { self.recent(&t) } else { t.about.clone() };
-            Entry { parent: under.iter().find(|(_, c)| *c == t.id).map(|(p, _)| p.clone()), children: under.iter().filter(|(p, _)| *p == t.id).map(|(_, c)| c.clone()).collect(), you: me == Some(t.id.as_str()), description, open_in: None, takes_messages: true, agent: t.agent, state: match t.state { TalkState::Idle => "free", TalkState::Working => "working", TalkState::Waiting => "waiting for the person" }, id: t.id, title: t.title, folder: t.folder }
+            Entry { parent: under.iter().find(|(_, c)| *c == t.id).map(|(p, _)| p.clone()), children: under.iter().filter(|(p, _)| *p == t.id).map(|(_, c)| c.clone()).collect(), you: me == Some(t.id.as_str()), description, open_in: t.cloud.as_ref().map(|_| "the cloud".into()), takes_messages: true, agent: t.agent, state: match t.state { TalkState::Idle => "free", TalkState::Working => "working", TalkState::Waiting => "waiting for the person" }, id: t.id, title: t.title, folder: t.folder }
         }).collect()
     }
     /// Makes a session a part of another one, or of none. It changes nothing in what either may do.

@@ -4,6 +4,7 @@
 mod acp;
 pub mod calls;
 mod claude;
+pub mod cloud;
 mod codex;
 pub mod history;
 pub mod directory;
@@ -131,7 +132,7 @@ impl Live { fn new(talk: Talk, items: Option<VecDeque<Item>>) -> Live { Live { t
 pub struct Hosts { bridge: Arc<Bridge>, all: Mutex<HashMap<String, Live>> }
 
 #[derive(Deserialize)]
-pub struct NewTalk { /** By the instructions of its folder alone. */ #[serde(default)] pub plain: bool, pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub files: Vec<String>, #[serde(default)] pub mode: Mode, #[serde(default)] pub model: Option<String>, #[serde(default)] pub effort: Option<String>, #[serde(default)] pub helpers: Option<Vec<String>>, #[serde(default)] pub parent: Option<String> }
+pub struct NewTalk { /** On the maker's computers, and there in this saved environment of Codex. */ #[serde(default)] pub cloud: Option<String>, /** One that runs there already. */ #[serde(default)] pub link: String, /** By the instructions of its folder alone. */ #[serde(default)] pub plain: bool, pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub files: Vec<String>, #[serde(default)] pub mode: Mode, #[serde(default)] pub model: Option<String>, #[serde(default)] pub effort: Option<String>, #[serde(default)] pub helpers: Option<Vec<String>>, #[serde(default)] pub parent: Option<String> }
 
 /// Where sessions that were given no folder work, each in one of its own. The page knows it by this name.
 const NO_FOLDER: &str = "no-folder";
@@ -184,6 +185,7 @@ impl Hosts {
         Ok(())
     }
     fn recall(&self, t: &Talk) -> Vec<Item> {
+        if t.cloud.is_some() { return cloud::recall(&t.id); }
         t.fork_from.as_ref().or(t.native.as_ref()).and_then(|n| history::read(&accounts::get(&t.account).ok()?, n, &t.folder)).unwrap_or_default().into_iter()
             // Nothing runs it any more, so a step without an end never got to one. One that moved to its own app may well be at it.
             .map(|mut i| { if i.state == StepState::Running && !t.away { i.state = StepState::Failed; } i }).collect()
@@ -191,22 +193,42 @@ impl Hosts {
 
     pub async fn start(self: &Arc<Self>, n: NewTalk) -> Result<String> {
         let text = crate::files::with(&n.text, &n.files)?;
-        if text.is_empty() { return Err(user(tr("Type what you want done first", "พิมพ์สิ่งที่อยากให้ทำก่อน"))); }
+        let linked = n.cloud.is_some() && !n.link.trim().is_empty();
+        if n.cloud.is_some() && !n.files.is_empty() { return Err(user(tr("Files on this computer cannot go to a cloud session. Put them in the repo, or paste the text", "ส่งไฟล์ในเครื่องไปที่ cloud session ไม่ได้ ใส่ไว้ใน repo หรือวางเป็นข้อความแทน"))); }
+        if text.is_empty() && !linked { return Err(user(tr("Type what you want done first", "พิมพ์สิ่งที่อยากให้ทำก่อน"))); }
         // Without a folder it gets an empty one of its own, so that it starts among nobody's files.
         let place = if n.folder.is_empty() { at(NO_FOLDER).join(new_id()) } else { PathBuf::from(&n.folder) };
         if !n.folder.is_empty() && !place.is_dir() { return Err(user(say!("The folder {} was not found", "ไม่พบโฟลเดอร์ {}", n.folder))); }
         if let Some(p) = &n.parent { self.get(p).map_err(|_| user(tr("The session above this one is closed", "session หลักปิดไปแล้ว")))?; }
         let account = accounts::get_for(n.account.as_deref().unwrap_or(n.agent.id()), n.agent)?;
         accounts::ready(&account).await?;
+        if n.cloud.is_some() {
+            Hosts::fit(&account)?;
+            if linked && cloud::id_in(n.agent, &n.link).is_none() { return Err(user(tr("There is no session in this link. Copy the link of the session from the web page", "ไม่พบ session ในลิงก์นี้ คัดลอกลิงก์ของ session จากหน้าเว็บ"))); }
+            if n.agent == Agent::Claude && !linked && n.folder.is_empty() { return Err(user(tr("Pick the project folder first. The cloud session works on the repo of that folder", "เลือก folder ของโปรเจกต์ก่อน cloud session จะทำงานกับ repo ของ folder นั้น"))); }
+        }
         if n.folder.is_empty() { std::fs::create_dir_all(&place)?; }
         let folder = place.real()?;
         let helpers = n.helpers.clone();
         // What someone else asked for is named after their words, not after what is written around them.
         let theirs = letters::unwrap(&n.text).map(|(_, t)| t);
-        let id = self.add(&account, &folder.to_string_lossy(), if n.text.trim().is_empty() { tr("Attachments", "ไฟล์แนบ") } else { theirs.as_deref().unwrap_or(&n.text) }, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty()), n.effort.filter(|e| !e.trim().is_empty())), None);
+        let id = self.add(&account, &folder.to_string_lossy(), if n.text.trim().is_empty() { if linked { tr("Cloud session", "cloud session") } else { tr("Attachments", "ไฟล์แนบ") } } else { theirs.as_deref().unwrap_or(&n.text) }, n.helpers, (n.mode, n.model.filter(|m| !m.trim().is_empty()), n.effort.filter(|e| !e.trim().is_empty())), None);
         if !n.folder.is_empty() { for f in [n.folder.as_str(), &folder.to_string_lossy()] { habits::note(f, account.agent, &account.id, &helpers); } }
         if n.parent.is_some() { self.put_under(&id, n.parent)?; }
         if n.plain { self.change(&id, |t| t.plain = true); self.save(); }
+        if let Some(env) = n.cloud {
+            self.change(&id, |t| { t.cloud = Some(Cloud { env, ..Cloud::default() }); t.mode = Mode::Auto; });
+            self.save();
+            if linked {
+                if let Err(e) = self.connect(&id, &n.link) { self.close(&id); return Err(e); }
+                if text.is_empty() { return Ok(id); }
+            } else if n.agent == Agent::Claude {
+                // Its CLI begins one only in a terminal, where it may ask the person something first.
+                self.item(&id, Item::user(&text));
+                self.change(&id, |t| { t.state = TalkState::Working; t.doing = Some(tr("Starting it in the cloud", "กำลังเริ่มบน cloud").into()); });
+                return Ok(id);
+            }
+        }
         self.send(&id, text)?;
         Ok(id)
     }
@@ -220,7 +242,7 @@ impl Hosts {
     }
     fn add(&self, a: &Account, folder: &str, about: &str, helpers: Option<Vec<String>>, (mode, model, effort): (Mode, Option<String>, Option<String>), fork_from: Option<String>) -> String {
         let id = new_id();
-        let talk = Talk { plain: false, id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, queue: vec![], helped: vec![], using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, quiet: None, snag: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), trail: Default::default(), created_at: now(), last_at: now() };
+        let talk = Talk { cloud: None, plain: false, id: id.clone(), agent: a.agent, account: a.id.clone(), folder: folder.into(), title: headline(about, 100), mode, model, helpers, queue: vec![], helped: vec![], using: None, effort, using_effort: None, state: TalkState::Idle, native: None, fork_from, pending: vec![], doing: None, pid: None, quiet: None, snag: None, jobs: vec![], away: false, suggestion: None, needs: None, error: None, full: None, go_on: None, about: String::new(), recent: String::new(), parent: None, opened_by: None, naming: Some(Naming::Open), trail: Default::default(), created_at: now(), last_at: now() };
         let items = if talk.fork_from.is_some() { None } else { Some(VecDeque::new()) };
         self.bridge.push(&Push::Talk { talk: &talk });
         self.all.lock().unwrap().insert(id.clone(), Live::new(talk, items));
@@ -408,6 +430,7 @@ impl Hosts {
             // Its own folder goes with it when nothing was made there. This removes only an empty one.
             if at(NO_FOLDER).real().is_ok_and(|d| Path::new(&l.talk.folder).parent() == Some(&d)) { let _ = std::fs::remove_dir(&l.talk.folder); }
             if let Some(tx) = l.tx { let _ = tx.send(Do::Close); }
+            if l.talk.cloud.is_some() { cloud::forget(id); }
             // What stood under it moves up to where it stood.
             let below: Vec<String> = self.all.lock().unwrap().values().filter(|x| x.talk.parent.as_deref() == Some(id)).map(|x| x.talk.id.clone()).collect();
             for b in below { self.change(&b, |t| t.parent.clone_from(&l.talk.parent)); }
@@ -419,6 +442,7 @@ impl Hosts {
     /// The session and the CLI's name for it, when it can go on somewhere else now.
     fn movable(&self, id: &str) -> Result<(Talk, String)> {
         let t = self.get(id)?;
+        if t.cloud.is_some() { return Err(user(tr("This session runs in the cloud. Open it on the web instead", "session นี้รันบน cloud เปิดบนเว็บแทน"))); }
         let Some(n) = t.native.clone().filter(|_| t.fork_from.is_none()) else { return Err(user(tr("This session has not started. Type what you want done first", "session นี้ยังไม่ได้เริ่ม พิมพ์สั่งงานก่อน"))) };
         if t.state != TalkState::Idle { return Err(user(tr("Wait until it is done or press Stop, then move it", "รอให้ทำเสร็จหรือกดหยุดก่อน แล้วค่อยย้าย"))); }
         if t.jobs.iter().any(Job::running) { return Err(user(tr("There is still work in the background. Wait for it or stop it first, because moving would end it", "ยังมีงานเบื้องหลังอยู่ รอให้จบหรือหยุดก่อน เพราะมันจะหยุดเมื่อย้าย"))); }
@@ -577,7 +601,7 @@ impl Hosts {
     async fn run(self: Arc<Self>, id: String, talk: Talk, mut rx: mpsc::UnboundedReceiver<Do>) {
         let (mut talk, mut first) = (talk, None);
         let r = loop {
-            let r = self.serve(&id, &talk, &mut rx, first.take()).await;
+            let r = if talk.cloud.is_some() { self.fly(&id, &talk, &mut rx).await } else { self.serve(&id, &talk, &mut rx, first.take()).await };
             self.bridge.memory.host(&id, "", None);
             // They were children of the program that has just gone.
             self.change(&id, |t| { t.pid = None; for j in t.jobs.iter_mut().filter(|j| j.running()) { j.end(JobState::Stopped); } });

@@ -68,6 +68,7 @@ async fn answer(bridge: Arc<Bridge>, token: &str, s: TcpStream) -> Result<()> {
                 "sessions" => bridge.directory(&caller).await,
                 "accounts" => bridge.accounts(&caller).await,
                 "messages" => bridge.messages(&caller, &serde_json::from_value(k.args)?),
+                "cloud" => match bridge.hosts() { Some(h) => { let id = k.args["id"].as_str().unwrap_or_default().to_string(); h.call_from_cloud(&id, k.args["tool"].as_str().unwrap_or_default(), &k.args["args"], stop).await } None => Err(user("Interline is closing.")) },
                 "playbook" => bridge.playbook(&from, &caller, serde_json::from_value::<PlaybookArgs>(k.args)?).await,
                 _ => Err(user("There is no such tool.")),
             };
@@ -197,6 +198,8 @@ pub async fn serve(from: String) -> Result<()> {
     writer.abort(); // running calls end with this program, and Interline notices
     Ok(())
 }
+/// One call from a command that the person, or a session in the cloud, runs on this computer.
+pub async fn pass(tool: &str, args: Value) -> Result<String> { call("claude".into(), &Caller::default(), tool.into(), args, &mpsc::unbounded_channel().0, Value::Null).await }
 fn parent() -> u32 { #[cfg(unix)] { std::os::unix::process::parent_id() } #[cfg(not(unix))] { 0 } }
 /// Lets Interline know that this session is open, and again whenever Interline has been away.
 async fn stay(from: String, me: Caller) {

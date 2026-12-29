@@ -64,12 +64,13 @@ fn state(a: &Ask) -> String {
 
 impl Bridge {
     /// A session by its id, wherever it is open. Codex takes a message also for one that is closed, and reads it once it is opened.
-    pub(super) async fn target(self: &Arc<Self>, s: &str) -> Option<Target> {
+    pub(crate) async fn target(self: &Arc<Self>, s: &str) -> Option<Target> {
         let id = s.trim().rsplit('/').next().unwrap_or_default();
         if let Some(t) = self.others().and_then(|p| p.find(id)) {
             return Some(Target { id: format!("{}.{}", t.peer, t.session.id), native: None, title: t.session.title, agent: t.session.agent, account: String::new(), folder: String::new(), out: false, open: true, by: None, cap: None, far: Some((t.peer, t.name)), late: false });
         }
         if let Some(t) = self.hosts().and_then(|h| h.find(id)) {
+            if t.cloud.is_some() && t.agent == Agent::Claude { return Some(Target { open: false, ..Target::from(t) }); }
             return Some(match t.native.clone().filter(|_| t.away) { Some(n) => Target { native: Some(n), out: true, ..Target::from(t) }, None => Target::from(t) });
         }
         if let Some(n) = self.around().await.into_iter().find(|n| n.id == id) {
@@ -280,6 +281,7 @@ impl Bridge {
     pub async fn from_person(self: &Arc<Self>, to: &str, person: &str, name: &str, agent: Option<&str>, text: &str, read: bool, cap: Option<Mode>) -> Result<String> {
         let name = &agent.map_or_else(|| name.to_string(), |a| format!("{a} for {name}"));
         let t = Target { cap, late: true, ..self.target(to).await.ok_or_else(|| user("That session is closed."))? };
+        if self.hosts().and_then(|h| h.find(to)).is_some_and(|x| x.cloud.is_some()) && cap.is_some() { return Err(user("That session runs in the cloud, so it cannot be held back.")); }
         if t.out && cap.is_some() { return Err(user("That session does not run in Interline, so it cannot be held back.")); }
         let id = new_id();
         // Someone in the Discord channel gets in unread and without a limit only where the owner has said that they may give orders.
@@ -465,6 +467,7 @@ impl Bridge {
                 self.keep();
                 return match a.status {
                     AskStatus::Done if wait => Ok(format!("Answer from {about}, to message {id}:\n\n{}", a.output)),
+                    AskStatus::Done if a.output == crate::host::cloud::HANDED => Ok(format!("Delivered to {about} as message {id}. {}", a.output)),
                     AskStatus::Done => Ok(format!("Delivered to {about} as message {id}, and answered:\n\n{}", a.output)),
                     AskStatus::Stopped => Err(user(format!("The person took message {id} back, and it was not delivered."))),
                     _ => Err(user(format!("{} (message {id}, {})", a.output, if p.got == Got::Yes { "which was delivered" } else if p.got == Got::No { "which was not delivered" } else { "and it is not sure whether it was read" }))),
@@ -487,6 +490,8 @@ impl Bridge {
                 let line = match p.got {
                     Got::No if p.who.is_some() => (since.elapsed() > Duration::from_secs(2)).then(|| format!("Message {id} to {about} waits for the person here to allow sending it.")),
                     Got::Handed if let Some(w) = &p.who => Some(format!("Message {id} is with {w}, who may have to let it in before {about} reads it.")),
+                    // On its way to the cloud, which may yet fail.
+                    Got::Yes if a.to.as_deref().is_some_and(|t| self.hosts().is_some_and(|h| h.hands_over(t))) => None,
                     Got::Yes => Some(format!("Delivered to {about} as message {id}. It works on it now, and its answer stays there. It can write back to you by itself.")),
                     Got::Handed if !open => Some(format!("In line for {about} as message {id}. It is not open now. Codex gives it the message once the person opens it.")),
                     // Codex looks for new messages every few seconds.

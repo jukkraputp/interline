@@ -88,7 +88,7 @@ impl Hosts {
         let (turns, stops) = {
             let all = self.all.lock().unwrap();
             let Some(l) = all.get(id) else { return Err(user("That session has been closed in Interline.")) };
-            if l.talk.state == TalkState::Idle || l.halted || l.talk.agent == Agent::Agy || l.tx.is_none() { return Ok(None); }
+            if l.talk.state == TalkState::Idle || l.halted || l.talk.agent == Agent::Agy || l.talk.cloud.is_some() || l.tx.is_none() { return Ok(None); }
             (l.turns, l.stops)
         };
         let item = Item::user(text);
@@ -156,6 +156,7 @@ impl Hosts {
         let t = self.get(id)?;
         if self.stops(id) != b.stops { return Err(user("The person stopped that session before it was done.")); }
         if let Some(e) = &t.error { return Err(user(format!("That session could not finish: {e}"))); }
+        if self.hands_over(id) { return Ok(super::cloud::HANDED.into()); }
         Ok(clip(&said.unwrap_or_else(|| "(It ended without a word.)".into()), 45_000))
     }
 }

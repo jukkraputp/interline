@@ -149,7 +149,7 @@ export interface Model { id: string; full: string; name: string; about: string; 
 export interface Level { id: string; about: string }
 /** A session run from this page. */
 export interface Talk {
-  id: string; agent: Agent; account: string; folder: string; title: string; mode: Mode; model: string | null; using: string | null; effort: string | null; usingEffort: string | null; /** Accounts whose quota its helpers have used. */ helped: string[]; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; /** What the person wrote about it for other sessions, and what stands there without that. */ about: string; recent: string; /** The session it is a part of. */ parent: string | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
+  id: string; agent: Agent; account: string; folder: string; title: string; /** It runs on the maker's computers. */ cloud?: { env: string; told: boolean; linked: boolean }; mode: Mode; model: string | null; using: string | null; effort: string | null; usingEffort: string | null; /** Accounts whose quota its helpers have used. */ helped: string[]; /** Accounts it may call helpers on. null leaves that to the settings. */ helpers: string[] | null; /** What the person wrote about it for other sessions, and what stands there without that. */ about: string; recent: string; /** The session it is a part of. */ parent: string | null; state: 'working' | 'waiting' | 'idle'; native: string | null; forkFrom: string | null;
   /** What the person wrote for after this turn. */ queue: { id: string; text: string }[];
   pending: Pending[]; doing: string | null; /** Since when nothing has come in the middle of a turn. */ quiet: number | null; /** Why it cannot reach its model, while it tries again. */ snag: string | null; pid: number | null; jobs: Job[]; /** Handed to the maker's own app, and going on there. */ away: boolean; suggestion: string | null; needs: Needs | null; error: string | null; /** The quota ran out, and comes back then. */ full: number | null; /** Whether it goes on by itself then. null leaves that to the settings. */ goOn: boolean | null; createdAt: number; lastAt: number; trail: Trail;
 }
@@ -177,9 +177,9 @@ export interface Memory {
 }
 export interface DiskEstimate { worktreeMb: number; filesMb: number; ignoredMb: number; claudeWorktreesMb: number }
 
-export type What = { what: 'login'; account: string } | { what: 'connector'; account: string; name: string } | { what: 'remote'; key: string };
+export type What = { what: 'login'; account: string } | { what: 'connector'; account: string; name: string } | { what: 'remote'; key: string } | { what: 'cloud'; talk: string };
 /** A CLI that is asking the person something. */
-export interface Errand { id: string; what: What['what']; account?: string; name?: string; key_of?: string; state: 'running' | 'done' | 'failed' | 'away'; screen: string; url: string | null; key: boolean }
+export interface Errand { id: string; what: What['what']; account?: string; name?: string; key_of?: string; talk?: string; state: 'running' | 'done' | 'failed' | 'away'; screen: string; url: string | null; key: boolean }
 /** One limit of a plan. `used` is in percent, and `scope` a model or feature when it is not for everything. */
 export interface Limit { minutes: number; scope: string | null; used: number; resetsAt: number | null }
 export interface Reading { windows: Limit[]; note: string | null; at: number }

@@ -527,7 +527,7 @@ impl Discord {
             }
         };
         let text = if past.is_empty() { text } else { crate::host::letters::beside(&text, &past) };
-        let id = self.hosts.start(NewTalk { plain: true, agent, account, folder: folder.clone(), text, files: vec![], mode: Mode::Auto, model: None, effort: None, helpers: None, parent: None }).await?;
+        let id = self.hosts.start(NewTalk { cloud: None, link: String::new(), plain: true, agent, account, folder: folder.clone(), text, files: vec![], mode: Mode::Auto, model: None, effort: None, helpers: None, parent: None }).await?;
         self.coming.lock().unwrap().insert(id.clone());
         let t = self.put(&id, true).await;
         self.coming.lock().unwrap().remove(&id);
