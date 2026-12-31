@@ -65,7 +65,7 @@ export function LimitMeter({ accounts, model }: { accounts: string[]; model?: st
       // The one that fills up first is the one to know the end of. Among several accounts only what is nearly used up needs that.
       const next = w.filter((x) => x.resetsAt && used(x) > (many ? NEAR - 1 : 0)).sort((p, q) => p.minutes - q.minutes)[0], alone = state.accounts.filter((x) => x.agent === a.agent).length < 2;
       return <span key={a.id} className={`quota c-${a.agent}`}>
-        <span className="who">{many && <i className={`bead c-${a.agent}`} />}<b><span className="sr">{tr('Quota used, ', 'โควตาที่ใช้ไปของ ')}</span>{alone ? { claude: 'Claude', codex: 'Codex', agy: 'AGY' }[a.agent] : a.label}</b>{next && <small>{tr('resets ', 'รีเซ็ต')}{until(next.resetsAt!)}</small>}</span>
+        <span className="who">{many && <i className={`bead c-${a.agent}`} />}<b><span className="sr">{tr('Quota used, ', 'โควตาที่ใช้ไปของ ')}</span>{alone ? { claude: 'Claude', codex: 'Codex', agy: 'AGY', assistant: a.label }[a.agent] : a.label}</b>{next && <small>{tr('resets ', 'รีเซ็ต')}{until(next.resetsAt!)}</small>}</span>
         {two.map((x, i) => {
           const name = span(x ? x.minutes : KINDS[i]![0]);
           // Not every plan has both. An empty bar would say that nothing was used.

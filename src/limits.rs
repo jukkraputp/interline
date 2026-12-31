@@ -96,7 +96,7 @@ async fn ask(a: &Account) -> Result<Reading> {
     line::with(a, false, Duration::from_secs(30), async |l| Ok(match a.agent {
         Agent::Claude => claude(&l.ask("get_usage", json!({ "skip_behaviors": true })).await?),
         Agent::Codex => codex(&l.ask("account/rateLimits/read", Value::Null).await?),
-        Agent::Agy => return Err(accounts::not_for_agy()),
+        Agent::Agy | Agent::Assistant => return Err(accounts::not_for_agy()),
     })).await
 }
 /// AGY's own command for it. It asks no model.

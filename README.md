@@ -66,6 +66,7 @@ And from Interline's own page, if you want one:
 - Start, approve, answer and stop sessions of Claude Code, Codex and Google's Antigravity in one place.
 - Keep several accounts apart, with what is left of each limit in view.
 - Bring sessions into a [Discord channel](docs/guide.md#in-a-discord-channel), or [share one with a teammate](docs/guide.md#work-with-others).
+- Ask a model you only have an API key for, such as DeepSeek, as an [assistant](docs/guide.md#api-assistants).
 - Use [models on your own computer](docs/guide.md#models-on-your-own-computer) through Ollama or LM Studio.
 - Write a [playbook](docs/guide.md#playbooks) that says which agent plans, writes and reviews.
 

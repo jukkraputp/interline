@@ -1,6 +1,7 @@
 //! Accounts are folders. Each CLI keeps its own login inside the folder we point it at.
 //! An account can also use a key or token from the person's shell. That one is handed to the CLI and
-//! held in memory at most. Nothing here writes a key or token to disk, or shows one.
+//! held in memory at most. Nothing here writes a key or token to a file, or shows one.
+//! The key of an assistant can also lie in the system's password store, see `keys.rs`.
 use crate::paths::Real;
 use crate::lang::tr;
 use crate::say;
@@ -34,7 +35,8 @@ fn save(list: &[Account]) -> Result<()> { write_atomic(&at("accounts.yaml"), &se
 
 pub fn get(id: &str) -> Result<Account> { load()?.into_iter().find(|a| a.id == id).ok_or_else(|| user(say!("There is no account \"{id}\"", "ไม่พบบัญชี \"{id}\""))) }
 /// An account whose add-ons, remote and bridge can be managed here.
-pub fn full(id: &str) -> Result<Account> { let a = get(id)?; if a.agent.own_ways() { Err(not_for_agy()) } else { Ok(a) } }
+pub fn full(id: &str) -> Result<Account> { let a = get(id)?; if a.agent == Agent::Assistant { Err(only_answers()) } else if a.agent.own_ways() { Err(not_for_agy()) } else { Ok(a) } }
+pub fn only_answers() -> anyhow::Error { user(tr("An API assistant only answers sessions that ask it. It has no sessions, add-ons or remotes of its own", "ผู้ช่วยแบบ API มีไว้ตอบ session ที่เรียกมันเท่านั้น ไม่มี session ส่วนเสริม หรือรีโมตของตัวเอง")) }
 pub fn not_for_agy() -> anyhow::Error { user(tr("This does not work with AGY yet. Set it in agy itself", "ส่วนนี้ยังไม่รองรับ AGY ตั้งค่าใน agy เอง")) }
 pub fn get_for(id: &str, agent: Agent) -> Result<Account> {
     let a = get(id)?;
@@ -42,6 +44,7 @@ pub fn get_for(id: &str, agent: Agent) -> Result<Account> {
 }
 
 pub fn add(agent: Agent, label: &str, billing: Billing, local: Option<Local>) -> Result<Account> {
+    if agent == Agent::Assistant { return Err(only_answers()); }
     let label = label.trim();
     if agent == Agent::Codex && billing == Billing::Token { return Err(user(tr("An OAuth token works with Claude Code only", "OAuth token ใช้ได้กับ Claude Code เท่านั้น"))); }
     if label.is_empty() { return Err(user(tr("Give the account a name first", "ตั้งชื่อบัญชีก่อน"))); }
@@ -52,7 +55,7 @@ pub fn add(agent: Agent, label: &str, billing: Billing, local: Option<Local>) ->
         // It keeps its login in the system's keyring, one for the whole computer.
         if billing != Billing::Subscription { return Err(user(tr("AGY works only with a Google account sign-in", "AGY ใช้ได้กับการล็อกอินด้วยบัญชี Google เท่านั้น"))); }
         if list.iter().any(|a| a.agent == agent) { return Err(user(tr("AGY is already added. There can be one on each computer", "เพิ่ม AGY ไว้แล้ว ใช้ได้บัญชีเดียวต่อเครื่อง"))); }
-        let account = Account { id: agent.id().into(), agent, label: label.into(), billing, dir: None, var: None, local: None };
+        let account = Account { id: agent.id().into(), agent, label: label.into(), billing, dir: None, var: None, local: None, api: None };
         list.push(account.clone());
         save(&list)?;
         return Ok(account);
@@ -69,10 +72,46 @@ pub fn add(agent: Agent, label: &str, billing: Billing, local: Option<Local>) ->
     if let (Agent::Codex, Some(l)) = (agent, &local) { crate::local::write(&dir, l)?; }
     #[cfg(unix)]
     { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?; }
-    let account = Account { id, agent, label: label.into(), billing, dir: Some(dir), var: None, local };
+    let account = Account { id, agent, label: label.into(), billing, dir: Some(dir), var: None, local, api: None };
     list.push(account.clone());
     save(&list)?;
     Ok(account)
+}
+/// What the person fills in for an assistant. The key goes to the system's own store, and only the name of a variable is ever written down.
+#[derive(serde::Deserialize)]
+pub struct Assistant { pub label: String, pub url: String, pub model: String, #[serde(default)] pub about: String, #[serde(default)] pub key: Option<String>, #[serde(default)] pub var: Option<String> }
+/// Adds one, or changes the one with this id. Without a key or a variable it keeps the one it has.
+pub async fn set_assistant(id: Option<&str>, n: Assistant) -> Result<Account> {
+    let clean = |s: &str, max: usize| s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect::<String>();
+    let (label, model) = (clean(&n.label, 60), n.model.trim().to_string());
+    if label.is_empty() { return Err(user(tr("Give the assistant a name first", "ตั้งชื่อผู้ช่วยก่อน"))); }
+    if model.is_empty() || model.len() > 200 || model.chars().any(char::is_control) { return Err(user(tr("Pick a model first", "เลือกโมเดลก่อน"))); }
+    let api = Api { url: crate::assistant::address(&n.url)?, model, about: clean(&n.about, 300) };
+    let (key, var) = (n.key.as_deref().map(str::trim).filter(|k| !k.is_empty()), n.var.as_deref().map(str::trim).filter(|v| !v.is_empty()));
+    if var.is_some_and(|v| !is_name(v)) { return Err(user(tr("Enter the name of a variable, such as DEEPSEEK_API_KEY, not the key itself. A name has only English letters, digits and _", "ใส่ชื่อตัวแปร เช่น DEEPSEEK_API_KEY ไม่ใช่ตัว key ชื่อใช้ได้เฉพาะตัวอักษรอังกฤษ ตัวเลข และ _"))); }
+    if let Some(k) = key { crate::keys::checked(k)?; }
+    let list = load()?;
+    let old = id.map(|id| list.iter().find(|a| a.id == id && a.agent == Agent::Assistant).cloned().ok_or_else(|| user(say!("There is no assistant \"{id}\"", "ไม่พบผู้ช่วย \"{id}\"")))).transpose()?;
+    let id = old.as_ref().map_or_else(|| free_name(&label, &list), |a| a.id.clone());
+    // A key is for the one service that it was given for.
+    if old.as_ref().and_then(|a| a.api.as_ref()).is_some_and(|p| host_of(&p.url) != host_of(&api.url)) && key.is_none() && var.is_none() { return Err(user(tr("This is another service, so it needs a key of its own", "เปลี่ยนเป็นบริการอื่นแล้ว ต้องใส่ key ของบริการนั้น"))); }
+    if let Some(k) = key { crate::keys::put(&id, k).await?; }
+    let var = if key.is_some() { None } else { var.map(String::from).or_else(|| old.as_ref().and_then(|a| a.var.clone())) };
+    let account = Account { id: id.clone(), agent: Agent::Assistant, label, billing: Billing::Api, dir: None, var, local: None, api: Some(api) };
+    // Read again: keeping a key may have taken a while.
+    let mut list = load()?;
+    match list.iter_mut().find(|a| a.id == id) { Some(a) => *a = account.clone(), None => list.push(account.clone()) }
+    save(&list)?;
+    recheck(&id);
+    Ok(account)
+}
+fn host_of(url: &str) -> &str { url.split("://").nth(1).unwrap_or_default().split('/').next().unwrap_or_default() }
+/// Agents name it by this, so it is close to what the person calls it, and never the name of a CLI.
+fn free_name(label: &str, list: &[Account]) -> String {
+    let slug: String = label.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let slug = slug.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-").chars().take(24).collect::<String>();
+    let base = match slug.trim_end_matches('-') { "" => "assistant".to_string(), s if Agent::parse(s).is_some() && s != "assistant" => format!("assistant-{s}"), s => s.to_string() };
+    (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|id| !list.iter().any(|a| a.id == *id)).expect("some number is free")
 }
 /// Takes the account off the list. Its folder, and the login in it, stays on disk.
 pub fn remove(id: &str) -> Result<()> { save(&load()?.into_iter().filter(|a| a.id != id).collect::<Vec<_>>()) }
@@ -117,7 +156,8 @@ const CLAUDE_KEYS: [&str; 3] = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CL
 /// The variable Claude Code reads for this way of signing in.
 fn usual(b: Billing) -> Option<&'static str> { match b { Billing::Subscription | Billing::Local => None, Billing::Api => Some("ANTHROPIC_API_KEY"), Billing::Token => Some("CLAUDE_CODE_OAUTH_TOKEN") } }
 /// The variable in the person's shell that this account takes its key or token from.
-fn var_of(a: &Account) -> Option<&str> { if a.agent == Agent::Claude { a.var.as_deref().or(usual(a.billing)) } else { None } }
+fn var_of(a: &Account) -> Option<&str> { match a.agent { Agent::Claude => a.var.as_deref().or(usual(a.billing)), Agent::Assistant => a.var.as_deref(), _ => None } }
+pub fn from_shell(var: &str) -> Option<String> { secret(var) }
 /// Also keeps a pasted key out: real ones contain a dash.
 pub fn is_name(v: &str) -> bool { v.len() <= 80 && v.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') }
 
@@ -157,6 +197,14 @@ pub async fn read_shell(accounts: &[Account]) {
     }
 }
 
+/// One variable, also when it was only set in the shell just now.
+pub async fn look_up(var: &str) -> Result<Option<String>> {
+    if !is_name(var) { return Err(user(tr("Enter the name of a variable, such as DEEPSEEK_API_KEY, not the key itself", "ใส่ชื่อตัวแปร เช่น DEEPSEEK_API_KEY ไม่ใช่ตัว key"))); }
+    let a = Account { id: String::new(), agent: Agent::Assistant, label: String::new(), billing: Billing::Api, dir: None, var: Some(var.into()), local: None, api: None };
+    read_shell(&[a]).await;
+    secret(var).map(Some).ok_or_else(|| user(say!("{var} was not found in your shell", "ไม่เจอ {var} ใน shell")))
+}
+
 /// What to change in the environment so the CLI uses this account and no other.
 pub fn env_for(a: &Account) -> Env {
     // Set when Interline was started from inside a Claude Code session.
@@ -175,12 +223,12 @@ pub fn env_for(a: &Account) -> Env {
             e.extend(["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"].iter().map(|k| (k.to_string(), None)));
             e.push(("CODEX_HOME".into(), Some(dir.to_string_lossy().into_owned())));
         },
-        Agent::Agy => {}
+        Agent::Agy | Agent::Assistant => {}
     }
     e
 }
 pub fn bin(agent: Agent) -> String {
-    let (var, name) = match agent { Agent::Claude => ("INTERLINE_CLAUDE_BIN", "claude"), Agent::Codex => ("INTERLINE_CODEX_BIN", "codex"), Agent::Agy => ("INTERLINE_AGY_BIN", "agy") };
+    let (var, name) = match agent { Agent::Claude => ("INTERLINE_CLAUDE_BIN", "claude"), Agent::Codex => ("INTERLINE_CODEX_BIN", "codex"), Agent::Agy => ("INTERLINE_AGY_BIN", "agy"), Agent::Assistant => return String::new() };
     env::var(var).unwrap_or_else(|_| name.into())
 }
 
@@ -200,6 +248,13 @@ pub async fn status(a: &Account) -> Status {
     let var = var_of(a);
     if var.is_some() { read_shell(std::slice::from_ref(a)).await; }
     let mut s = Status { id: a.id.clone(), installed: true, logged_in: false, detail: String::new(), bridge: bridge_installed(a), hook: crate::heed::installed(a), home: home(a).to_string_lossy().into_owned(), old: false, problem: String::new(), key_found: var.map(|v| secret(v).is_some()) };
+    if let Some(p) = &a.api {
+        s.problem = crate::assistant::trouble(a).await.unwrap_or_default();
+        s.key_found = Some(crate::assistant::key(a).await.is_some());
+        s.logged_in = s.problem.is_empty();
+        s.detail = say!("{} at {}", "{} ที่ {}", p.model, host_of(&p.url));
+        return s;
+    }
     if let Some(l) = &a.local {
         // There is no login. It works when the CLI is here and the server answers with the model.
         s.installed = which::which(bin(a.agent)).is_ok();
@@ -209,7 +264,7 @@ pub async fn status(a: &Account) -> Status {
         return s;
     }
     let mut cmd = proc::command(bin(a.agent), &HOME, &env_for(a));
-    cmd.args(match a.agent { Agent::Claude => ["auth", "status"], Agent::Codex => ["login", "status"], Agent::Agy => ["login", "--status"] });
+    cmd.args(match a.agent { Agent::Claude => ["auth", "status"], Agent::Codex => ["login", "status"], Agent::Agy => ["login", "--status"], Agent::Assistant => return s });
     match tokio::time::timeout(Duration::from_secs(20), proc::run(cmd, Keep::Head(8000))).await {
         Err(_) => s.detail = tr("The CLI did not answer within 20 seconds", "CLI ไม่ตอบภายใน 20 วินาที").into(),
         Ok(Err(e)) => {
@@ -297,6 +352,7 @@ pub fn login_args(a: &Account) -> &'static [&'static str] {
         (Agent::Codex, Billing::Subscription | Billing::Token) => &["login"],
         (Agent::Codex, Billing::Api) => &["login", "--with-api-key"],
         (Agent::Agy, _) => &["login"],
+        (Agent::Assistant, _) => &[],
     }
 }
 /// On Windows a percent sign in a script means a variable, even between quotes.
@@ -346,12 +402,13 @@ pub fn open_terminal(line: &str) -> Result<bool> {
 
 /// Where the CLI keeps its files for this account.
 pub fn home(a: &Account) -> PathBuf {
-    let (var, name) = match a.agent { Agent::Claude => ("CLAUDE_CONFIG_DIR", ".claude"), Agent::Codex => ("CODEX_HOME", ".codex"), Agent::Agy => return user_home().join(".gemini/antigravity-cli") };
+    let (var, name) = match a.agent { Agent::Claude => ("CLAUDE_CONFIG_DIR", ".claude"), Agent::Codex => ("CODEX_HOME", ".codex"), Agent::Agy => return user_home().join(".gemini/antigravity-cli"), Agent::Assistant => return at("assistants") };
     a.dir.clone().or_else(|| env::var_os(var).map(PathBuf::from)).unwrap_or_else(|| user_home().join(name))
 }
 /// Which login the CLI has for this account right now, where it says so in a file. Only for telling that it is another one than before.
 pub fn signed_in(a: &Account) -> Option<String> {
     // A program that runs also keeps the server it began with. `a` may be from before the change.
+    if a.api.is_some() { return None; }
     if a.local.is_some() { return get(&a.id).ok()?.local.map(|l| format!("{} {} {:?}", l.url, l.model, l.context)); }
     let read = |p: PathBuf| fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
     match a.agent {
@@ -390,7 +447,7 @@ pub fn worked_in(a: &Account) -> Vec<PathBuf> {
             .and_then(|v| Some(v["projects"].as_object()?.keys().map(PathBuf::from).collect())).unwrap_or_default(),
         Agent::Codex => fs::read_to_string(codex_config(a)).ok().and_then(|t| t.parse::<toml_edit::DocumentMut>().ok())
             .and_then(|d| Some(d.get("projects")?.as_table_like()?.iter().map(|(k, _)| PathBuf::from(k)).collect())).unwrap_or_default(),
-        Agent::Agy => vec![],
+        Agent::Agy | Agent::Assistant => vec![],
     }
 }
 /// True when the account's CLI has this very program as its bridge.
@@ -406,7 +463,7 @@ pub fn bridge_installed(a: &Account) -> bool {
             let args = s.get("args").and_then(|a| a.as_array()).into_iter().flatten().filter_map(|v| v.as_str());
             s.get("command").and_then(|c| c.as_str()).into_iter().chain(args).eq(want.iter().map(String::as_str))
         }),
-        Agent::Agy => false,
+        Agent::Agy | Agent::Assistant => false,
     }
 }
 /// Adds the bridge to the CLI's own settings for this account, or takes it out. Nothing else in them changes.
@@ -443,7 +500,7 @@ pub async fn set_bridge(a: &Account, on: bool) -> Result<()> {
             if !before.is_empty() { fs::copy(&real, real.with_extension("toml.before-interline"))?; }
             write_atomic(&real, &after)?;
         }
-        Agent::Agy => return Err(not_for_agy()),
+        Agent::Agy | Agent::Assistant => return Err(not_for_agy()),
     }
     if bridge_installed(a) == on { Ok(()) } else { Err(user(tr("The CLI saved it, but the bridge does not show in its settings", "CLI บันทึกแล้ว แต่ยังอ่านไม่เจอสะพานในการตั้งค่า"))) }
 }
@@ -453,13 +510,13 @@ mod tests {
     use super::*;
     #[test]
     fn own_accounts_never_see_keys_from_the_shell() {
-        let a = Account { id: "claude-work".into(), agent: Agent::Claude, label: "Work".into(), billing: Billing::Subscription, dir: Some("/x/claude-work".into()), var: None, local: None };
+        let a = Account { id: "claude-work".into(), agent: Agent::Claude, label: "Work".into(), billing: Billing::Subscription, dir: Some("/x/claude-work".into()), var: None, local: None, api: None };
         let e = env_for(&a);
         assert!(e.contains(&("ANTHROPIC_API_KEY".into(), None)));
         assert!(e.contains(&("CLAUDE_CONFIG_DIR".into(), Some("/x/claude-work".into()))));
         assert!(env_for(&Account { dir: None, ..a }).contains(&("CLAUDE_CODE_OAUTH_TOKEN".into(), None)), "the login of this computer is no exception");
     }
-    fn claude(billing: Billing, var: Option<&str>) -> Account { Account { id: "c".into(), agent: Agent::Claude, label: "C".into(), billing, dir: None, var: var.map(String::from), local: None } }
+    fn claude(billing: Billing, var: Option<&str>) -> Account { Account { id: "c".into(), agent: Agent::Claude, label: "C".into(), billing, dir: None, var: var.map(String::from), local: None, api: None } }
     fn given(a: &Account, k: &str) -> Option<String> { env_for(a).into_iter().rev().find(|(n, _)| n == k).and_then(|(_, v)| v) }
     #[test]
     fn a_key_goes_to_the_account_that_chose_it() {

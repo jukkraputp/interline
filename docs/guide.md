@@ -249,7 +249,7 @@ Each Claude account signs in one of three ways, chosen on the accounts page:
 
 To keep several keys apart, give an account another variable name. The choice covers the sessions, helpers and remotes that Interline starts, not sessions you open yourself. The other two are left out even if your shell sets them, and Interline refuses to start a helper that would be billed in another way than you chose.
 
-Interline never writes a key or token to disk or shows one. It reads the variable from its own environment or from your login shell, keeps it in memory, and hands it to `claude`.
+Interline never writes a key or token into a file of its own or shows one. For Claude it reads the variable from its own environment or from your login shell, keeps it in memory, and hands it to `claude`.
 
 Installing the bridge changes that CLI's settings: through `claude mcp add --scope user` for Claude, and by adding `[mcp_servers.interline]` to `config.toml` for Codex, whose earlier file is kept as `config.toml.before-interline`. The remove button undoes both.
 
@@ -375,6 +375,20 @@ The account behaves like any other: open sessions on it, or have a session call 
 - Use a model that can call tools, and give it 64,000 tokens of context or more in the server. Put the same number in the account, so that long sessions are shortened in time.
 - In Auto, what checks risky steps is the same local model.
 - Remote control does not work with these accounts.
+
+### API assistants
+
+A model that you have an API key for can help too, without a CLI around it: DeepSeek, Kimi, GLM, OpenRouter, or anything else that works like OpenAI's chat completions. On the accounts page, press Add an assistant, pick the service, paste the key and pick a model.
+
+Then ask any session for it: "ask DeepSeek whether this is right" or "have DeepSeek review what you changed". Fill in what it is for, and sessions ask it by themselves for that. Leave it empty, and they ask only when you name it. It can also be a step in a playbook.
+
+- **It only answers.** It has no tools, no sessions of its own, and cannot change files. It sees the task, the files that the session names, and the diff for a review.
+- **What it sees goes to the company that runs it.** Files outside the project folder, and those that usually hold keys or passwords, such as `.env` and `*.pem`, are never sent, and are left out of diffs too. Interline goes by the names of files, so a key inside an ordinary source file does go along.
+- **The key** is kept in the password store of your computer: the Keychain, the Credential Manager, or on Linux the keyring through `secret-tool`. You can also give the name of a shell variable instead. Changing the address to another service asks for a new key.
+- **You pay by use**, to that service. Interline shows how many tokens each answer took, not what it cost.
+- The last 40 conversations are kept in `~/.interline/assistants`, so that a session can ask further. Removing an assistant removes its key and its conversations.
+
+Sessions that were open before you added one have to be opened again to know of it.
 
 ### Finding sessions, and sub-sessions
 

@@ -93,10 +93,10 @@ kbd { font: 400 .75rem/1rem var(--mono); border: 1px solid var(--rule); border-r
 .page { max-width: 62rem; padding: 32px 32px 96px; display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
 .you { color: var(--you); font-weight: 600; }
 
-/* Which line something belongs to. The ring is Claude Code, the square is Codex, the arch is AGY. */
-.c-claude { --c: var(--claude); } .c-codex { --c: var(--codex); } .c-agy { --c: var(--agy); } .c-shell, .c-none { --c: var(--shell); } .c-you { --c: var(--you); }
+/* Which line something belongs to. The ring is Claude Code, the square is Codex, the arch is AGY, the diamond is a model behind an API. */
+.c-claude { --c: var(--claude); } .c-codex { --c: var(--codex); } .c-agy { --c: var(--agy); } .c-shell, .c-none, .c-assistant { --c: var(--shell); } .c-you { --c: var(--you); }
 .bead { flex: none; display: block; width: 12px; height: 12px; border-radius: 50%; border: 3px solid var(--c); }
-.bead.c-codex { border-radius: 3px; } .bead.c-agy { border-radius: 6px 6px 2px 2px; }
+.bead.c-codex { border-radius: 3px; } .bead.c-agy { border-radius: 6px 6px 2px 2px; } .bead.c-assistant { border-radius: 2px; transform: rotate(45deg) scale(.84); }
 .status { display: inline-flex; align-items: center; gap: 8px; font-size: .875rem; line-height: 1.5rem; color: var(--soft); white-space: nowrap; }
 .status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .s-merged, .s-ready, .s-done { color: var(--ok); } .s-failed { color: var(--bad); } .s-waiting { color: var(--you); font-weight: 600; } .s-running { color: var(--link); }
@@ -296,7 +296,7 @@ input[type=number] { appearance: textfield; font-variant-numeric: tabular-nums; 
 .md pre { background: var(--sunk); padding: 12px; border-radius: 8px; } .md code { background: var(--sunk); padding: 1px 4px; border-radius: 4px; } .md .li { display: grid; grid-template-columns: 20px minmax(0, 1fr); }
 .steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
 .stepform { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; border-top: 1px solid var(--rule); padding-top: 20px; } .stepform > button { justify-self: start; } .stepform h2 { display: flex; align-items: center; gap: 8px; } .stepform h2::before { content: ''; width: 12px; height: 12px; border-radius: 50%; border: 3px solid var(--c, var(--shell)); } .stepform.b-codex h2::before { border-radius: 3px; }
-.b-claude { --c: var(--claude); } .b-codex { --c: var(--codex); } .b-agy { --c: var(--agy); } .b-approve { --c: var(--you); } .b-race { --c: var(--ink); }
+.b-claude { --c: var(--claude); } .b-codex { --c: var(--codex); } .b-agy { --c: var(--agy); } .b-assistant { --c: var(--shell); } .b-approve { --c: var(--you); } .b-race { --c: var(--ink); }
 .racer { display: grid; gap: 8px; }
 .toast { position: fixed; inset-block-end: 24px; inset-inline-end: 24px; max-width: 28rem; background: var(--ink); color: var(--bg); padding: 12px 16px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; z-index: 10; animation: enter 200ms var(--ease); } .toast.bad { background: var(--bad); }
 .try { display: grid; gap: 8px; } .try li { background: var(--card); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 12px; user-select: all; }
@@ -308,6 +308,7 @@ input[type=number] { appearance: textfield; font-variant-numeric: tabular-nums; 
 :is(.bead, .node).live { --track: color-mix(in srgb, var(--c) 32%, var(--bg)); border-color: var(--track); border-block-start-color: var(--c); border-inline-end-color: var(--c); animation: turn 1.1s linear infinite; }
 :is(.bead, .node).live.c-codex, .c-codex > .live > .node.live { border-color: var(--c); animation: over 1.6s var(--ease) infinite; }
 :is(.bead, .node).live.c-agy { border-color: var(--c); animation: float 1.4s ease-in-out infinite alternate; }
+:is(.bead, .node).live.c-assistant { border-color: var(--c); animation: dim 1.2s ease-in-out infinite alternate; } @keyframes dim { to { opacity: .35; } }
 @keyframes turn { to { transform: rotate(1turn); } }
 @keyframes over { 60%, 100% { transform: rotate(180deg); } }
 @keyframes float { from { transform: translateY(1.5px); } to { transform: translateY(-2.5px); } }
@@ -477,3 +478,7 @@ button.shot { cursor: zoom-in; } .shot:active:not(:disabled) { transform: none; 
 .pop .seen-by ul { max-height: none; overflow: visible; } .folk .what b, .team > summary, .status.long, .composer textarea { overflow-wrap: anywhere; } .status.long { white-space: normal; min-width: 0; }
 .decide .row button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .todo { display: grid; gap: 8px; padding-inline-start: 24px; max-width: 44rem; } ol.todo { list-style: decimal; } ul.todo { list-style: disc; } .todo li::marker { color: var(--soft); } .entry > p > small, .entry > small { overflow-wrap: anywhere; }
+
+/* An assistant in the list, or the form for one. */
+.helper { display: grid; gap: 12px; background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 16px; } .helper h3 { display: flex; align-items: center; gap: 8px; font-size: 1rem; } .helper > p { margin: 0; overflow-wrap: anywhere; } .helper > .row { align-items: center; }
+.helper .row > .quiet:first-child { margin-inline-start: -12px; }

@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Agent { Claude, Codex, /** Antigravity. Sessions and helpers only: its remotes, add-ons and settings stay in its own hands. */ Agy }
+pub enum Agent { Claude, Codex, /** Antigravity. Sessions and helpers only: its remotes, add-ons and settings stay in its own hands. */ Agy, /** Only a model behind an API. No CLI, no tools, no sessions: it answers what it is asked. */ Assistant }
 impl Agent {
-    pub fn id(self) -> &'static str { match self { Agent::Claude => "claude", Agent::Codex => "codex", Agent::Agy => "agy" } }
-    pub fn name(self) -> &'static str { match self { Agent::Claude => "Claude", Agent::Codex => "Codex", Agent::Agy => "AGY" } }
-    pub fn own_ways(self) -> bool { self == Agent::Agy }
-    pub fn parse(s: &str) -> Option<Self> { match s { "claude" => Some(Agent::Claude), "codex" => Some(Agent::Codex), "agy" => Some(Agent::Agy), _ => None } }
+    pub fn id(self) -> &'static str { match self { Agent::Claude => "claude", Agent::Codex => "codex", Agent::Agy => "agy", Agent::Assistant => "assistant" } }
+    pub fn name(self) -> &'static str { match self { Agent::Claude => "Claude", Agent::Codex => "Codex", Agent::Agy => "AGY", Agent::Assistant => "Assistant" } }
+    pub fn own_ways(self) -> bool { matches!(self, Agent::Agy | Agent::Assistant) }
+    pub fn parse(s: &str) -> Option<Self> { match s { "claude" => Some(Agent::Claude), "codex" => Some(Agent::Codex), "agy" => Some(Agent::Agy), "assistant" => Some(Agent::Assistant), _ => None } }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +100,9 @@ pub enum Billing { Subscription, Api, Token, /** Nobody: the model runs on a com
 /// A server of the person's own that stands behind an account.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Local { pub url: String, /** What it uses when nothing else is picked. */ pub model: String, /** How much the model can take in, as it is set up in the server. */ #[serde(default)] pub context: Option<u64> }
+/// A service that speaks chat completions, as DeepSeek and most others do.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Api { pub url: String, pub model: String, /** What the person wants it for. The sessions read this. */ #[serde(default)] pub about: String }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Account {
     pub id: String,
@@ -112,6 +115,8 @@ pub struct Account {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub var: Option<String>,
     /// Only with `Billing::Local`.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub local: Option<Local>,
+    /// Only for `Agent::Assistant`.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub api: Option<Api>,
 }
 fn subscription() -> Billing { Billing::Subscription }
 

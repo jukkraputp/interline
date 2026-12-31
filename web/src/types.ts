@@ -1,5 +1,5 @@
 /** AGY, Google's Antigravity, only ever helps. Sessions, remotes and add-ons are for the other two. */
-export type Agent = 'claude' | 'codex' | 'agy';
+export type Agent = 'claude' | 'codex' | 'agy' | /** Only a model behind an API, which answers and nothing more. */ 'assistant';
 export type Access = 'read' | 'write';
 export type OutputKind = 'text' | 'verdict';
 
@@ -75,6 +75,7 @@ export interface Account {
   agent: Agent;
   label: string;
   billing: Billing; /** A server of the person's own that stands behind it. */ local?: Local;
+  /** Only for an assistant: where it is, and what the person wants it for. */ api?: { url: string; model: string; about: string };
   /** The shell variable its key or token comes from, when it is not Claude Code's usual one. */
   var?: string | null;
   /** null means the login this computer already uses. */

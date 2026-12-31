@@ -11,7 +11,7 @@ export function AccountPick({ agent, own, helpers, onOwn, onHelpers, up, note, a
   const { state } = useApp();
   const mine = state.accounts.filter((a) => a.agent === agent), me = state.accounts.find((a) => a.id === own);
   // Unless something is picked here, a helper gets the account from the settings.
-  const usual = (['claude', 'codex', 'agy'] as Agent[]).map((g) => state.settings.accounts[g] ?? g).filter((id) => state.accounts.some((a) => a.id === id));
+  const usual = (['claude', 'codex', 'agy'] as Agent[]).map((g) => state.settings.accounts[g] ?? g).filter((id) => state.accounts.some((a) => a.id === id)).concat(state.accounts.filter((a) => a.agent === 'assistant').map((a) => a.id));
   const on = helpers ?? usual;
   const flip = (id: string) => onHelpers(on.includes(id) ? on.filter((x) => x !== id) : [...on, id]);
   const none = helpers && !state.accounts.some((a) => helpers.includes(a.id));

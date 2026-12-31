@@ -19,7 +19,7 @@ pub fn native(p: &str) -> String { if cfg!(windows) { p.replace('/', "\\") } els
 pub fn user_home() -> PathBuf { env::home_dir().unwrap_or_else(|| PathBuf::from("/")) }
 pub fn at(rel: &str) -> PathBuf { HOME.join(rel) }
 
-fn private_dir(p: &Path) -> Result<()> {
+pub fn private_dir(p: &Path) -> Result<()> {
     fs::create_dir_all(p).with_context(|| say!("Could not make the folder {}", "สร้างโฟลเดอร์ {} ไม่ได้", p.display()))?;
     #[cfg(unix)]
     {

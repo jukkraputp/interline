@@ -63,7 +63,7 @@ function Shape({ step, lead }: { step: Step; lead: boolean }) {
     }
   }
 }
-export const agentName = (a: string) => (a === 'claude' ? 'Claude' : a === 'agy' ? 'AGY' : 'Codex');
+export const agentName = (a: string) => (a === 'claude' ? 'Claude' : a === 'agy' ? 'AGY' : a === 'assistant' ? tr('API assistant', 'ผู้ช่วยแบบ API') : 'Codex');
 function who(s: Step, lead: boolean): string {
   switch (s.kind) {
     case 'agent': return lead ? tr(`${agentName(s.agent)}${s.model ? ` ${s.model}` : ''} leads`, `${agentName(s.agent)}${s.model ? ` ${s.model}` : ''} คุมงาน`) : `${agentName(s.agent)}${s.model ? ` ${s.model}` : ''}`;

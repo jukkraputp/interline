@@ -26,7 +26,8 @@ const CLAUDE = process.env.INTERLINE_CLAUDE_BIN ?? 'claude', CODEX = process.env
 const BIN = process.env.INTERLINE_BIN ?? join(import.meta.dirname, '../target/debug/interline');
 const has = (bin) => { try { execFileSync(bin, ['--version'], { stdio: 'ignore' }); return true; } catch { return false; } };
 const ready = has(CLAUDE) && has(CODEX);
-const it = (name, fn) => test(name, { skip: ready ? false : 'needs claude and codex on this computer', timeout: 120_000 }, fn);
+/** With a reason to leave it out, if there is one. A test without a body would pass without a word, so that is refused. */
+const it = (name, ...rest) => { const fn = rest.pop(), skip = rest[0]?.skip; assert.equal(typeof fn, 'function'); return test(name, { skip: !ready ? 'needs claude and codex on this computer' : skip || false, timeout: 120_000 }, fn); };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function eventually(f, what, more) { for (let i = 0; i < 400; i++) { const v = await f(); if (v) return v; await wait(50); } throw new Error(`never happened: ${what}${more ? ` ${JSON.stringify(await more())}` : ''}`); }
 
@@ -973,6 +974,7 @@ it('puts messages into the work of a Codex session in an app of its own, through
   try {
     await ask('initialize', { clientInfo: { name: 'desktop', title: 'x', version: '1' }, capabilities: { experimentalApi: true } }); app.stdin.write('{"method":"initialized"}\n');
     const work = (n) => async (c) => (c.cli !== 'codex' ? { text: 'x' } : /INTO|FROM ME/.test(c.body.split('hook work').at(-1)) ? { text: 'saw it in there' } : c.step >= n ? { text: 'missed it' } : (hold = true, { call: ['exec_command', { cmd: 'sleep 2; echo ok' }] }));
+    const kept = readFileSync(join(codexHome, 'config.toml'), 'utf8');
     const own = join(codexHome, 'hooks.json'); writeFileSync(own, JSON.stringify({ hooks: { PostToolUse: [{ matcher: 'nothing', hooks: [{ type: 'command', command: 'true' }] }] } }));
     assert.deepEqual((await api('GET', 'state')).hooks, []); await api('PUT', 'accounts/codex/hook', { on: true }); assert.deepEqual((await api('GET', 'state')).hooks, ['codex']);
     assert.match(readFileSync(join(codexHome, 'config.toml'), 'utf8'), /# my own notes/); assert.equal(JSON.parse(readFileSync(own, 'utf8')).hooks.PostToolUse.length, 2);
@@ -987,14 +989,15 @@ it('puts messages into the work of a Codex session in an app of its own, through
     const waits = mac.tool('ask', { task: 'INTO after all', folder: repo, session: t2 }); await eventually(async () => (await api('GET', 'state')).asks.find((a) => a.task === 'INTO after all')?.post.got === 'handed', 'in the queue'); await wait(2500); assert.ok(!models.calls.some((c) => /INTO after/.test(c.body)));
     await api('PUT', `later/${t2}`, { on: false }); assert.match((await waits).text, /saw it in there/);
     // Or once the sender does, for that one only. Without the hook it stays in the queue, and the sender hears why.
-    const work2 = async () => { hold = false; models.calls.length = 0; models.brain = work(4); void ask('turn/start', { threadId: t2, input: [{ type: 'text', text: 'hook work' }] }); await eventually(async () => hold && (await at()) === 'working', 'it works'); };
+    const work2 = async () => { hold = false; models.calls.length = 0; let left = 12; models.brain = async (c) => (c.cli !== 'codex' || left-- < 1 ? { text: 'missed it' } : (hold = true, { call: ['exec_command', { cmd: 'sleep 2; echo ok' }] })); void ask('turn/start', { threadId: t2, input: [{ type: 'text', text: 'hook work' }] }); await eventually(async () => hold && (await at()) === 'working', 'it works'); };
     await eventually(async () => (await at()) === 'free', 'it is done'); await api('PUT', `later/${t2}`, { on: true }); models.brain = work(99); hold = false; void ask('turn/start', { threadId: t2, input: [{ type: 'text', text: 'hook work' }] }); await eventually(async () => hold && (await at()) === 'working', 'it works');
     const first = mac.tool('ask', { task: 'INTO by the sender', folder: repo, session: t2, wait: false }); await eventually(async () => (await api('GET', 'state')).asks.find((a) => a.task === 'INTO by the sender')?.post.got === 'handed', 'in the queue');
     const again = await mac.tool('ask', { task: 'INTO by the sender', folder: repo, session: t2, how: 'steer' }); assert.match(again.text, /not sent again[\s\S]*saw it in there/); await first; await eventually(async () => (await at()) === 'free', 'it ends');
     await api('PUT', `later/${t2}`, { on: false }); await api('PUT', 'accounts/codex/hook', { on: false }); await work2();
-    const stuck = await mac.tool('ask', { task: 'HOLD it', folder: repo, session: t2, how: 'steer', wait: false }); if (/^In line/.test(stuck.text)) assert.match(stuck.text, /although you asked for steer\. To put it into the work of a Codex session in another app, Interline needs its hook/); else assert.match(stuck.text, /^Delivered/);
+    const stuck = await mac.tool('ask', { task: 'HOLD it', folder: repo, session: t2, how: 'steer', wait: false }); assert.match(stuck.text, /although you asked for steer\. To put it into the work of a Codex session in another app, Interline needs its hook/);
     await eventually(async () => (await at()) === 'free', 'it ends'); await api('PUT', 'accounts/codex/hook', { on: true });
     await api('PUT', 'accounts/codex/hook', { on: false }); assert.deepEqual((await api('GET', 'state')).hooks, []); assert.equal(JSON.parse(readFileSync(own, 'utf8')).hooks.PostToolUse.length, 1); rmSync(own);
+    writeFileSync(join(codexHome, 'config.toml'), kept); // Codex notes that it trusts the folder of the session that this test opened
   } finally { app.kill(); mac.close(); rmSync(join(codexHome, 'hooks.json'), { force: true }); }
 });
 
@@ -1006,7 +1009,7 @@ it('puts messages into the work of a session that the background Codex runs', { 
     const id = ++n, b = Buffer.from(JSON.stringify(method === 'initialized' ? { method } : { id, method, params })), head = b.length < 126 ? [0x81, 0x80 | b.length] : [0x81, 0xfe, b.length >> 8, b.length & 255];
     if (method === 'initialized') ok(); else back[id] = ok; line.stdin.write(Buffer.concat([Buffer.from([...head, 0, 0, 0, 0]), b]));
   });
-  const mac = client('claude', { INTERLINE_TALK: '' });
+  const mac = client('claude', { INTERLINE_TALK: '' }), kept = readFileSync(join(codexHome, 'config.toml'), 'utf8');
   try {
     await eventually(() => existsSync(join(codexHome, 'app-server-control/app-server-control.sock')), 'it listens');
     line = spawn(CODEX, ['app-server', 'proxy'], { env, stdio: ['pipe', 'pipe', 'ignore'] }); let got = Buffer.alloc(0), up; const open = new Promise((ok) => { up = ok; });
@@ -1021,7 +1024,7 @@ it('puts messages into the work of a session that the background Codex runs', { 
     void ask('turn/start', { threadId: id, input: [{ type: 'text', text: 'phone work' }] });
     await eventually(async () => hold && JSON.parse((await mac.tool('sessions', {})).text).find((s) => s.id === id)?.state === 'working', 'it works');
     const r = await mac.tool('ask', { task: 'INTO it', folder: repo, session: id }); assert.match(r.text, /saw it at once/); assert.deepEqual((await api('GET', 'state')).hooks, []);
-  } finally { line?.kill(); server.kill(); mac.close(); }
+  } finally { line?.kill(); server.kill(); mac.close(); await wait(300); writeFileSync(join(codexHome, 'config.toml'), kept); }
 });
 
 it('what waits for the end of a turn elsewhere outlasts Interline', async () => {
@@ -2293,6 +2296,82 @@ it('suggests what to say next, with both CLIs, and never as part of the talk', a
       await api('DELETE', `talks/${id}`, {});
     }
   } finally { await suggest(false); }
+});
+
+/** A service that speaks chat completions, as DeepSeek does, with a key at its door. */
+async function fakeService() {
+  const me = { calls: [], key: 'sk-good-12345678', brain: () => ({ text: 'ok' }), plain: false };
+  const server = http.createServer((q, r) => {
+    let b = ''; q.on('data', (d) => (b += d)); q.on('end', async () => {
+      const no = (s, message) => { r.writeHead(s, { 'content-type': 'application/json' }); r.end(JSON.stringify({ error: { message } })); };
+      if (!q.url.startsWith('/v1/')) return no(404, 'nothing here');
+      if (q.headers.authorization !== `Bearer ${me.key}`) return no(401, `wrong key ${q.headers.authorization}`);
+      if (q.url === '/v1/models') { r.writeHead(200, { 'content-type': 'application/json' }); return r.end(JSON.stringify({ data: [{ id: 'thinker' }, { id: 'chatter' }, { id: 'text-embedding-1' }] })); }
+      const j = JSON.parse(b); me.calls.push(j);
+      const a = await me.brain(j, me.calls.length); if (a.status) return no(a.status, a.why);
+      const usage = { prompt_tokens: 100, prompt_cache_hit_tokens: 40, completion_tokens: 7 };
+      if (me.plain) { r.writeHead(200, { 'content-type': 'application/json' }); return r.end(JSON.stringify({ choices: [{ message: { content: a.text }, finish_reason: 'stop' }], usage })); }
+      r.writeHead(200, { 'content-type': 'text/event-stream' }); r.write(': still here\n\n');
+      const send = (v) => r.write(`data: ${JSON.stringify(v)}\n\n`);
+      send({ choices: [{ delta: { reasoning_content: 'hmm' } }] }); if (a.hang) return;
+      // In the middle of a letter as well.
+      for (const part of a.text.match(/[\s\S]{1,5}/gu) ?? []) { const w = Buffer.from(`data: ${JSON.stringify({ choices: [{ delta: { content: part } }] })}\n\n`); r.write(w.subarray(0, 40)); await wait(1); r.write(w.subarray(40)); }
+      send({ choices: [{ delta: {}, finish_reason: a.cut ? 'length' : 'stop' }] }); send({ choices: [], usage }); r.end('data: [DONE]\n\n');
+    });
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  return Object.assign(me, { url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections(); server.close(); } });
+}
+
+it('an assistant is only a model behind an API: it is added with a key, asked by sessions, and sees what it is handed', { skip: process.platform !== 'linux' }, async () => {
+  const dir = mkdtempSync(join(base, 'assist-')), bin = join(dir, 'bin'), ring = join(dir, 'ring'), s = await fakeService(); mkdirSync(bin); mkdirSync(ring);
+  // The keyring of the desktop. It is the only place where a key may lie.
+  writeFileSync(join(bin, 'secret-tool'), `#!/bin/sh\ncmd=$1; for a; do name=$a; done; f="${ring}/$(printf %s "$name" | md5sum | cut -c1-32)"\ncase $cmd in store) cat > "$f";; lookup) cat "$f" 2>/dev/null;; clear) rm -f "$f";; esac\n`, { mode: 0o755 });
+  const own = { INTERLINE_HOME: join(dir, 'home'), PATH: `${bin}:${env.PATH}`, OTHER_KEY: s.key }; const [p, at] = await start(own); let c;
+  const add = (more, id) => api(id ? 'PUT' : 'POST', id ? `assistants/${id}` : 'assistants', { label: 'DeepSeek', url: s.url, model: 'thinker', about: '', ...more }, at);
+  const everything = () => execFileSync('grep', ['-rl', s.key, own.INTERLINE_HOME], { encoding: 'utf8' });
+  try {
+    await assert.rejects(api('POST', 'assistants/models', { url: s.url, key: 'sk-wrong-12345' }, at), (e) => /ไม่รับ key นี้/.test(e.message) && !/sk-wrong/.test(e.message));
+    const found = await api('POST', 'assistants/models', { url: s.url, key: s.key }, at); assert.deepEqual(found, { url: `${s.url}/v1`, models: ['chatter', 'thinker'] }); s.at = found.url;
+    for (const [bad, why] of [[{ url: 'http://api.deepseek.com', key: s.key }, /ไม่เข้ารหัส/], [{ url: s.at, key: 'two words here' }, /ไม่เหมือน API key/], [{ url: s.at, var: 'sk-good-1' }, /ชื่อตัวแปร/], [{ url: s.at, key: s.key, model: '' }, /เลือกโมเดล/]]) await assert.rejects(add(bad), why);
+    const a = await add({ url: s.at, key: s.key, about: 'algorithms' }); assert.deepEqual([a.id, a.agent, a.api.model, JSON.stringify(a).includes(s.key)], ['deepseek', 'assistant', 'thinker', false]);
+    const st = await api('GET', 'accounts/deepseek/status', null, at); assert.deepEqual([st.loggedIn, st.problem, st.keyFound], [true, '', true]);
+    assert.ok(!JSON.stringify(await api('GET', 'state', null, at)).includes(s.key)); assert.throws(everything, 'nothing of Interline\'s holds the key');
+    // It has no sessions, and is nothing that can be set up like a CLI.
+    await assert.rejects(api('POST', 'talks', { agent: 'assistant', account: a.id, folder: repo, text: 'hi', mode: 'ask' }, at), /ตอบ session ที่เรียกมันเท่านั้น/); await assert.rejects(api('PUT', 'accounts/deepseek/bridge', { on: true }, at), /ตอบ session/);
+
+    c = client('claude', { ...own, INTERLINE_TALK: '' }); const ask = (more) => c.tool('ask', { task: 'Is this right?', folder: repo, agent: 'assistant', ...more });
+    const tool = (await c.send('tools/list', {})).result.tools.find((t) => t.name === 'ask').inputSchema.properties; assert.ok(tool.agent.enum.includes('assistant') && /deepseek \(DeepSeek, thinker\), for: algorithms/.test(tool.agent.description) && tool.files);
+    writeFileSync(join(repo, '.env'), 'TOKEN=hush\n'); writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+    s.brain = () => ({ text: 'ใช่ ถูกแล้ว 👍 yes' }); let r = await ask({ files: ['a.txt'], effort: 'high' }); assert.ok(!r.bad, r.text); assert.match(r.text, /^ใช่ ถูกแล้ว 👍 yes\n\nTo go on with this same helper, call `ask` with session "(as-[^"]+)"/);
+    let j = s.calls.at(-1); assert.deepEqual([j.model, j.reasoning_effort, j.messages.map((m) => m.role).join()], ['thinker', 'high', 'system,user']); assert.match(j.messages[1].content, /^Is this right\?\n\n<file path="a\.txt">\none\ntwo\n<\/file>$/); assert.match(j.messages[0].content, /You have no tools/);
+    const job = (await api('GET', 'state', null, at)).asks[0]; assert.deepEqual([job.agent, job.account, job.status, job.usage], ['assistant', 'deepseek', 'done', { input: 60, cached: 40, output: 7 }]);
+    // It goes on where it was, also by the account alone, and a service that does not send in pieces will do.
+    s.plain = true; s.brain = () => ({ text: 'and more' }); r = await c.tool('ask', { task: 'Why?', folder: repo, session: /as-[\w-]+/.exec(r.text)[0] }); assert.match(r.text, /^and more/); assert.deepEqual(s.calls.at(-1).messages.map((m) => m.role), ['system', 'user', 'assistant', 'user']); s.plain = false;
+    r = await c.tool('ask', { task: 'x', folder: repo, account: 'deepseek' }); assert.match(r.text, /^and more/);
+    // A diff goes along without what is secret, and a reviewer answers in the form of one.
+    const n = s.calls.length; s.brain = (q) => (q.response_format || q.stream_options ? { status: 400, why: 'unknown field' } : { text: '```json\n{"pass": false, "summary": "Off by one", "findings": [{"severity": "high", "file": "a.txt", "line": 2, "issue": "two", "fix": "one"}]}\n```' });
+    r = await ask({ role: 'code-reviewer', diff_from: 'HEAD' }); assert.match(r.text, /^Verdict: FAIL\nOff by one\n- \[high\] a\.txt:2 two\n {2}Fix: one/); j = s.calls.at(-1); assert.equal(s.calls.length, n + 2); assert.match(j.messages[1].content, /\+two[\s\S]*Left out, since they may hold keys or passwords: \.env/); assert.ok(!JSON.stringify(s.calls).includes('hush'));
+    // What it cannot do, and what does not leave.
+    for (const [more, why] of [[{ access: 'write' }, /only answers/], [{ isolated: true }, /only answers/], [{ files: ['.env'] }, /keys or passwords/], [{ files: ['../../../etc/hostname'] }, /outside|no file/], [{ files: ['nope'] }, /There is no file/]]) { r = await ask(more); assert.ok(r.bad && why.test(r.text), r.text); }
+    r = await c.tool('ask', { task: 'x', folder: repo, agent: 'codex', files: ['a.txt'] }); assert.ok(r.bad && /only for an assistant/.test(r.text)); assert.ok(!JSON.stringify(s.calls).includes('hush'));
+    // The other side says no, breaks off, or is stopped.
+    s.brain = () => ({ status: 402, why: `Insufficient Balance for ${s.key}` }); r = await ask({}); assert.ok(r.bad && /เครดิตที่ .* หมดแล้ว/.test(r.text) && r.text.includes('•••') && !r.text.includes(s.key), r.text);
+    let tries = 0; s.brain = () => (++tries < 2 ? { status: 503, why: 'busy' } : { text: 'at last', cut: true }); r = await ask({}); assert.match(r.text, /^at last\n\n\(The answer is cut off here/);
+    s.brain = () => ({ hang: true, text: '' }); const cut = ask({ task: 'HANGS' }); const running = await eventually(async () => (await api('GET', 'state', null, at)).asks.find((x) => x.task === 'HANGS' && x.status === 'running'), 'it runs'); await api('POST', `asks/${running.id}/stop`, {}, at); assert.ok((await cut).bad);
+    // Two of them have to be told apart. The second takes its key from the shell.
+    s.brain = () => ({ text: 'second' }); await assert.rejects(add({ label: 'Codex', url: s.at, model: 'chatter', var: 'NO_SUCH' }).then((x) => api('GET', `accounts/${x.id}/status`, null, at)).then((x) => { throw new Error(x.problem); }), /ไม่เจอ NO_SUCH ใน shell/);
+    await add({ label: 'Codex', url: s.at, model: 'chatter', var: 'OTHER_KEY' }, 'assistant-codex'); assert.equal((await api('GET', 'accounts/assistant-codex/status', null, at)).problem, '');
+    r = await ask({}); assert.ok(r.bad && /Name one as `account`: deepseek .*; assistant-codex/.test(r.text), r.text); assert.match((await ask({ account: 'assistant-codex' })).text, /^second/); assert.equal(s.calls.at(-1).model, 'chatter');
+    // A new address does not get the old key, and a new key takes the place of the old one.
+    await assert.rejects(add({ url: 'https://elsewhere.example' }, 'deepseek'), /ต้องใส่ key ของบริการนั้น/); s.key = 'sk-new-87654321'; await add({ url: s.at, key: s.key }, 'deepseek'); assert.match((await ask({ account: 'deepseek' })).text, /^second/);
+    // In a playbook it can be a step, but neither lead nor change files.
+    const book = (first, more) => api('POST', 'pipelines/check', { source: `name: X\nsteps:\n  - { id: one, kind: agent, agent: ${first}, prompt: do }\n  - { id: two, kind: agent, agent: assistant, account: deepseek, prompt: look${more} }\n` }, at);
+    assert.equal((await book('claude', '')).steps[1].agent, 'assistant'); await assert.rejects(book('assistant', ''), /orchestrator/); await assert.rejects(book('claude', ', access: write'), /ตอบได้อย่างเดียว/);
+    // Gone with its key and what was said.
+    assert.equal(readdirSync(ring).length, 1); await api('DELETE', 'accounts/deepseek', {}, at); assert.equal(readdirSync(ring).length, 0); assert.throws(everything);
+    assert.ok(readdirSync(join(own.INTERLINE_HOME, 'assistants')).every((f) => JSON.parse(readFileSync(join(own.INTERLINE_HOME, 'assistants', f), 'utf8')).account === 'assistant-codex'));
+  } finally { c?.close(); s.close(); await quit(p).catch(() => {}); }
 });
 
 it('says which sessions wait for the person, and why, until they are dealt with', async () => {

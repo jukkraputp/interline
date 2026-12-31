@@ -200,6 +200,7 @@ impl Hosts {
         let place = if n.folder.is_empty() { at(NO_FOLDER).join(new_id()) } else { PathBuf::from(&n.folder) };
         if !n.folder.is_empty() && !place.is_dir() { return Err(user(say!("The folder {} was not found", "ไม่พบโฟลเดอร์ {}", n.folder))); }
         if let Some(p) = &n.parent { self.get(p).map_err(|_| user(tr("The session above this one is closed", "session หลักปิดไปแล้ว")))?; }
+        if n.agent == Agent::Assistant { return Err(accounts::only_answers()); }
         let account = accounts::get_for(n.account.as_deref().unwrap_or(n.agent.id()), n.agent)?;
         accounts::ready(&account).await?;
         if n.cloud.is_some() {
@@ -467,7 +468,7 @@ impl Hosts {
                 if !ok { return Err(user(say!("Claude Code could not move it to the app\n{}", "Claude Code ยังย้ายไปแอพไม่ได้\n{}", if said.is_empty() { tr("It did not say why", "ไม่ได้บอกเหตุผล") } else { proc::tail(&said, 600) }))); }
             }
             Agent::Codex => { accounts::open_link(&format!("codex://threads/{n}"))?; }
-            Agent::Agy => return Err(user(tr("AGY has no way yet to open a session from here in its app", "AGY ยังไม่มีทางเปิด session จากที่นี่ในแอพ"))),
+            Agent::Agy | Agent::Assistant => return Err(user(tr("AGY has no way yet to open a session from here in its app", "AGY ยังไม่มีทางเปิด session จากที่นี่ในแอพ"))),
         }
         if let Some(l) = self.all.lock().unwrap().get_mut(id) { l.items = None; }
         self.change(id, |t| { t.away = true; t.needs = None; t.suggestion = None; });
@@ -479,7 +480,7 @@ impl Hosts {
         let (t, n) = self.movable(id)?;
         let record = crate::sessions::find_record(&accounts::get(&t.account)?, &n, &t.folder).ok_or_else(|| user(tr("The record of this session was not found", "ไม่พบบันทึกของ session นี้")))?;
         let (folder, words) = (accounts::escaped(&t.folder), accounts::escaped(&format!("Go on from a session that was started elsewhere. Read the end of its transcript first, then say in a few lines where it stands and wait for me: {}", record.display())));
-        accounts::open_link(&match t.agent { Agent::Claude => format!("claude://code/new?folder={folder}&q={words}"), Agent::Codex => format!("codex://threads/new?path={folder}&prompt={words}"), Agent::Agy => return Err(user(tr("AGY has no way yet to open a session from here in its app", "AGY ยังไม่มีทางเปิด session จากที่นี่ในแอพ"))) })?;
+        accounts::open_link(&match t.agent { Agent::Claude => format!("claude://code/new?folder={folder}&q={words}"), Agent::Codex => format!("codex://threads/new?path={folder}&prompt={words}"), Agent::Agy | Agent::Assistant => return Err(user(tr("AGY has no way yet to open a session from here in its app", "AGY ยังไม่มีทางเปิด session จากที่นี่ในแอพ"))) })?;
         Ok(())
     }
     /// Takes a session back from the app, with whatever was said there.
@@ -632,7 +633,7 @@ impl Hosts {
         let talk = &Talk { naming: self.get(id)?.naming, ..talk.clone() };
         // On the person's own computer a guess would only keep the next message waiting.
         let suggest = !self.bridge.settings().skip_suggestions && account.local.is_none();
-        let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest)?, Agent::Agy => acp::open(&account, talk) };
+        let (mut cmd, mut driver): (_, Box<dyn Driver>) = match talk.agent { Agent::Claude => claude::open(&account, talk, suggest), Agent::Codex => codex::open(&account, talk, suggest)?, Agent::Agy => acp::open(&account, talk), Agent::Assistant => return Err(accounts::only_answers()) };
         // The guard ends it together with what it started. Dropping it would end it alone.
         cmd.env("INTERLINE_TALK", id).kill_on_drop(false);
         let (who, room) = (accounts::signed_in(&account), crate::context::now());
@@ -750,7 +751,7 @@ fn guess(s: &str) -> Option<String> {
 /// Runs the CLI itself in this terminal, on a session that was started here.
 pub fn resume_command(a: &Account, native: &str, folder: &str) -> std::process::Command {
     let mut c = proc::command(accounts::bin(a.agent), if Path::new(folder).is_dir() { Path::new(folder) } else { &HOME }, &accounts::env_for(a));
-    match a.agent { Agent::Claude => c.args(["--resume", native]), Agent::Codex => c.args(["resume", native]), Agent::Agy => c.args(["--conversation", native]) };
+    match a.agent { Agent::Claude => c.args(["--resume", native]), Agent::Codex => c.args(["resume", native]), Agent::Agy => c.args(["--conversation", native]), Agent::Assistant => &mut c };
     c.into_std()
 }
 /// What a session cannot know by itself: where its words are read, and what can be seen there.

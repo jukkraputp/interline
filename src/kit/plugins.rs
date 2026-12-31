@@ -67,7 +67,7 @@ pub async fn installed(a: &Account) -> Result<Vec<Plugin>> {
     match a.agent {
         Agent::Claude => Ok(claude(&serde_json::from_str(&cli(a, &["plugin", "list", "--json"]).await?).context("claude plugin list")?)),
         Agent::Codex => Ok(shop(a).await?.plugins.into_iter().filter(|p| p.installed).collect()),
-        Agent::Agy => Err(crate::accounts::not_for_agy()),
+        Agent::Agy | Agent::Assistant => Err(crate::accounts::not_for_agy()),
     }
 }
 fn claude(v: &Value) -> Vec<Plugin> {
@@ -113,7 +113,7 @@ fn codex(v: &Value, home: &Path) -> Vec<Plugin> {
 
 pub async fn shop(a: &Account) -> Result<Shop> {
     let (mut plugins, markets, problems) = match a.agent {
-        Agent::Agy => return Err(crate::accounts::not_for_agy()),
+        Agent::Agy | Agent::Assistant => return Err(crate::accounts::not_for_agy()),
         Agent::Claude => {
             let (p, m) = tokio::join!(cli(a, &["plugin", "list", "--available", "--json"]), cli(a, &["plugin", "marketplace", "list", "--json"]));
             let m: Value = serde_json::from_str(&m?).context("claude plugin marketplace list")?;
@@ -142,7 +142,7 @@ pub enum Do { Install, On, Off, Update, Remove }
 pub async fn act(a: &Account, id: &str, what: Do) -> Result<()> {
     let id = plain(id, tr("plugin name", "ชื่อปลั๊กอิน"))?;
     let args: &[&str] = match (a.agent, what) {
-        (Agent::Agy, _) => return Err(crate::accounts::not_for_agy()),
+        (Agent::Agy | Agent::Assistant, _) => return Err(crate::accounts::not_for_agy()),
         // Without -y: a plugin whose marketplace has a command run first is turned down here, and left to the person.
         (Agent::Claude, Do::Install) => &["plugin", "install", id, "--scope", "user", "--json"],
         (Agent::Claude, Do::On) => &["plugin", "enable", id, "--scope", "user"],
@@ -169,7 +169,7 @@ pub async fn market(a: &Account, name: &str, what: DoMarket) -> Result<()> {
     let home = crate::paths::user_home();
     let full = name.strip_prefix("~/").map(|r| home.join(r).to_string_lossy().into_owned());
     let args: [&str; 4] = match (a.agent, what) {
-        (Agent::Agy, _) => return Err(crate::accounts::not_for_agy()),
+        (Agent::Agy | Agent::Assistant, _) => return Err(crate::accounts::not_for_agy()),
         (_, DoMarket::Add) => ["plugin", "marketplace", "add", full.as_deref().unwrap_or(name)],
         (Agent::Claude, DoMarket::Update) => ["plugin", "marketplace", "update", name],
         (Agent::Codex, DoMarket::Update) => ["plugin", "marketplace", "upgrade", name],

@@ -27,7 +27,7 @@ impl Line {
         self.send(match self.agent {
             Agent::Claude => { let mut r = with; r["subtype"] = what.into(); json!({ "type": "control_request", "request_id": name, "request": r }) }
             Agent::Codex => json!({ "id": id, "method": what, "params": with }),
-            Agent::Agy => json!({ "jsonrpc": "2.0", "id": id, "method": what, "params": with }),
+            Agent::Agy | Agent::Assistant => json!({ "jsonrpc": "2.0", "id": id, "method": what, "params": with }),
         }).await?;
         while let Some(l) = self.out.next_line().await? {
             let Ok(mut m) = serde_json::from_str::<Value>(&l) else { continue };
@@ -62,7 +62,7 @@ pub async fn within<T>(a: &Account, place: &Path, servers: bool, limit: Duration
     match a.agent {
         Agent::Claude => { c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--settings", r#"{"disableAllHooks":true}"#]); if !servers { c.arg("--strict-mcp-config"); } }
         Agent::Codex => { c.arg("app-server"); }
-        Agent::Agy => { c.arg("acp"); }
+        Agent::Agy | Agent::Assistant => { c.arg("acp"); }
     }
     let mut child = c.stderr(Stdio::null()).spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { user(say!("The command {} was not found on this computer", "ไม่พบคำสั่ง {} ในเครื่อง", a.agent.id())) } else { e.into() })?;
     let (input, out) = (child.stdin.take().context("stdin")?, BufReader::new(child.stdout.take().context("stdout")?).lines());
@@ -70,8 +70,8 @@ pub async fn within<T>(a: &Account, place: &Path, servers: bool, limit: Duration
     let got = tokio::time::timeout(limit, async {
         line.hello = match a.agent {
             Agent::Claude => line.ask("initialize", json!({})).await?,
-            Agent::Codex => line.ask("initialize", json!({ "clientInfo": { "name": "interline", "title": "Interline", "version": env!("CARGO_PKG_VERSION") } })).await?,
-            Agent::Agy => line.ask("initialize", super::acp::hello()).await?,
+            Agent::Codex => line.ask("initialize", json!({ "clientInfo": { "name": "interline", "title": "Interline", "version": env!("CARGO_PKG_VERSION") }, "capabilities": { "experimentalApi": true } })).await?, // the queue of a session is still behind this
+            Agent::Agy | Agent::Assistant => line.ask("initialize", super::acp::hello()).await?,
         };
         if a.agent == Agent::Codex { line.send(json!({ "method": "initialized" })).await?; }
         work(&mut line).await

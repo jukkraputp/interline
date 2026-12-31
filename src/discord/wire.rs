@@ -20,7 +20,7 @@ const AGENT: &str = concat!("DiscordBot (https://github.com/jukkraputp/interline
 
 /// Trusts whom the computer trusts, as the browser here does.
 #[allow(deprecated)] // the other one has to be built with a C compiler and more
-fn tls() -> Result<rustls::ClientConfig> {
+pub fn tls() -> Result<rustls::ClientConfig> {
     use rustls_platform_verifier::BuilderVerifierExt;
     Ok(rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions()?.with_platform_verifier()?.with_no_client_auth())
 }

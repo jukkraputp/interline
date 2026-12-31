@@ -6,6 +6,7 @@ import { LimitList } from './Limits.tsx';
 import { ErrandBox, startErrand } from './Errand.tsx';
 import { agentName } from './LineMap.tsx';
 import { LocalPick, NEW, complete } from './LocalPick.tsx';
+import { Assistants } from './Assistants.tsx';
 import { REMOTE } from './Connections.tsx';
 import { tr } from './tr.ts';
 
@@ -29,9 +30,9 @@ export function Accounts({ statuses, check }: { statuses: Record<string, Account
   return (
     <main className="page">
       <h1>{tr('Accounts', 'บัญชี')}</h1>
-      <p className="muted">{tr('Each account has a folder of its own. You sign in through the real CLI. Interline does not store keys or tokens, and does not switch accounts by itself when a quota runs out', 'แต่ละบัญชีมีโฟลเดอร์ของตัวเอง ล็อกอินทำผ่าน CLI ตัวจริง Interline ไม่บันทึก key หรือ token และไม่สลับบัญชีเองเมื่อโควตาหมด')}</p>
+      <p className="muted">{tr('Each account has a folder of its own. You sign in through the real CLI. Interline keeps no keys or tokens in its files, and does not switch accounts by itself when a quota runs out', 'แต่ละบัญชีมีโฟลเดอร์ของตัวเอง ล็อกอินทำผ่าน CLI ตัวจริง Interline ไม่เขียน key หรือ token ลงไฟล์ และไม่สลับบัญชีเองเมื่อโควตาหมด')}</p>
       <Unbridged statuses={statuses} check={check} />
-      {state.accounts.map((a) => <AccountRow key={a.id} account={a} s={statuses[a.id]} check={() => check(a.id)} />)}
+      {state.accounts.filter((a) => a.agent !== 'assistant').map((a) => <AccountRow key={a.id} account={a} s={statuses[a.id]} check={() => check(a.id)} />)}
       <form className="entry" onSubmit={(e) => { e.preventDefault(); api('POST', 'accounts', { agent, label, billing, ...(billing === 'local' ? { local } : {}) }).then(() => { setLabel(''); setAgent('claude'); setBilling('subscription'); setLocal(NEW); }, fail); }}>
         <h2>{tr('Add an account', 'เพิ่มบัญชี')}</h2>
         <div className="grid">
@@ -43,6 +44,7 @@ export function Accounts({ statuses, check }: { statuses: Record<string, Account
         {agent === 'agy' && <p className="hint">{AGY}{tr(' uses the Google sign-in that agy keeps on this computer, so there can be only one account', ' ใช้ล็อกอิน Google ที่ agy จำไว้ในเครื่องนี้ จึงมีได้บัญชีเดียว')}</p>}
         <button disabled={!label.trim() || (billing === 'local' && !complete(local))}>{tr('Add account', 'เพิ่มบัญชี')}</button>
       </form>
+      <Assistants statuses={statuses} check={check} />
       <section className="entry">
         <h2>{tr('Helper accounts', 'บัญชีของผู้ช่วย')}</h2>
         <p className="muted">{tr('When a session calls the other side for help, the helper uses the quota of this account', 'เมื่อ session ฝั่งหนึ่งเรียกอีกฝั่ง ผู้ช่วยจะใช้โควตาของบัญชีนี้')}</p>

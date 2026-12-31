@@ -11,6 +11,7 @@ import { LATELY, letters, post, type Letter, type Note, type Post } from './lett
 import { DAY, HOUR, MINUTE, began, brief, draw, marks, pick, place, type Drawn } from './trail.ts';
 import type { Agent, Stop, Trail } from './types.ts';
 import { noun, tr } from './tr.ts';
+import { agentName } from './LineMap.tsx';
 
 /** The height of a row, the same as in the styles. */
 const TALL = 104, NARROW = 860, SIDES = 200 + 296;
@@ -61,10 +62,10 @@ export function Board({ rows, still, onShown }: { rows: Row[]; still: boolean; o
 
 /** What a helper was called for, as far as its role says so. */
 function useWhy(): (s: Stop) => string {
-  const { asks, roles } = useApp().state;
+  const { asks, roles, accounts } = useApp().state;
   return (s) => {
     const a = asks.find((a) => a.agent === s.agent && Math.abs(a.startedAt - s.at) < 20_000), role = a?.role ? `${a.role} ${roles.find((r) => r.id === a.role)?.name ?? ''}` : '';
-    return `${{ claude: 'Claude', codex: 'Codex', agy: 'AGY' }[s.agent ?? 'codex']} ${a?.to ? tr('answers', 'ตอบ') : /review|ตรวจ/i.test(role) || a?.access === 'read' ? tr('reviews', 'ตรวจ') : tr('helps', 'ช่วย')}`;
+    return `${{ claude: 'Claude', codex: 'Codex', agy: 'AGY', assistant: accounts.find((x) => x.id === a?.account)?.label ?? agentName('assistant') }[s.agent ?? 'codex']} ${a?.to ? tr('answers', 'ตอบ') : /review|ตรวจ/i.test(role) || a?.access === 'read' ? tr('reviews', 'ตรวจ') : tr('helps', 'ช่วย')}`;
   };
 }
 const Y = 44, LOW = 72;

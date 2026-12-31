@@ -3,7 +3,7 @@ import YAML from 'yaml';
 import type { Pipeline, Step, Worker } from './types.ts';
 import { api, useApp } from './api.ts';
 import { Action, Field } from './bits.tsx';
-import { LineMap } from './LineMap.tsx';
+import { LineMap, agentName } from './LineMap.tsx';
 import { tr } from './tr.ts';
 
 export function Pipelines({ id }: { id: string }) {
@@ -106,7 +106,7 @@ function Editor({ id }: { id: string }) {
     const set = (k: keyof Worker, v: string) => { const n = { ...w, [k]: v || undefined } as Worker; if (k === 'agent') { delete n.account; delete n.model; } onChange(n); };
     return (
       <div className="grid">
-        <Field label={tr('Which CLI', 'ใช้อะไร')}><select value={w.agent} onChange={(e) => set('agent', e.target.value)}><option value="claude">Claude Code</option><option value="codex">Codex</option>{(w.agent === 'agy' || state.accounts.some((a) => a.agent === 'agy')) && <option value="agy">Antigravity</option>}</select></Field>
+        <Field label={tr('Which CLI', 'ใช้อะไร')}><select value={w.agent} onChange={(e) => set('agent', e.target.value)}><option value="claude">Claude Code</option><option value="codex">Codex</option>{(w.agent === 'agy' || state.accounts.some((a) => a.agent === 'agy')) && <option value="agy">Antigravity</option>}{!lead && (w.agent === 'assistant' || state.accounts.some((a) => a.agent === 'assistant')) && <option value="assistant">{agentName('assistant')}</option>}</select></Field>
         <Field label={tr('Model', 'โมเดล')}><input value={w.model ?? ''} list={w.agent === 'claude' ? 'models-claude' : undefined} onChange={(e) => set('model', e.target.value)} placeholder={tr('CLI\'s default', 'ค่าเริ่มต้นของ CLI')} /></Field>
         <Field label="Effort"><input value={w.effort ?? ''} list="efforts" onChange={(e) => set('effort', e.target.value)} placeholder={tr('CLI\'s default', 'ค่าเริ่มต้นของ CLI')} /></Field>
         <Field label={tr('Role', 'บทบาท')}><select value={w.role ?? ''} onChange={(e) => set('role', e.target.value)}><option value="">General</option>{state.roles.filter((r) => !lead || r.output !== 'verdict').map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></Field>

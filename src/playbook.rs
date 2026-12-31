@@ -12,9 +12,11 @@ pub fn list(pipelines: &[Pipeline], roles: &[Role]) -> String {
 }
 
 fn how(w: &Worker, access: Access, judge: bool, more: &str) -> String {
+    let access = if w.agent == Agent::Assistant { Access::Read } else { access };
     let mut a = vec![format!("agent \"{}\"", w.agent.id()), format!("access \"{}\"", if access == Access::Write { "write" } else { "read" })];
     for (k, v) in [("role", &w.role), ("model", &w.model), ("effort", &w.effort), ("account", &w.account)] { if let Some(v) = v { a.push(format!("{k} \"{v}\"")); } }
     if judge { a.push("diff_from set to the commit you started from".into()); }
+    if w.agent == Agent::Assistant { a.push("files set to the files it needs to see, since it cannot open any".into()); }
     if !more.is_empty() { a.push(more.into()); }
     a.join(", ")
 }

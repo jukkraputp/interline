@@ -58,6 +58,7 @@ fn want<'a>(q: &'a HashMap<String, String>, k: &str) -> Result<&'a str> { q.get(
 fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 
 #[derive(Deserialize)] struct Text { source: String }
+#[derive(Deserialize)] struct Service { url: String, #[serde(default)] key: Option<String>, #[serde(default)] var: Option<String>, /** The assistant whose key it is, when none is given. */ #[serde(default)] id: Option<String> }
 #[derive(Deserialize)] struct NewAccount { agent: Agent, label: String, billing: Billing, #[serde(default)] local: Option<Local> }
 #[derive(Deserialize)] struct Auth { billing: Billing, #[serde(default)] var: Option<String> }
 #[derive(Deserialize)] struct Say { text: String, #[serde(default)] files: Vec<String> }
@@ -228,8 +229,23 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/rules", get(|| async { ok(json!({ "source": std::fs::read_to_string(at("rules.md")).unwrap_or_default() })) })
             .put(|b: Bytes| async move { write_atomic(&at("rules.md"), &body::<Text>(&b)?.source)?; done() }))
         .route("/api/accounts", post(|State(e): App, b: Bytes| async move { let n: NewAccount = body(&b)?; let a = accounts::add(n.agent, &n.label, n.billing, n.local)?; e.bridge.push(&Push::Library); ok(a) }))
+        .route("/api/assistants", post(|State(e): App, b: Bytes| async move { let a = accounts::set_assistant(None, body(&b)?).await?; accounts::read_shell(std::slice::from_ref(&a)).await; e.bridge.push(&Push::Library); ok(a) }))
+        .route("/api/assistants/models", post(|b: Bytes| async move {
+            let w: Service = body(&b)?;
+            // The key that is typed, the variable that is named, or what an assistant has already. That one only goes to where it is for.
+            let has = w.id.as_deref().map(accounts::get).transpose()?.filter(|a| a.api.as_ref().is_some_and(|p| crate::assistant::address(&w.url).is_ok_and(|u| u == p.url)));
+            let key = match (w.key.as_deref().map(str::trim).filter(|k| !k.is_empty()), w.var.as_deref().map(str::trim).filter(|v| !v.is_empty())) {
+                (Some(k), _) => Some(crate::keys::checked(k)?.to_string()),
+                (None, Some(v)) => accounts::look_up(v).await?,
+                (None, None) => match &has { Some(a) => crate::assistant::key(a).await, None => None },
+            };
+            let (url, models) = crate::assistant::look(&w.url, key.as_deref()).await?;
+            ok(json!({ "url": url, "models": models }))
+        }))
+        .route("/api/assistants/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { let a = accounts::set_assistant(Some(&id), body(&b)?).await?; accounts::read_shell(std::slice::from_ref(&a)).await; models::forget(&id); e.bridge.push(&Push::Library); ok(a) }))
         .route("/api/accounts/{id}", delete(|State(e): App, Seg(id): Seg<String>| async move {
             for r in e.remotes.list().into_iter().filter(|r| r.remote.account == id) { e.remotes.turn_off(&r.key).await?; }
+            if accounts::get(&id).is_ok_and(|a| a.agent == Agent::Assistant) { crate::keys::forget(&id).await; crate::assistant::forget(&id); }
             accounts::remove(&id)?;
             changed(&e)
         }).put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move {

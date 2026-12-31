@@ -34,7 +34,7 @@ fn file(a: &Account) -> PathBuf {
     let f = match a.agent {
         Agent::Claude => home.join("CLAUDE.md"),
         Agent::Codex => Some(home.join("AGENTS.override.md")).filter(|f| fs::read_to_string(f).is_ok_and(|t| !t.trim().is_empty())).unwrap_or_else(|| home.join("AGENTS.md")),
-        Agent::Agy => home.join("AGENTS.md"), // never asked for: it only helps
+        Agent::Agy | Agent::Assistant => home.join("AGENTS.md"), // never asked for: it only helps
     };
     // Written through a link, such as one into a folder of dotfiles, and not over it.
     f.real().unwrap_or(f)

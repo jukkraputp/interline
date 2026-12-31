@@ -66,6 +66,7 @@ irm https://raw.githubusercontent.com/jukkraputp/interline/main/install.ps1 | ie
 - เปิด อนุญาต ตอบ และหยุด session ของ Claude Code, Codex และ Antigravity ของ Google ได้ในที่เดียว
 - แยกหลายบัญชี และเห็นโควตาที่เหลือของแต่ละบัญชี
 - เอา session เข้า [channel ของ Discord](docs/guide.th.md#ใน-channel-ของ-discord) หรือ[แชร์ให้เพื่อนร่วมทีม](docs/guide.th.md#ทำงานร่วมกับคนอื่น)
+- ถามโมเดลที่มีแค่ API key เช่น DeepSeek เป็น[ผู้ช่วย](docs/guide.th.md#ผู้ช่วยแบบ-api)
 - ใช้[โมเดลในเครื่อง](docs/guide.th.md#โมเดลในเครื่อง)ผ่าน Ollama หรือ LM Studio
 - เขียน [playbook](docs/guide.th.md#playbook) ว่า agent ตัวไหนวางแผน เขียน และตรวจ
 

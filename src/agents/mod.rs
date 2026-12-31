@@ -49,6 +49,7 @@ pub async fn run(t: Turn, host: Arc<Host>, memory: &Memory, permit: &Permit, sto
         Agent::Claude => claude::start(&t, host)?,
         Agent::Codex => codex::start(&t, host)?,
         Agent::Agy => acp::start(&t, host),
+        Agent::Assistant => return Err(crate::accounts::only_answers()),
     };
     drive(cmd, talk.as_mut(), agent, memory, permit, stop).await
 }

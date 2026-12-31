@@ -17,9 +17,9 @@ export function took(from: number, to: number): string {
   if (n < 1) return tr('under 1 s', 'ไม่ถึง 1 วิ');
   return n < 60 ? tr(`${n} s`, `${n} วิ`) : tr(`${Math.floor(n / 60)} min ${n % 60} s`, `${Math.floor(n / 60)} นาที ${n % 60} วิ`);
 }
-export const cliName = (a: Agent) => ({ claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' })[a];
+export const cliName = (a: Agent) => ({ claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', assistant: tr('API assistant', 'ผู้ช่วยแบบ API') })[a];
 /** Holds sessions of its own, and not only helps. */
-export const isFull = (a: { agent: Agent }) => a.agent !== 'agy';
+export const isFull = (a: { agent: Agent }) => a.agent === 'claude' || a.agent === 'codex';
 /** A session that was given no folder works in an empty one of its own, which the engine keeps under this name. */
 export const homeless = (p: string) => /[\\/]no-folder[\\/][^\\/]+$/.test(p);
 /** A path without the folder it starts with. */

@@ -523,7 +523,8 @@ impl Bridge {
                     Got::Yes => Some(format!("Delivered to {about} as message {id}. It works on it now, and its answer stays there. It can write back to you by itself.")),
                     Got::Handed if !open => Some(format!("In line for {about} as message {id}. It is not open now. Codex gives it the message once the person opens it.")),
                     // Codex looks for new messages every few seconds.
-                    Got::Handed if since.elapsed() > Duration::from_secs(15) => Some(format!("In line for {about} as message {id}, which is busy. Its CLI holds the message and gives it over when it is free{}.", unsteered(&a))),
+                    // A "stop" that does not get through is told of sooner.
+                    Got::Handed if since.elapsed() > Duration::from_secs(if unsteered(&a).is_empty() { 15 } else { 5 }) => Some(format!("In line for {about} as message {id}, which is busy. Its CLI holds the message and gives it over when it is free{}.", unsteered(&a))),
                     Got::Unsure if since.elapsed() > Duration::from_secs(15) => Some(format!("Not sure whether {about} got message {id}. Do not send it again. Look with `messages` in a while, or ask the person to look there.")),
                     Got::No if since.elapsed() > Duration::from_secs(2) => Some(format!("In line for {about} as message {id}, which is busy. It gets the message {when}.")),
                     _ => None,

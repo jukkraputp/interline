@@ -16,7 +16,7 @@ pub fn read(a: &Account, native: &str, folder: &str) -> Option<Vec<Item>> {
     let file = find_record(a, native, folder)?;
     let rows = tail(&file, file.metadata().ok()?.len(), MOST)?;
     let mut items: Vec<Item> = vec![];
-    for c in rows.iter().flat_map(|r| match a.agent { Agent::Claude => claude_row(r), Agent::Codex => codex_row(r), Agent::Agy => vec![] }) {
+    for c in rows.iter().flat_map(|r| match a.agent { Agent::Claude => claude_row(r), Agent::Codex => codex_row(r), Agent::Agy | Agent::Assistant => vec![] }) {
         match c {
             Change::Item(i) => match items.iter_mut().find(|x| x.id == i.id) { Some(x) => *x = i, None => items.push(i) },
             Change::Ended(id, out, ok) => if let Some(x) = items.iter_mut().find(|x| x.id == id) { x.output = clip(out.trim_end(), 12_000); x.state = if ok { StepState::Done } else { StepState::Failed }; },

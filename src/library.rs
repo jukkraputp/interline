@@ -25,7 +25,7 @@ fn opt(v: &Value) -> Option<String> { let s = text(v); let s = s.trim(); (!s.is_
 fn list(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().map(text).filter(|s| !s.is_empty()).collect() }
 
 fn worker(raw: &Value, place: &str) -> Result<Worker> {
-    let agent = Agent::parse(&text(&raw["agent"])).ok_or_else(|| user(say!("{place}: agent has to be claude, codex or agy", "{place}: agent ต้องเป็น claude, codex หรือ agy")))?;
+    let agent = Agent::parse(&text(&raw["agent"])).ok_or_else(|| user(say!("{place}: agent has to be claude, codex, agy or assistant", "{place}: agent ต้องเป็น claude, codex, agy หรือ assistant")))?;
     Ok(Worker { agent, account: opt(&raw["account"]), model: opt(&raw["model"]), effort: opt(&raw["effort"]), role: opt(&raw["role"]) })
 }
 fn fail_rule(raw: &Value, place: &str) -> Result<Option<FailRule>> {
@@ -50,10 +50,13 @@ pub fn parse_pipeline(id: &str, source_text: &str, source: Source) -> Result<Pip
             Some("agent") => {
                 let access = match &s["access"] { Value::Null => None, Value::String(a) if a == "read" => Some(Access::Read), Value::String(a) if a == "write" => Some(Access::Write), _ => return Err(user(say!("{place}: access has to be read or write", "{place}: access ต้องเป็น read หรือ write"))) };
                 let output = match &s["output"] { Value::Null => None, Value::String(o) if o == "text" => Some(OutputKind::Text), Value::String(o) if o == "verdict" => Some(OutputKind::Verdict), _ => return Err(user(say!("{place}: output has to be text or verdict", "{place}: output ต้องเป็น text หรือ verdict"))) };
-                Step::Agent(AgentStep { id: sid, title, worker: worker(s, &place)?, prompt, inputs, access, output, on_fail })
+                let w = worker(s, &place)?;
+                if w.agent == Agent::Assistant && access == Some(Access::Write) { return Err(user(say!("{place}: an API assistant only answers, so its access cannot be write", "{place}: ผู้ช่วยแบบ API ตอบได้อย่างเดียว ตั้ง access เป็น write ไม่ได้"))); }
+                Step::Agent(AgentStep { id: sid, title, worker: w, prompt, inputs, access, output, on_fail })
             }
             Some("race") => {
                 let workers = s["workers"].as_array().into_iter().flatten().enumerate().map(|(n, w)| worker(w, &say!("{place} worker {}", "{place} คนที่ {}", n + 1))).collect::<Result<Vec<_>>>()?;
+                if workers.iter().any(|w| w.agent == Agent::Assistant) { return Err(user(say!("{place}: an API assistant cannot change files, so it cannot take part in a race", "{place}: ผู้ช่วยแบบ API แก้ไฟล์ไม่ได้ เลยแข่งไม่ได้"))); }
                 if !(2..=4).contains(&workers.len()) { return Err(user(say!("{place}: a race has 2 to 4 workers", "{place}: แข่งได้ 2 ถึง 4 ตัว"))); }
                 Step::Race(RaceStep { id: sid, title, prompt, inputs, workers })
             }
@@ -66,6 +69,7 @@ pub fn parse_pipeline(id: &str, source_text: &str, source: Source) -> Result<Pip
         });
     }
     match &steps[0] {
+        Step::Agent(s) if s.worker.agent == Agent::Assistant => return Err(user(say!("{}: the first step is the orchestrator, which an API assistant cannot be", "{}: step แรกเป็น orchestrator ใช้ผู้ช่วยแบบ API ไม่ได้", s.id))),
         Step::Agent(s) if s.output != Some(OutputKind::Verdict) => {}
         Step::Agent(s) => return Err(user(say!("{}: the first step is the orchestrator, so its output cannot be verdict", "{}: step แรกเป็น orchestrator จึงให้ output เป็น verdict ไม่ได้", s.id))),
         _ => return Err(user(tr("The first step has to be of kind: agent, because it is the orchestrator of the whole run", "step แรกต้องเป็น kind: agent เพราะจะเป็น orchestrator ของทั้ง run"))),
@@ -178,7 +182,7 @@ mod tests {
     fn pipelines_are_checked_before_use() {
         bad("steps: []", "at least 1");
         bad("steps: [{id: a, kind: shell, run: ls}]", "orchestrator");
-        bad("steps: [{id: a, kind: agent, agent: gemini}]", "claude, codex or agy");
+        bad("steps: [{id: a, kind: agent, agent: gemini}]", "claude, codex, agy or assistant");
         bad("steps: [{id: a, kind: agent, agent: claude, output: verdict}]", "cannot be verdict");
         bad("steps: [{id: a, kind: agent, agent: claude}, {id: b, kind: agent, agent: codex, inputs: [c]}]", "There is no \"c\"");
         bad("steps: [{id: a, kind: agent, agent: claude}, {id: b, kind: shell, run: ls, onFail: {goto: b}}]", "an earlier step");

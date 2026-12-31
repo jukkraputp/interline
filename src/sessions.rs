@@ -138,7 +138,7 @@ pub fn title(a: &Account, id: &str, folder: &str) -> Option<String> {
     match a.agent {
         Agent::Claude => { let f = find_record(a, id, folder)?; let size = f.metadata().ok()?.len(); given(&tail(&f, size, TAIL)?) }
         Agent::Codex => index(&accounts::home(a)).remove(id),
-        Agent::Agy => None,
+        Agent::Agy | Agent::Assistant => None,
     }
 }
 /// The records below a folder that were written to in the last two days.
@@ -226,7 +226,7 @@ pub fn find_record(a: &Account, id: &str, folder: &str) -> Option<PathBuf> {
             Some(projects.join(slug).join(format!("{id}.jsonl"))).filter(|f| f.exists()).or_else(|| find(&projects, 1, &|n| n == format!("{id}.jsonl")))
         }
         Agent::Codex => { let name = |n: &str| n.starts_with("rollout-") && n.ends_with(&format!("{id}.jsonl")); find(&accounts::home(a).join("sessions"), 3, &name).or_else(|| find(&accounts::home(a).join("archived_sessions"), 3, &name)) }
-        Agent::Agy => None,
+        Agent::Agy | Agent::Assistant => None,
     }
 }
 fn line(s: &str, max: usize) -> Option<String> { Some(headline(s, max)).filter(|l| !l.is_empty()) }

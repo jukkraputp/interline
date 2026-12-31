@@ -31,7 +31,7 @@ pub fn id_in(agent: Agent, s: &str) -> Option<String> {
     match agent {
         Agent::Claude => ["session_", "cse_"].iter().find_map(|p| s.match_indices(p).map(|(i, _)| word(&s[i + p.len()..])).find(|w| (10..=64).contains(&w.len())).map(|w| format!("{p}{w}"))),
         Agent::Codex => s.split(|c: char| !c.is_ascii_hexdigit() && c != '-').find(|w| w.split('-').map(str::len).eq([8, 4, 4, 4, 12])).map(str::to_lowercase),
-        Agent::Agy => None,
+        Agent::Agy | Agent::Assistant => None,
     }
 }
 /// The two names that a session of Claude Code goes by there differ only in how they begin.

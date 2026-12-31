@@ -3,6 +3,7 @@
 //! along, and what they write waits for the person to let it in, as a message from another computer does.
 mod profile;
 pub mod wire;
+pub use wire::tls;
 pub mod words;
 use crate::bridge::{Bridge, new_id, now};
 use crate::error::user;
@@ -454,7 +455,12 @@ impl Discord {
         } else {
             match kind {
                 4 => json!({ "type": 8, "data": { "choices": self.offers(&d, mine).await } }),
-                3 => self.chosen(&d),
+                3 => {
+                    // A press can be quicker than Discord's own word that the message with the button is there.
+                    let key = d["data"]["custom_id"].as_str().and_then(|i| i.split_once(':')).map_or("", |(k, _)| k);
+                    for _ in 0..15 { if self.cards.lock().unwrap().contains_key(key) { break; } tokio::time::sleep(Duration::from_millis(100)).await; }
+                    self.chosen(&d)
+                }
                 2 => {
                     let sub = &d["data"]["options"][0];
                     let arg = |n: &str| sub["options"].as_array().into_iter().flatten().find(|o| o["name"] == n).and_then(|o| o["value"].as_str()).unwrap_or_default().to_string();

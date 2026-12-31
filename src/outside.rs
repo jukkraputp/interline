@@ -33,7 +33,7 @@ fn inbox(home: &Path, id: &str) -> Option<PathBuf> {
 }
 /// Whether a message can get to it now.
 pub fn reachable(a: &Account, id: &str) -> bool {
-    match a.agent { Agent::Codex => true, Agent::Claude => cfg!(unix) && inbox(&accounts::home(a), id).is_some(), Agent::Agy => false }
+    match a.agent { Agent::Codex => true, Agent::Claude => cfg!(unix) && inbox(&accounts::home(a), id).is_some(), Agent::Agy | Agent::Assistant => false }
 }
 /// Hands the text over. Codex reads it when it is free, Claude Code also between two steps of its work.
 /// An error means that it did not arrive, and false that this is not known.
@@ -55,7 +55,7 @@ pub async fn put(a: &Account, id: &str, text: &str) -> Result<bool> {
             let door = inbox(&accounts::home(a), id).ok_or_else(|| user("That Claude Code session cannot be reached: it is closed, or older than 2.1.224, or messages between sessions are switched off in it."))?;
             knock(&door, &format!("{}\n", json!({ "type": "user", "message": { "role": "user", "content": text } }))).await
         }
-        Agent::Agy => Err(user("AGY has no way to take a message from outside.")),
+        Agent::Agy | Agent::Assistant => Err(user("AGY has no way to take a message from outside.")),
     }
 }
 #[cfg(unix)]

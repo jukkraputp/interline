@@ -1,6 +1,7 @@
 mod accounts;
 mod agents;
 mod app;
+mod assistant;
 mod bridge;
 mod context;
 mod discord;
@@ -19,6 +20,7 @@ mod host;
 mod improve;
 mod instructions;
 mod lang;
+mod keys;
 mod kit;
 mod http;
 mod library;

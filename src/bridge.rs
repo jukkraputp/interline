@@ -66,6 +66,8 @@ pub struct AskArgs {
     pub diff_from: Option<String>,
     pub step: Option<String>,
     #[serde(default)] pub isolated: bool,
+    /// Only for an assistant, which cannot open files by itself.
+    #[serde(default)] pub files: Vec<String>,
     /// Only for a message to an open session.
     pub wait: Option<bool>,
     /// Only for a message to an open session: into the work that runs there, or after it.
@@ -329,7 +331,7 @@ impl Bridge {
         let (usual, may) = (self.settings().accounts, self.allowed(c));
         let read = match self.limits.get().and_then(Weak::upgrade) { Some(l) => l.fresh().await, None => Default::default() };
         let all: Vec<Value> = accounts::load()?.iter().filter(|a| may.as_ref().is_none_or(|ids| ids.contains(&a.id))).map(|a| json!({
-            "id": a.id, "name": a.label, "agent": a.agent, "usual": usual.get(&a.agent).map_or(a.agent.id(), String::as_str) == a.id,
+            "id": a.id, "name": a.label, "agent": a.agent, "model": a.api.as_ref().map(|p| &p.model), "for": a.api.as_ref().map(|p| &p.about).filter(|s| !s.is_empty()), "usual": usual.get(&a.agent).map_or(a.agent.id(), String::as_str) == a.id,
             "used": read.get(&a.id).map(|r| r.windows.iter().map(|w| { let new = w.resets_at.is_some_and(|t| t < now()); json!({
                 "limit": match w.minutes { 0 => "this period".into(), m if m % 1440 == 0 => format!("{} days", m / 1440), m => format!("{} hours", m / 60) }, "for": w.scope,
                 "percent": if new { 0.0 } else { w.used.round() }, "full_again_in_minutes": w.resets_at.filter(|_| !new).map(|t| (t - now()) / 60_000 + 1),
@@ -379,7 +381,9 @@ impl Bridge {
             None => None,
             Some(s) => Some(self.asks.lock().unwrap().iter().find(|x| x.session.as_ref() == Some(s)).cloned().ok_or_else(|| user(format!("No helper with session \"{s}\" is known, and no session on Interline's page has that id. Leave `session` out to start a new helper. `sessions` lists the ones that are open.")))?),
         };
-        let agent = earlier.as_ref().map(|e| e.agent).or(a.agent).unwrap_or(match from.agent { Agent::Claude => Agent::Codex, _ => Agent::Claude });
+        // An account says by itself which CLI it is for.
+        let named = a.account.as_deref().filter(|_| a.agent.is_none()).and_then(|id| accounts::get(id).ok()).map(|x| x.agent);
+        let agent = earlier.as_ref().map(|e| e.agent).or(a.agent).or(named).unwrap_or(match from.agent { Agent::Claude => Agent::Codex, _ => Agent::Claude });
         let folder = Path::new(&a.folder).real().ok().filter(|p| Path::new(&a.folder).is_absolute() && p.is_dir()).ok_or_else(|| user("`folder` must be the absolute path of an existing folder."))?;
         if folder.parent().is_none() || user_home().real().is_ok_and(|h| h.starts_with(&folder)) { return Err(user("`folder` is too wide. Use the project's own folder.")); }
         let repo = git::inspect(&folder.to_string_lossy()).await.ok();
@@ -388,7 +392,10 @@ impl Bridge {
         let role_id = a.role.clone().or_else(|| earlier.as_ref().and_then(|e| e.role.clone())).filter(|r| r != "general");
         let role = match &role_id { None => None, Some(id) => Some(lib.roles.iter().find(|r| r.id == *id).ok_or_else(|| user(format!("There is no role \"{id}\". Call `playbook` to see the roles.")))?) };
         let judge = role.is_some_and(|r| r.output == OutputKind::Verdict);
-        let access = if judge { Access::Read } else if a.isolated { Access::Write } else { a.access.or(earlier.as_ref().map(|e| e.access)).or(role.map(|r| r.access)).unwrap_or(Access::Read) };
+        let answers = agent == Agent::Assistant;
+        if answers && (a.isolated || a.access == Some(Access::Write)) { return Err(user("An assistant only answers. It cannot change files, so `isolated` and `access` \"write\" do not go with it. Ask it what to do and make the change yourself, or give the job to another agent.")); }
+        if !answers && !a.files.is_empty() { return Err(user("`files` is only for an assistant. This helper reads the files in `folder` by itself, so name them in `task`.")); }
+        let access = if judge || answers { Access::Read } else if a.isolated { Access::Write } else { a.access.or(earlier.as_ref().map(|e| e.access)).or(role.map(|r| r.access)).unwrap_or(Access::Read) };
         if (a.diff_from.is_some() || a.isolated) && repo.is_none() { return Err(user("This folder is not a git repository with a commit, which `diff_from` and `isolated` need. A helper can still work in it with `access`: \"write\".")); }
         if access == Access::Write && repo.is_none() && watch::too_wide(&folder, &user_home().real().unwrap_or_else(|_| user_home())) { return Err(user("A helper may not write in this folder: it is not a git repository, and it holds much more than one project. Use the folder of the project itself.")); }
         if a.isolated && a.session.is_some() { return Err(user("`isolated` starts fresh, so it cannot go with `session`.")); }
@@ -396,12 +403,15 @@ impl Bridge {
         let project = library::load_projects().into_iter().find(|p| repo.as_ref().is_some_and(|r| r.root == p.path));
 
         let mut prompt = a.task.trim().to_string();
+        if answers { prompt += &crate::assistant::files(&folder, &a.files)?; }
         if let (Some(base), Some(r)) = (&a.diff_from, &repo) {
             if base.starts_with('-') { return Err(user("`diff_from` must be a commit or branch.")); }
             const MAX: usize = 120_000;
             let root = Path::new(&r.root);
             let d = git::diff(root, base, &git::snapshot(root).await?, MAX).await?;
-            prompt += &format!("\n\n<diff from=\"{base}\">\n{}\n</diff>{}", if d.trim().is_empty() { "(nothing changed)" } else { d.trim() }, if d.len() >= MAX { "\nThe diff is cut here. Read the files for the rest." } else { "" });
+            let whole = d.len() < MAX;
+            let d = if answers { crate::assistant::safe_diff(&d) } else { d };
+            prompt += &format!("\n\n<diff from=\"{base}\">\n{}\n</diff>{}", if d.trim().is_empty() { "(nothing changed)" } else { d.trim() }, if whole { "" } else if answers { "\nThe diff is cut here. Say which files you need to see for the rest." } else { "\nThe diff is cut here. Read the files for the rest." });
         }
 
         self.helped(c, &account.id);
@@ -423,7 +433,7 @@ impl Bridge {
 
         let plain = self.is_plain(c);
         let job = Job { id: &id, folder, repo: repo.as_ref().map(|r| PathBuf::from(&r.root)), project, account, access, judge, isolated: a.isolated, model: a.model, effort: a.effort, resume: a.session,
-            system: [library::load_rules(repo.as_ref().map_or(Path::new("/nonexistent"), |r| Path::new(&r.root))), role.map(|r| r.body.clone()).unwrap_or_default(), HELPER.into()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"), prompt, plain };
+            system: [library::load_rules(repo.as_ref().map_or(Path::new("/nonexistent"), |r| Path::new(&r.root))), role.map(|r| r.body.clone()).unwrap_or_default(), if answers { String::new() } else { HELPER.into() }].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"), prompt, plain };
         let r = self.carry_out(job, tell, &stop).await;
         self.change(&id, |x| {
             x.activity.clear();
@@ -441,6 +451,15 @@ impl Bridge {
     /// The account that a job for `agent` runs on, within what the person lets this session use.
     async fn account_for(&self, from: &Account, c: &Caller, agent: Agent, named: Option<String>) -> Result<Account> {
         if self.is_plain(c) && !crate::plain::can(agent) { return Err(user("This session goes only by the instructions of its folder, and AGY cannot be told to. Use another agent.")); }
+        if agent == Agent::Assistant && named.is_none() && !self.settings().accounts.contains_key(&agent) {
+            let may = self.allowed(c);
+            let all: Vec<Account> = accounts::load()?.into_iter().filter(|x| x.agent == agent && may.as_ref().is_none_or(|ids| ids.contains(&x.id))).collect();
+            match &all[..] {
+                [] => return Err(user("The person has added no API assistant that this session may ask. Use another agent, or tell them that one can be added on the accounts page of Interline.")),
+                [one] => { accounts::ready(one).await?; return Ok(one.clone()); }
+                more => return Err(user(format!("There are several assistants. Name one as `account`: {}.", more.iter().map(described).collect::<Vec<_>>().join("; ")))),
+            }
+        }
         let usual = self.settings().accounts.get(&agent).cloned().unwrap_or_else(|| if from.agent == agent { from.id.clone() } else { agent.id().into() });
         let account_id = match self.allowed(c) {
             None => named.unwrap_or(usual),
@@ -481,6 +500,15 @@ impl Bridge {
     }
     async fn carry_out(self: &Arc<Self>, j: Job<'_>, tell: mpsc::Sender<String>, stop: &CancellationToken) -> Result<String> {
         let agent = j.account.agent;
+        if agent == Agent::Assistant {
+            // Nothing runs on this computer, so there is no memory to wait for.
+            self.change(j.id, |a| { a.status = AskStatus::Running; a.started_at = now(); });
+            let host = Host { bridge: self.clone(), id: j.id.into(), tell, allow: vec![], own: Arc::default() };
+            let r = crate::assistant::turn(crate::assistant::Asked { account: &j.account, model: j.model.as_deref().filter(|m| !m.trim().is_empty()), effort: j.effort.as_deref().filter(|e| !e.trim().is_empty()), system: &j.system, prompt: &j.prompt, schema: j.judge.then(verdict_schema), resume: j.resume.as_deref() }, &host, stop).await?;
+            self.change(j.id, |a| a.usage = r.usage);
+            // What it says is worth reading also when it is not in the form that was asked for.
+            return Ok(if j.judge { serde_json::from_value::<Verdict>(r.structured).map_or_else(|_| format!("(Not in the form of a verdict, so read it as an opinion.)\n{}", r.text), |v| verdict_text(&v)) } else { r.text });
+        }
         if j.isolated {
             let p = Project { path: j.repo.as_ref().context("repo")?.to_string_lossy().into_owned(), ..j.project.clone().unwrap_or_default() };
             let e = disk::estimate(&p).await?;
@@ -553,6 +581,11 @@ impl Bridge {
 struct Job<'a> {
     id: &'a str, folder: PathBuf, repo: Option<PathBuf>, project: Option<Project>, account: Account, access: Access, judge: bool, isolated: bool,
     model: Option<String>, effort: Option<String>, resume: Option<String>, system: String, prompt: String, plain: bool,
+}
+/// An assistant as the sessions get to know it.
+pub fn described(a: &Account) -> String {
+    let p = a.api.as_ref();
+    format!("{} ({}, {}){}", a.id, a.label, p.map_or("", |p| p.model.as_str()), p.filter(|p| !p.about.is_empty()).map(|p| format!(", for: {}", p.about)).unwrap_or_default())
 }
 struct Closing { bridge: Arc<Bridge>, id: String }
 impl Drop for Closing {

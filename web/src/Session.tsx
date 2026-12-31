@@ -188,7 +188,7 @@ export function NativePage({ id }: { id: string }) {
   );
 }
 
-const SHORT: Record<Agent, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' };
+const SHORT: Record<Agent, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', assistant: 'API' };
 type Block = { kind: 'one'; item: Item } | { kind: 'steps'; items: Item[] } | { kind: 'ask'; item: Item; ask: Ask | undefined };
 /** Whether the person spoke last, so that what follows begins the agent's side. */
 const said = (b: Block | undefined) => !b || (b.kind === 'one' && b.item.kind === 'user');
@@ -236,7 +236,7 @@ export function Conversation({ quiet: still, held, unread, agent, account, folde
   }
   const step = items?.findLast((i) => i.kind === 'step' && i.state === 'running') ?? null;
   // A helper at work moves on its own line, so the talk has nothing of its own to show then.
-  const now = !busy || step?.tool === 'ask' ? null : held?.snag ? tr(`Cannot reach${{ claude: ' Anthropic', codex: ' OpenAI', agy: ' Google' }[agent]}. Trying again`, `ต่อ${{ claude: ' Anthropic', codex: ' OpenAI', agy: ' Google' }[agent]} ไม่ติด กำลังลองใหม่`) : words ? tr('Writing its answer', 'กำลังเขียนคำตอบ') : step ? NOW[step.tool] ?? NOW.tool! : tr('Thinking', 'กำลังคิด');
+  const now = !busy || step?.tool === 'ask' ? null : held?.snag ? tr(`Cannot reach${{ claude: ' Anthropic', codex: ' OpenAI', agy: ' Google', assistant: '' }[agent]}. Trying again`, `ต่อ${{ claude: ' Anthropic', codex: ' OpenAI', agy: ' Google', assistant: '' }[agent]} ไม่ติด กำลังลองใหม่`) : words ? tr('Writing its answer', 'กำลังเขียนคำตอบ') : step ? NOW[step.tool] ?? NOW.tool! : tr('Thinking', 'กำลังคิด');
   const by = <><i className="node" /><p className="by">{SHORT[agent]}</p></>, fresh = said(blocks.at(-1)) || blocks.at(-1)?.kind === 'ask';
   // Only the person moves up. More to read below them is no reason to stay behind.
   const moved = (v: HTMLElement) => { if (v.scrollHeight - v.scrollTop - v.clientHeight < 80) stuck.current = true; else if (v.scrollTop < was.current) stuck.current = false; was.current = v.scrollTop; setAway(!stuck.current); };

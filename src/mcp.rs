@@ -92,8 +92,15 @@ async fn answer(bridge: Arc<Bridge>, token: &str, s: TcpStream) -> Result<()> {
 
 // ───── In the session ─────
 
-fn tools(peer: &str, agy: bool) -> Value {
-    json!([
+fn tools(peer: &str, all: &[crate::types::Account]) -> Value {
+    use crate::types::Agent;
+    let has = |g: Agent| all.iter().any(|a| a.agent == g);
+    let (agy, answers) = (has(Agent::Agy), has(Agent::Assistant));
+    let mut who = "Who helps. Leave out for the other CLI.".to_string();
+    if agy { who += " agy is Google's Antigravity: it can only run the project's test command, so give it reviews, questions and edits."; }
+    if answers { who += &format!(" assistant is a model behind an API that only answers: it has no tools and sees nothing but `task`, `files` and the diff of `diff_from`, all of which go to the company that runs it. Ask one when the person or a playbook names it, or for what the person says it is for. Name it as `account`: {}.", all.iter().filter(|a| a.agent == Agent::Assistant).map(crate::bridge::described).collect::<Vec<_>>().join("; ")); }
+    let agents: Vec<&str> = ["claude", "codex"].into_iter().chain(agy.then_some("agy")).chain(answers.then_some("assistant")).collect();
+    let mut tools = json!([
         {
             "name": "ask", "title": "Ask another agent",
             "description": format!("Hand a bounded job to a helper agent on this computer ({peer} unless you choose otherwise) and get its report. Use it for a second opinion, a review by someone who did not write the code, or work you want done by the other model. The helper sees only `task` and the files in `folder`, not this conversation. It works alone, without network, and cannot ask the person anything. It can take minutes."),
@@ -102,7 +109,7 @@ fn tools(peer: &str, agy: bool) -> Value {
                 "properties": {
                     "task": { "type": "string", "description": "The whole job, standing on its own: goal, constraints, relevant files, what done looks like." },
                     "folder": { "type": "string", "description": "Absolute path of the project folder you are working in." },
-                    "agent": { "type": "string", "enum": if agy { json!(["claude", "codex", "agy"]) } else { json!(["claude", "codex"]) }, "description": if agy { "Who helps. Leave out for the other CLI. agy is Google's Antigravity: it can only run the project's test command, so give it reviews, questions and edits." } else { "Who helps. Leave out for the other CLI." } },
+                    "agent": { "type": "string", "enum": agents, "description": who },
                     "access": { "type": "string", "enum": ["read", "write"], "description": "read (default): looks only. write: may change files in `folder`, so do not edit there until it is done. The folder can be any project folder, also a copy or a worktree that is not a git repository of its own." },
                     "role": { "type": "string", "description": "A specialist from `playbook`, such as code-reviewer. Leave out for a general helper." },
                     "diff_from": { "type": "string", "description": "Commit or branch. Attaches everything that changed since then, uncommitted work included. Use it for reviews." },
@@ -143,7 +150,9 @@ fn tools(peer: &str, agy: bool) -> Value {
             "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} },
             "annotations": { "readOnlyHint": true },
         },
-    ])
+    ]);
+    if answers { tools[0]["inputSchema"]["properties"]["files"] = json!({ "type": "array", "items": { "type": "string" }, "description": "Only for an assistant: text files in `folder` whose content goes with the task, as paths from `folder`. Files that hold keys or passwords are refused." }); }
+    tools
 }
 const ABOUT: &str = "Bridge between the coding agents on the person's own computer. `ask` hands a job to a helper in the other CLI. `playbook` holds the person's own multi-step workflows. `sessions` lists the other sessions the person has open in any app and those that other people share with them, which `ask` can write to, also into the work that runs there (`how`: \"steer\"). `messages` tells what became of those messages. `accounts` tells how much of each account's quota is used. You stay in charge: helpers report to you, and only you can talk to the person.";
 
@@ -170,7 +179,7 @@ pub async fn serve(from: String) -> Result<()> {
             "initialize" => reply(json!({ "protocolVersion": p["protocolVersion"].as_str().unwrap_or("2025-06-18"), "capabilities": { "tools": {} }, "serverInfo": { "name": "interline", "title": "Interline", "version": env!("CARGO_PKG_VERSION") }, "instructions": if helper { "" } else { ABOUT } })),
             "notifications/initialized" if !helper => { tokio::spawn(stay(from.clone(), me.clone())); }
             "ping" => reply(json!({})),
-            "tools/list" => reply(json!({ "tools": if helper { json!([]) } else { tools(peer, accounts::load().is_ok_and(|all| all.iter().any(|a| a.agent == crate::types::Agent::Agy))) } })),
+            "tools/list" => reply(json!({ "tools": if helper { json!([]) } else { tools(peer, &accounts::load().unwrap_or_default()) } })),
             "notifications/cancelled" => if let Some(t) = calls.lock().unwrap().get(&p["requestId"].to_string()) { t.cancel(); },
             "tools/call" if !helper => {
                 let stop = CancellationToken::new();

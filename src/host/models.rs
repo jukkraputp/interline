@@ -21,6 +21,10 @@ pub fn forget(account: &str) { KNOWN.lock().unwrap().remove(account); if account
 
 pub async fn list(a: &Account) -> Result<Vec<Model>> {
     if a.agent == Agent::Agy { return agy(a).await; }
+    if let Some(p) = &a.api {
+        let k = crate::assistant::key(a).await;
+        return Ok(crate::assistant::models(&p.url, k.as_deref()).await?.unwrap_or_default().into_iter().map(|m| Model { about: String::new(), full: m.clone(), name: m.clone(), id: m, efforts: vec![], effort: None }).collect());
+    }
     if let Some(l) = &a.local { return crate::local::list(l).await; }
     if let Some((at, m)) = KNOWN.lock().unwrap().get(&a.id) && at.elapsed() < FRESH { return Ok(m.clone()); }
     let found = ask(a).await?;
@@ -32,7 +36,7 @@ async fn ask(a: &Account) -> Result<Vec<Model>> {
     line::with(a, false, Duration::from_secs(20), async |l| Ok(match a.agent {
         Agent::Claude => claude(&l.hello["models"]),
         Agent::Codex => codex(&l.ask("model/list", json!({ "limit": 100 })).await?["data"]),
-        Agent::Agy => return Err(crate::accounts::not_for_agy()),
+        Agent::Agy | Agent::Assistant => return Err(crate::accounts::not_for_agy()),
     })).await
 }
 /// AGY tells the levels of a model only once it is on it, so they are remembered as they come by.
