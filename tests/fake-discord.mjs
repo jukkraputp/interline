@@ -1,4 +1,7 @@
-/** Stands in for Discord: its REST API and its gateway, as far as the bot uses them, over TLS as the real one is. */
+/**
+ * Stands in for Discord: its REST API and its gateway, as far as the bot uses them, over TLS as the real one is.
+ * Not on a Mac: there only the keychain says whom to trust, and a test has no business in that.
+ */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -7,7 +10,7 @@ import https from 'node:https';
 import { join } from 'node:path';
 
 export async function fakeDiscord(dir) {
-  const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost', '-addext', 'basicConstraints=critical,CA:FALSE', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { stdio: 'ignore' }).status === 0;
+  const made = process.platform !== 'darwin' && spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost', '-addext', 'basicConstraints=critical,CA:FALSE', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { stdio: 'ignore' }).status === 0;
   const me = { token: 'tok.en-1', owner: { id: '100', username: 'satang', global_name: 'Satang' }, messages: [], threads: [], said: [], past: {}, read: [], edits: 0, hellos: [], refuse: null, close: null };
   let n = 1000, socks = new Set(), seq = 0;
   const id = () => String(++n), tell = (t, d) => { for (const s of socks) s.send({ op: 0, t, s: ++seq, d }); };
