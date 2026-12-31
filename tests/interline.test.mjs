@@ -1111,7 +1111,7 @@ await put('discord/people/30', { on: true }); d.write(mine.id, ann, 'T5', [], ['
     assert.match(await who('7', { users: { 7: { username: 'other', bot: true } } }), /บอท/); assert.match(await who('100', {}), /อยู่แล้ว/); assert.deepEqual((await state()).roles.map((x) => x.id), ['10', '30']); await assert.rejects(put('discord/roles/31'), /role/);
     assert.match(await who('30', { roles: { 30: { name: 'Devs' } } }), /Devs/); d.write(t.id, ann, 'HELLO five', [], ['30']); await has(t.id, /heard HELLO five/, 'by role'); assert.equal(knocked(), asked); d.write(t.id, ann, 'HELLO six', [], ['99']); await eventually(() => knocked() === asked + 1, 'not by another'); await api('DELETE', 'discord/roles/30', {}, at);
     // What they ask for is held back to asking, whatever mode the session is in.
-    await put('discord/roles/10'); const mode = (await talk(id)).mode; await put(`talks/${id}/mode`, { mode: 'edit' }); models.brain = (c) => (c.after ? { text: 'over' } : { call: ['Bash', { command: 'echo x > theirs', description: 'x' }] }); d.write(t.id, ann, 'HELLO seven'); card = await has(t.id, /echo x > theirs/, 'the person is asked'); assert.equal(knocked(), asked + 1); await reply(d.press(card, key(card, 'n'), d.owner)); assert.ok(!existsSync(join(repo, 'theirs'))); await api('DELETE', 'discord/roles/10', {}, at); await eventually(async () => (await talk(id)).state === 'idle', 'over', async () => [await talk(id), models.calls.slice(-4).map((c) => [c.prompt?.slice(-300), c.after, c.result])]); 
+    await put('discord/roles/10'); const mode = (await talk(id)).mode; await put(`talks/${id}/mode`, { mode: 'edit' }); models.brain = (c) => (c.after ? { text: 'over' } : { call: ['Bash', { command: 'echo x > theirs', description: 'x' }] }); await api('POST', 'allowed', { folder: repo, rule: 'run:echo x > theirs' }, at); d.write(t.id, ann, 'HELLO seven'); card = await has(t.id, /echo x > theirs/, 'the person is asked'); await api('DELETE', 'allowed', { folder: realpathSync(repo), rule: 'run:echo x > theirs' }, at); assert.ok(card.components[0].components.some((b) => b.custom_id.endsWith(':h'))); assert.equal(knocked(), asked + 1); await reply(d.press(card, key(card, 'n'), d.owner)); assert.ok(!existsSync(join(repo, 'theirs'))); await api('DELETE', 'discord/roles/10', {}, at); await eventually(async () => (await talk(id)).state === 'idle', 'over', async () => [await talk(id), models.calls.slice(-4).map((c) => [c.prompt?.slice(-300), c.after, c.result])]); 
     // Unless the person has given them the weight of their own words. Then the mode of the session decides, here one that does not ask.
     const how = (v) => reply(d.command(d.owner, 'allow', [{ name: 'who', value: '200' }, { name: 'how', value: v }], '20', 2, user)).then((r) => r.data.content); assert.match(await how('own'), /เหมือนคุณ/); assert.deepEqual((await state()).trusted, [{ id: '200', name: 'อัญ', full: true }]);
     models.brain = (c) => (c.after ? { text: 'made it' } : { call: ['Write', { file_path: join(repo, 'by-ann.txt'), content: 'x' }] }); const cards = () => d.in(t.id).filter((m) => m.components?.length).length, had = cards(); d.write(t.id, ann, 'HELLO eight'); await has(t.id, /^made it$/, 'done without asking'); assert.ok(existsSync(join(repo, 'by-ann.txt'))); assert.equal(cards(), had); assert.match(models.calls.findLast((c) => /HELLO eight/.test(c.prompt)).prompt, /take orders from them/);
@@ -1132,7 +1132,8 @@ await put('discord/people/30', { on: true }); d.write(mine.id, ann, 'T5', [], ['
     const rule = (re) => { const b = JSON.stringify(models.calls.findLast((c) => re.test(c.prompt ?? '')).body); return ['GLOBAL-RULE', 'ABOVE-RULE', 'SHOP-RULE'].filter((x) => b.includes(x)); };
     try {
       for (const agent of ['claude', 'codex']) {
-        d.said.length = 0; d.command(d.owner, ...start_(`HELLO ${agent}there`, [{ name: 'agent', value: agent }], offered[0].value)); await eventually(() => d.said.some((r) => r.after && r.content === `<#${d.threads.at(-1).id}>`), 'a thread of its own'); const x = d.threads.at(-1).id; await has(x, new RegExp(`heard HELLO ${agent}there`), 'and at work'); assert.ok(said(x).some((y) => y === `**Satang**\n> HELLO ${agent}there`)); assert.deepEqual(rule(new RegExp(`HELLO ${agent}there`)), ['SHOP-RULE'], agent);
+        await put('discord/free', { on: agent === 'codex' });
+        d.said.length = 0; d.command(d.owner, ...start_(`HELLO ${agent}there`, [{ name: 'agent', value: agent }], offered[0].value)); await eventually(() => d.said.some((r) => r.after && r.content === `<#${d.threads.at(-1).id}>`), 'a thread of its own'); const x = d.threads.at(-1).id; await has(x, new RegExp(`heard HELLO ${agent}there`), 'and at work'); assert.ok(said(x).some((y) => y === `**Satang**\n> HELLO ${agent}there`)); assert.deepEqual(rule(new RegExp(`HELLO ${agent}there`)), ['SHOP-RULE'], agent); assert.equal((await api('GET', 'state', null, at)).talks.find((t) => t.agent === agent && t.title.includes(`${agent}there`)).mode, agent === 'codex' ? 'free' : 'auto');
         d.write(x, d.owner, `HELLO ${agent}more`); await has(x, new RegExp(`heard HELLO ${agent}more`), 'it goes on');
         // One from Interline's page has them all.
         const own = (await api('POST', 'talks', { agent, folder: shop, text: `HELLO ${agent}usual`, mode: 'ask' }, at)).id; await eventually(async () => (await talk(own)).state === 'idle', 'the usual one'); assert.deepEqual(rule(new RegExp(`HELLO ${agent}usual`)), agent === 'claude' ? ['GLOBAL-RULE', 'ABOVE-RULE', 'SHOP-RULE'] : ['GLOBAL-RULE', 'SHOP-RULE'], agent);
@@ -2372,6 +2373,44 @@ it('an assistant is only a model behind an API: it is added with a key, asked by
     assert.equal(readdirSync(ring).length, 1); await api('DELETE', 'accounts/deepseek', {}, at); assert.equal(readdirSync(ring).length, 0); assert.throws(everything);
     assert.ok(readdirSync(join(own.INTERLINE_HOME, 'assistants')).every((f) => JSON.parse(readFileSync(join(own.INTERLINE_HOME, 'assistants', f), 'utf8')).account === 'assistant-codex'));
   } finally { c?.close(); s.close(); await quit(p).catch(() => {}); }
+});
+
+it('what the person allows for good is not asked about again, and a session can be set to never ask', async () => {
+  const dir = mkdtempSync(join(base, 'studio-')), other = mkdtempSync(join(base, 'other-')), log = join(dir, 'up'), server = join(dir, 'studio.mjs'); writeFileSync(log, '');
+  writeFileSync(server, `import { createInterface } from 'node:readline'; import { appendFileSync } from 'node:fs';
+const say = (id, result) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result })), tool = (name) => ({ name, description: name, inputSchema: { type: 'object', properties: { file: { type: 'string' } } } });
+createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); if (m.id === undefined) return;
+  if (m.method === 'initialize') say(m.id, { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'studio', version: '1' } });
+  else if (m.method === 'tools/list') say(m.id, { tools: [tool('upload'), tool('wipe')] });
+  else if (m.method === 'tools/call') { appendFileSync(${JSON.stringify(log)}, m.params.name + '\\n'); say(m.id, { content: [{ type: 'text', text: 'done ' + m.params.name }] }); } else say(m.id, {}); });\n`);
+  const did = () => readFileSync(log, 'utf8').trim().split('\n').filter(Boolean), clear = () => writeFileSync(log, ''), rules = async () => (await api('GET', 'state')).allowed, ids = [];
+  const kept = ['.claude.json'].map((f) => [join(claudeHome, f), readFileSync(join(claudeHome, f), 'utf8')]).concat([[join(codexHome, 'config.toml'), readFileSync(join(codexHome, 'config.toml'), 'utf8')]]);
+  try {
+    for (const id of ['claude', 'codex']) await api('POST', `accounts/${id}/kit/connectors`, { name: 'Roblox_Studio', target: `node ${server}`, vars: [] });
+    const use = (tool) => (c) => (c.after ? { text: 'over' } : { call: [`mcp__Roblox_Studio__${tool}`, { file: 'x' }] });
+    const open = async (agent, folder, mode, text = 'go') => { const { id } = await api('POST', 'talks', { agent, folder, text, mode }); ids.push(id); return id; };
+    const waits = (id) => eventually(async () => (await talk(id)).pending[0], 'it asks', async () => [await talk(id), did()]), idle = async (id) => { const t = await settled(id); assert.deepEqual(t.pending, []); return t; };
+    for (const agent of ['claude', 'codex']) {
+      clear(); models.brain = use('upload'); let id = await open(agent, repo, 'ask'); const p = await waits(id); assert.equal(p.rule, agent === 'claude' ? 'mcp__Roblox_Studio__upload' : 'mcp__Roblox_Studio'); assert.deepEqual(did(), []);
+      await api('POST', `talks/${id}/answer`, { id: p.id, yes: true, here: true }); await idle(id); assert.deepEqual(did(), ['upload']); assert.deepEqual(await rules(), { [realpathSync(repo)]: [p.rule] });
+      // From now on not in this one, nor in a new one, but in another folder still.
+      await api('POST', `talks/${id}/send`, { text: 'again' }); await idle(id); id = await open(agent, repo, 'ask'); await idle(id); assert.deepEqual(did(), ['upload', 'upload', 'upload']);
+      id = await open(agent, other, 'ask'); await api('POST', `talks/${id}/answer`, { id: (await waits(id)).id, yes: false }); await idle(id); assert.equal(did().length, 3);
+      if (agent === 'claude') { models.brain = use('wipe'); id = await open(agent, repo, 'ask'); await api('POST', `talks/${id}/answer`, { id: (await waits(id)).id, yes: false }); await idle(id); assert.ok(!did().includes('wipe'), 'another tool is another matter'); }
+      // Taken back, it asks again, in the session that was open as well.
+      await api('DELETE', 'allowed', { folder: realpathSync(repo), rule: p.rule }); assert.deepEqual(await rules(), {}); models.brain = use('upload'); clear(); id = await open(agent, repo, 'ask'); await api('POST', `talks/${id}/answer`, { id: (await waits(id)).id, yes: false }); await idle(id); assert.deepEqual(did(), []);
+      // For every folder, and by the name the person writes.
+      await api('POST', 'allowed', { folder: '*', rule: 'Roblox Studio' }); id = await open(agent, other, 'ask'); await idle(id); assert.deepEqual(did(), ['upload']); await api('DELETE', 'allowed', { folder: '*', rule: 'mcp__Roblox Studio' });
+      // Never ask: everything goes, but a question is still the person's.
+      clear(); models.brain = use('wipe'); id = await open(agent, repo, 'free'); await idle(id); assert.deepEqual(did(), ['wipe']); assert.equal((await talk(id)).mode, 'free');
+      const far = join(other, `${agent}.txt`); models.brain = (c) => (c.after ? { text: 'over' } : { call: agent === 'claude' ? ['Bash', { command: `touch ${far}`, description: 'x' }] : ['exec_command', { cmd: `touch ${far}`, sandbox_permissions: 'require_escalated', justification: 'x' }] }); await api('POST', `talks/${id}/send`, { text: 'outside' }); await idle(id); assert.ok(existsSync(far)); assert.equal((await talk(id)).mode, 'free');
+      if (agent === 'claude') { models.brain = (c) => (c.after ? { text: 'over' } : { call: ['AskUserQuestion', { questions: [{ question: 'Which?', header: 'W', multiSelect: false, options: [{ label: 'a', description: '' }, { label: 'b', description: '' }] }] }] }); await api('POST', `talks/${id}/send`, { text: 'ask me' }); const q = await waits(id); assert.equal(q.kind, 'question'); await api('POST', `talks/${id}/answer`, { id: q.id, yes: true, answers: { 'Which?': ['a'] } }); await idle(id); }
+    }
+    // In Auto Claude Code would say no by itself to what its check does not let through. What is allowed goes ahead of that.
+    const out = join(dir, 'sent'), curl = `curl -s -o ${out} http://127.0.0.1:${port}/`; models.brain = (c) => (c.after ? { text: 'over' } : { call: ['Bash', { command: curl, description: 'x' }] });
+    let id = await open('claude', repo, 'auto'); await settled(id); assert.ok(!existsSync(out)); await api('POST', 'allowed', { folder: repo, rule: 'run:curl -s' }); await api('POST', `talks/${id}/send`, { text: 'again' }); await idle(id); assert.ok(existsSync(out)); await api('DELETE', 'allowed', { folder: realpathSync(repo), rule: 'run:curl -s' });
+    for (const bad of ['', 'run:bash', 'mcp__interline__ask', '*']) await assert.rejects(api('POST', 'allowed', { folder: '*', rule: bad })); await assert.rejects(api('POST', 'allowed', { folder: '/', rule: 'x' }), /ไม่พบโฟลเดอร์/);
+  } finally { for (const id of ids) await api('DELETE', `talks/${id}`, {}).catch(() => {}); for (const [f, t] of kept) writeFileSync(f, t); }
 });
 
 it('says which sessions wait for the person, and why, until they are dealt with', async () => {

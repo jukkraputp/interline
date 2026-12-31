@@ -62,7 +62,7 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
     if (files.busy) { toast(tr('Wait for the attachments first', 'รอไฟล์แนบเสร็จก่อน')); return; }
     if ((!text.trim() && !files.any && !joins) || busy) return;
     setBusy(true);
-    if (!parent) try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, how: mode, models, efforts, accounts: { ...was.accounts, ...(used ? { [agent]: used.id } : {}) } })); } catch { /* the choice is only a convenience */ }
+    if (!parent) try { localStorage.setItem(KEY, JSON.stringify({ agent, folder, /* Never carried over by itself. */ how: mode === 'free' ? 'auto' : mode, models, efforts, accounts: { ...was.accounts, ...(used ? { [agent]: used.id } : {}) } })); } catch { /* the choice is only a convenience */ }
     try { const r = await api<{ id: string }>('POST', 'talks', { agent, account: used?.id, folder: folder === NONE ? '' : folder, text: outgoing(text), files: files.paths(), mode, model, effort, helpers, parent: parent?.id ?? null, ...(cloud ? { cloud: place.env, link: place.link } : {}) }), to = grantsTo(state.people, shared); if (to.length) await api('PUT', `shares/${r.id}`, { with: to }).catch(fail); if (shared.includes(CHANNEL)) await api('PUT', `discord/threads/${r.id}`, {}).catch(fail); setText(''); files.take(); location.hash = `#/s/${r.id}`; } catch (e) { fail(e); setBusy(false); }
   };
   const writing = !!text.trim() || files.any;
@@ -71,6 +71,7 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
   const hints = cloud ? <CloudHint agent={agent} /> : <>
       {mode === 'auto' && used?.local && <p className="hint">{tr('This account uses a local model, so the check in Auto is that same model and may be worse at stopping risky steps. If you are not sure, use Edit freely or Ask first', 'บัญชีนี้ใช้โมเดลในเครื่อง ตัวตรวจของ Auto จึงเป็นโมเดลเดียวกันด้วย และอาจกันสิ่งที่เสี่ยงได้ไม่ดีเท่า ถ้าไม่แน่ใจให้ใช้แก้ไฟล์ได้เลยหรือถามก่อน')}</p>}
       {mode === 'auto' && !used?.local && <p className="hint">{tr('Auto goes on by itself without asking. ', 'Auto ทำต่อเองโดยไม่ถาม ')}{agent === 'agy' ? tr('AGY decides what is safe, and can also read and write outside the folder', 'AGY ตัดสินเองว่าอะไรปลอดภัย และอ่านเขียนนอกโฟลเดอร์ได้ด้วย') : <>{tr('A check by ', 'และให้ตัวตรวจของ ')}{cliName(agent)}{tr(' stops risky steps, but it can be wrong', ' กันสิ่งที่เสี่ยง ตัวตรวจพลาดได้')}</>}{folder !== NONE && tr('. Use it where git can take you back', ' ใช้กับโปรเจกต์ที่ย้อนกลับด้วย git ได้')}</p>}
+      {mode === 'free' && <p className="hint">{tr('Interline says yes to everything this session asks for: commands, files anywhere on this computer, uploads. Nothing checks it, also when it was misled by something it read. Only questions and plans wait for you', 'Interline จะอนุญาตทุกอย่างที่ session นี้ขอแทนคุณ ทั้งคำสั่ง ไฟล์ทุกที่ในเครื่อง และการอัปโหลด โดยไม่มีตัวตรวจ แม้ agent ถูกหลอกจากสิ่งที่อ่านเจอ มีแค่คำถามกับแผนที่ยังรอคุณ')}</p>}
       {folder === NONE && <p className="hint">{tr('This session gets an empty folder of its own in ~/.interline/no-folder. It is deleted when you close the session, unless there are files in it', 'session นี้ได้โฟลเดอร์ว่างของตัวเองใน ~/.interline/no-folder ปิด session แล้วโฟลเดอร์ที่ยังว่างจะถูกลบ ถ้ามีไฟล์จะเก็บไว้')}</p>}
   </>;
   return (
@@ -96,7 +97,7 @@ function Start({ statuses, under, docked, onWriting }: { statuses: Record<string
           <button className="primary send" disabled={(!text.trim() && !files.any && !joins) || files.busy || busy} aria-label={tr('Start session', 'เริ่ม session')}><ArrowUp aria-hidden="true" /></button>
         </div>
       </form>
-      {!docked ? hints : writing && (cloud || mode === 'auto' || folder === NONE) && <div className="hints">{hints}</div>}
+      {!docked ? hints : writing && (cloud || mode === 'auto' || mode === 'free' || folder === NONE) && <div className="hints">{hints}</div>}
       {used && <LimitWarning id={used.id} model={model} />}
       {out && <p className="queued"><span>{used.label} {used.local && s.problem ? tr(`does not work yet: ${s.problem}`, `ยังใช้ไม่ได้ ${s.problem}`) : s.installed ? tr('does not work yet, because it is not signed in', 'ยังใช้ไม่ได้ เพราะยังไม่ได้ล็อกอิน') : tr(`does not work yet, because ${cliName(agent)} was not found on this computer`, `ยังใช้ไม่ได้ เพราะไม่พบ ${cliName(agent)} ในเครื่อง`)}</span><a className="button" href="#/accounts">{tr('Go to accounts', 'ไปที่บัญชี')}</a></p>}
       {bare.length > 0 && !out && <p className="queued"><span>{bare.map(cliName).join(tr(' and ', ' กับ '))}{tr(': no bridge yet, so no help from the other side', ' ยังไม่ติดสะพาน จึงเรียกอีกฝั่งมาช่วยไม่ได้')}</span><a className="button" href="#/accounts">{tr('Install the bridge', 'ไปติดสะพาน')}</a></p>}

@@ -49,6 +49,8 @@ struct Conf {
     auto: BTreeMap<String, String>,
     /// The folders that sessions can be started in from there. The owner picks them, and nothing starts without one.
     folders: Vec<String>,
+    /// Sessions that start there ask for nothing.
+    free: bool,
     /// The same for everyone with a role in the server. The one that has the server's own id is everybody's.
     roles: BTreeMap<String, String>,
     /// Those of both whose words count like the owner's own: the session's mode decides what it does with them, wherever it runs.
@@ -152,7 +154,7 @@ impl Discord {
             "profile": { "on": c.profile, "can": !app_of(&c).is_empty(), "shown": matches!(l.sign, Some(Ok(true))), "away": matches!(l.sign, Some(Ok(false))), "error": match &l.sign { Some(Err(e)) => e.as_str(), _ => "" } },
             "invite": if c.app.is_empty() { String::new() } else { format!("https://discord.com/oauth2/authorize?client_id={}&scope=bot+applications.commands&permissions={may}", c.app) },
             "trusted": c.auto.iter().map(|(id, name)| json!({ "id": id, "name": name, "full": c.full.contains(id) })).collect::<Vec<_>>(),
-            "folders": c.folders, "roles": l.roles.get(&c.guild).cloned().unwrap_or_default(), "open": c.roles.iter().map(|(id, name)| json!({ "id": id, "name": name, "full": c.full.contains(id) })).collect::<Vec<_>>(),
+            "folders": c.folders, "free": c.free, "roles": l.roles.get(&c.guild).cloned().unwrap_or_default(), "open": c.roles.iter().map(|(id, name)| json!({ "id": id, "name": name, "full": c.full.contains(id) })).collect::<Vec<_>>(),
             "threads": c.rooms.iter().map(|(s, l)| (s.clone(), json!(format!("https://discord.com/channels/{}/{}", c.guild, l.thread)))).collect::<serde_json::Map<_, _>>() })
     }
 
@@ -217,6 +219,8 @@ impl Discord {
         self.commands().await;
         Ok(())
     }
+    /// Whether sessions that start from Discord go on without asking the owner.
+    pub fn set_free(&self, on: bool) -> Result<()> { self.edit(|c| c.free = on) }
     /// Which folders sessions can be started in from Discord.
     pub fn set_folders(&self, all: &[String]) -> Result<()> {
         let mut out: Vec<String> = vec![];
@@ -533,7 +537,7 @@ impl Discord {
             }
         };
         let text = if past.is_empty() { text } else { crate::host::letters::beside(&text, &past) };
-        let id = self.hosts.start(NewTalk { cloud: None, link: String::new(), plain: true, agent, account, folder: folder.clone(), text, files: vec![], mode: Mode::Auto, model: None, effort: None, helpers: None, parent: None }).await?;
+        let id = self.hosts.start(NewTalk { cloud: None, link: String::new(), plain: true, agent, account, folder: folder.clone(), text, files: vec![], mode: if self.conf().free { Mode::Free } else { Mode::Auto }, model: None, effort: None, helpers: None, parent: None }).await?;
         self.coming.lock().unwrap().insert(id.clone());
         let t = self.put(&id, true).await;
         self.coming.lock().unwrap().remove(&id);
@@ -637,8 +641,8 @@ impl Discord {
                     return over(say_(Answer { yes: true, answers: got, ..Answer::default() }), &how);
                 }
                 let mode = match act { "me" => Some(Mode::Edit), "ma" => Some(Mode::Auto), "mk" => Some(Mode::Ask), _ => None };
-                let how = match act { "n" => tr("Not allowed", "ไม่อนุญาต"), "a" => tr("Allowed for this session", "อนุญาตตลอด session นี้"), "y" => tr("Allowed", "อนุญาตแล้ว"), _ => tr("Started", "เริ่มทำแล้ว") };
-                over(say_(Answer { yes: act != "n", always: act == "a", mode, ..Answer::default() }), how)
+                let how = match act { "n" => tr("Not allowed", "ไม่อนุญาต"), "a" => tr("Allowed for this session", "อนุญาตตลอด session นี้"), "y" => tr("Allowed", "อนุญาตแล้ว"), "h" => tr("Allowed, and from now on in this folder", "อนุญาตแล้ว และตลอดไปใน folder นี้"), _ => tr("Started", "เริ่มทำแล้ว") };
+                over(say_(Answer { yes: act != "n", always: act == "a", here: act == "h", mode, ..Answer::default() }), how)
             }
         }
     }
@@ -793,6 +797,7 @@ impl Discord {
                     };
                     let mut b = vec![button(&key, "y", tr("Allow", "อนุญาต"), 1)];
                     if p.always.is_some() { b.push(button(&key, "a", tr("Allow for this session", "อนุญาตตลอด session นี้"), 2)); }
+                    if crate::allowed::rule_for(&p, &f.folder).is_some() && self.hosts.find(session).is_some() { b.push(button(&key, "h", tr("Always in this folder", "อนุญาตตลอดใน folder นี้"), 2)); }
                     b.push(button(&key, "n", tr("Deny", "ไม่อนุญาต"), 2));
                     let covers = p.always.as_ref().map(|a| format!("\n-# {}{}", tr("For this session covers ", "ตลอด session นี้ครอบคลุม "), bare(&clip(&short(a), 200)))).unwrap_or_default();
                     (format!("{who} {what}\n{body}{covers}"), vec![row(b)])

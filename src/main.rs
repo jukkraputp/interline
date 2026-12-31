@@ -1,5 +1,6 @@
 mod accounts;
 mod agents;
+mod allowed;
 mod app;
 mod assistant;
 mod bridge;

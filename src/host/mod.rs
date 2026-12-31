@@ -95,6 +95,8 @@ pub struct Answer {
     #[serde(default)] pub yes: bool,
     /// Do not ask about this again in this session.
     #[serde(default)] pub always: bool,
+    /// Nor in any other session of this folder.
+    #[serde(default)] pub here: bool,
     /// Said with a no: what to do instead.
     #[serde(default)] pub note: String,
     /// What goes with it, as files that were attached here.
@@ -115,6 +117,8 @@ trait Driver: Send {
     fn answer(&mut self, a: &Answer, say: &Say);
     /// Stops one job and leaves the rest of the session alone.
     fn stop_job(&mut self, id: &str, say: &Say);
+    /// What the person allows for good in this folder, for a CLI that would else say no by itself before anyone is asked.
+    fn allow(&mut self, _rules: &[String], _say: &Say) {}
     /// Has the CLI keep this name.
     fn name(&mut self, _title: &str, _say: &Say) {}
     fn line(&mut self, m: Value, say: &Say) -> Vec<Change>;
@@ -127,15 +131,18 @@ trait Driver: Send {
 enum Do { Send(String), Stop, Answer(Answer), Mode(Mode), Model(String), Effort(Option<String>), StopJob(String), Name(String), Close }
 struct Live { talk: Talk, items: Option<VecDeque<Item>>, words: String, printed: HashMap<String, String>, /** The person has told it to stop. */ halted: bool, tx: Option<mpsc::UnboundedSender<Do>>,
     /// Another session asked for what it does now. How many turns have ended, how often the person stopped it, and the line of messages for it.
-    guest: bool, turns: u64, stops: u64, line: Arc<tokio::sync::Mutex<()>>, /** The last line of the conversation when the last turn ended. */ end: String }
-impl Live { fn new(talk: Talk, items: Option<VecDeque<Item>>) -> Live { Live { talk, items, words: String::new(), printed: HashMap::new(), halted: false, tx: None, guest: false, turns: 0, stops: 0, line: Arc::default(), end: String::new() } } }
+    guest: bool, /** The turn is of someone whose requests the person answers one by one, whatever they have allowed for good. */ capped: bool, turns: u64, stops: u64, line: Arc<tokio::sync::Mutex<()>>, /** The last line of the conversation when the last turn ended. */ end: String }
+impl Live { fn new(talk: Talk, items: Option<VecDeque<Item>>) -> Live { Live { talk, items, words: String::new(), printed: HashMap::new(), halted: false, tx: None, guest: false, capped: false, turns: 0, stops: 0, line: Arc::default(), end: String::new() } } }
 pub struct Hosts { bridge: Arc<Bridge>, all: Mutex<HashMap<String, Live>> }
 
 #[derive(Deserialize)]
 pub struct NewTalk { /** On the maker's computers, and there in this saved environment of Codex. */ #[serde(default)] pub cloud: Option<String>, /** One that runs there already. */ #[serde(default)] pub link: String, /** By the instructions of its folder alone. */ #[serde(default)] pub plain: bool, pub agent: Agent, #[serde(default)] pub account: Option<String>, pub folder: String, pub text: String, #[serde(default)] pub files: Vec<String>, #[serde(default)] pub mode: Mode, #[serde(default)] pub model: Option<String>, #[serde(default)] pub effort: Option<String>, #[serde(default)] pub helpers: Option<Vec<String>>, #[serde(default)] pub parent: Option<String> }
 
+/// A command as a rule, when it is short enough to be looked at.
+fn run_rule(c: &str) -> Option<String> { (!c.trim().is_empty() && c.len() <= 500 && !c.contains(char::is_control)).then(|| format!("run:{}", c.trim())) }
+pub fn simple_prefix(command: &str, prefix: &str) -> bool { crate::agents::allowed_by_prefix(command, [prefix]) }
 /// Where sessions that were given no folder work, each in one of its own. The page knows it by this name.
-const NO_FOLDER: &str = "no-folder";
+pub const NO_FOLDER: &str = "no-folder";
 
 impl Hosts {
     pub fn new(bridge: Arc<Bridge>) -> Arc<Hosts> {
@@ -348,10 +355,24 @@ impl Hosts {
     pub fn answer(self: &Arc<Self>, id: &str, mut a: Answer) -> Result<()> {
         a.note = crate::files::with(&a.note, &a.files)?;
         if !self.get(id)?.pending.iter().any(|p| p.id == a.id) { return Err(user(tr("This was already answered, or no longer needs an answer", "คำขอนี้ตอบไปแล้ว หรือไม่ต้องตอบแล้ว"))); }
+        if a.yes && a.here {
+            let t = self.get(id)?;
+            let rule = t.pending.iter().find(|p| p.id == a.id).and_then(|p| crate::allowed::rule_for(p, &t.folder)).ok_or_else(|| user(tr("This cannot be allowed for good. Allow it once", "เรื่องนี้อนุญาตตลอดไม่ได้ กดอนุญาตครั้งนี้แทน")))?;
+            crate::allowed::add(&t.folder, &rule)?;
+            self.bridge.push(&Push::Library);
+        }
         if !a.note.trim().is_empty() { self.item(id, Item::user(a.note.trim())); }
         self.change(id, |t| { t.pending.retain(|p| p.id != a.id); if t.pending.is_empty() { t.state = TalkState::Working; }
             if let Some(m) = a.mode.filter(|_| a.yes) { t.mode = m; } });
         self.hand(id, Do::Answer(a))
+    }
+    /// The rules that hold for the turn that runs or begins now.
+    fn standing(&self, id: &str) -> Vec<String> { self.all.lock().unwrap().get(id).filter(|l| !l.capped).map(|l| crate::allowed::of(&l.talk.folder)).unwrap_or_default() }
+    /// Whether the person has said yes to this beforehand: with the mode, or for good. What only they can know still waits for them.
+    fn goes_on(&self, id: &str, p: &Pending) -> bool {
+        if matches!(p.kind, PendingKind::Question | PendingKind::Plan) { return false; }
+        let Some((mode, folder, capped)) = self.all.lock().unwrap().get(id).map(|l| (l.talk.mode, l.talk.folder.clone(), l.capped)) else { return false };
+        mode == Mode::Free || !capped && crate::allowed::lets(&folder, p)
     }
     /// The name of a session, here and in the CLI's own app.
     pub fn rename(self: &Arc<Self>, id: &str, title: &str) -> Result<()> {
@@ -577,7 +598,7 @@ impl Hosts {
         let (mut halted, mut asked, mut recent, always) = (false, false, String::new(), self.bridge.settings().go_on);
         if let Some(l) = self.all.lock().unwrap().get_mut(id) {
             l.words.clear();
-            l.guest = false;
+            (l.guest, l.capped) = (false, false);
             halted = std::mem::take(&mut l.halted);
             asked = l.items.iter().flatten().rev().take_while(|i| i.kind != ItemKind::User).find(|i| i.kind == ItemKind::Text).is_some_and(|i| asks(&i.text));
             recent = directory::gist(&l.talk.title, l.items.iter().flatten());
@@ -656,7 +677,7 @@ impl Hosts {
         // What the turn that runs was asked, and whether it has done anything yet.
         let mut retried = again.is_some();
         let mut turn = again.map(|t| (t, false));
-        if let Some((t, _)) = &turn { driver.send(t, &say); }
+        if let Some((t, _)) = &turn { driver.allow(&self.standing(id), &say); driver.send(t, &say); }
         let mut buf = Vec::new();
         // When it last said something, and when it was told to stop.
         let (mut heard, mut halt) = (tokio::time::Instant::now(), None::<tokio::time::Instant>);
@@ -681,11 +702,12 @@ impl Hosts {
                         if turn.is_none() { heard = tokio::time::Instant::now(); }
                         let free = turn.is_none() && self.get(id).is_ok_and(|t| !t.jobs.iter().any(Job::running));
                         if free && (accounts::switched(who.as_ref(), accounts::signed_in(&account).as_ref()) || room != crate::context::now()) { break Ok(Some(t)); }
+                        driver.allow(&self.standing(id), &say);
                         driver.send(&t, &say);
                         turn = Some(match turn { Some((before, made)) => (format!("{before}\n\n{t}"), made), None => (t, false) });
                     }
                     Some(Do::Stop) => { driver.stop(&say); if busy { halt.get_or_insert_with(tokio::time::Instant::now); } }
-                    Some(Do::Answer(a)) => { heard = tokio::time::Instant::now(); driver.answer(&a, &say); }
+                    Some(Do::Answer(a)) => { heard = tokio::time::Instant::now(); if a.here { driver.allow(&self.standing(id), &say); } driver.answer(&a, &say); }
                     Some(Do::Mode(m)) => driver.mode(m, &say),
                     Some(Do::Model(m)) => driver.model(&m, &say),
                     Some(Do::Effort(e)) => driver.effort(e.as_deref(), &say),
@@ -725,6 +747,7 @@ impl Hosts {
                         let begun = matches!(c, Change::Native(_));
                         // A message to someone else's session is asked about where it leaves this computer, with who gets it. Once is enough.
                         if let Change::Ask(p) = &c && p.kind == PendingKind::Helper && self.bridge.is_far(&p.why) { driver.answer(&Answer { id: p.id.clone(), yes: true, ..Answer::default() }, &say); continue; }
+                        if let Change::Ask(p) = &c && self.goes_on(id, p) { driver.answer(&Answer { id: p.id.clone(), yes: true, ..Answer::default() }, &say); continue; }
                         self.apply(id, c);
                         if begun && let Ok(t) = self.get(id) && t.naming == Some(Naming::Mine) { driver.name(&t.title, &say); self.change(id, |t| t.naming = Some(Naming::Set)); self.save(); }
                     } } buf.clear(); }

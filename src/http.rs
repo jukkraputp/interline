@@ -58,6 +58,7 @@ fn want<'a>(q: &'a HashMap<String, String>, k: &str) -> Result<&'a str> { q.get(
 fn changed(e: &All) -> Reply { e.bridge.push(&Push::Library); done() }
 
 #[derive(Deserialize)] struct Text { source: String }
+#[derive(Deserialize)] struct Rule { folder: String, rule: String }
 #[derive(Deserialize)] struct Service { url: String, #[serde(default)] key: Option<String>, #[serde(default)] var: Option<String>, /** The assistant whose key it is, when none is given. */ #[serde(default)] id: Option<String> }
 #[derive(Deserialize)] struct NewAccount { agent: Agent, label: String, billing: Billing, #[serde(default)] local: Option<Local> }
 #[derive(Deserialize)] struct Auth { billing: Billing, #[serde(default)] var: Option<String> }
@@ -182,6 +183,8 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         .route("/api/discord/channel/{id}", put(|State(e): App, Seg(id): Seg<String>| async move { e.discord.set_channel(&id).await?; done() }))
         .route("/api/discord/people/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.discord.set_level(&id, body::<On>(&b)?.on)?; done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.discord.trust(&id, None, false)?; done() }))
         .route("/api/discord/roles/{id}", put(|State(e): App, Seg(id): Seg<String>| async move { e.discord.trust_role(&id, true, false)?; done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.discord.trust_role(&id, false, false)?; done() }))
+        .route("/api/discord/free", put(|State(e): App, b: Bytes| async move { e.discord.set_free(body::<On>(&b)?.on)?; done() }))
+        .route("/api/allowed", post(|State(e): App, b: Bytes| async move { let r: Rule = body(&b)?; crate::allowed::add(&r.folder, &r.rule)?; changed(&e) }).delete(|State(e): App, b: Bytes| async move { let r: Rule = body(&b)?; crate::allowed::remove(&r.folder, &r.rule)?; changed(&e) }))
         .route("/api/discord/folders", put(|State(e): App, b: Bytes| async move { e.discord.set_folders(&body::<Vec<String>>(&b)?)?; done() }))
         .route("/api/discord/threads/{id}", put(|State(e): App, Seg(id): Seg<String>| async move { e.discord.put(&id, false).await?; done() }).delete(|State(e): App, Seg(id): Seg<String>| async move { e.discord.take_out(&id).await?; done() }))
         .route("/api/later/{id}", put(|State(e): App, Seg(id): Seg<String>, b: Bytes| async move { e.bridge.hold(&id, body::<Pin>(&b)?.on).await; done() }))
@@ -357,7 +360,7 @@ async fn guard(port: u16, req: Request, next: Next) -> Response {
 
 async fn state(State(e): App) -> Reply {
     let mut v = serde_json::to_value(library::load(None))?;
-    let more = json!({ "home": *HOME, "userHome": user_home(), "editors": named::editors(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "people": e.people.view(), "discord": e.discord.view(), "habits": crate::habits::all(), "pins": e.bridge.pins(), "order": e.bridge.order(), "later": e.bridge.later(), "hooks": accounts::load()?.iter().filter(|a| crate::heed::installed(a)).map(|a| a.id.clone()).collect::<Vec<_>>(), "said": e.bridge.unread(), "limits": e.limits.all(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "windows": cfg!(windows), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::running(), "made": app::made() } });
+    let more = json!({ "home": *HOME, "userHome": user_home(), "editors": named::editors(), "allowed": crate::allowed::load(), "asks": e.bridge.asks(), "runs": e.bridge.runs(), "sessions": e.bridge.sessions(), "talks": e.hosts.list(), "people": e.people.view(), "discord": e.discord.view(), "habits": crate::habits::all(), "pins": e.bridge.pins(), "order": e.bridge.order(), "later": e.bridge.later(), "hooks": accounts::load()?.iter().filter(|a| crate::heed::installed(a)).map(|a| a.id.clone()).collect::<Vec<_>>(), "said": e.bridge.unread(), "limits": e.limits.all(), "accounts": accounts::load()?, "projects": library::load_projects(), "remotes": e.remotes.list(), "errands": e.errands.list(), "settings": e.bridge.settings(), "memory": e.bridge.memory.snapshot(), "mac": cfg!(target_os = "macos"), "windows": cfg!(windows), "version": update::VERSION, "update": e.updates.status(), "improve": e.improve.all(), "app": { "running": app::running(), "made": app::made() } });
     if let (Value::Object(a), Value::Object(b)) = (&mut v, more) { a.extend(b); }
     Ok(Json(v))
 }

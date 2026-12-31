@@ -6,6 +6,7 @@ import { thai, tr } from './tr.ts';
 
 export interface AppState {
   people: People; discord: Discord;
+  /** By folder, or * for all: what sessions may do without asking. */ allowed: Record<string, string[]>;
   /** By folder: the accounts work there used last. */ habits: Record<string, Habit>;
   home: string; userHome: string; /** Editors on this computer: the start of their links, and their names. */ editors: [string, string][]; mac: boolean; windows: boolean; version: string; update: Update; improve: Improve; app: { running: boolean; made: boolean }; asks: Ask[]; runs: Run[]; sessions: Native[]; /** Sessions kept at the top, by the id in their address. */ pins: string[]; /** Sessions and folders in the order the person gave them. */ order: string[]; /** Sessions that take what comes while they work only after the turn. */ later: string[]; /** Codex accounts with the hook that lets messages into the work. */ hooks: string[]; said: Said[]; /** By account, once read. */ limits: Record<string, Reading>; talks: Talk[]; remotes: RemoteStatus[]; errands: Errand[]; settings: Settings; accounts: Account[]; projects: Project[]; pipelines: Pipeline[]; roles: Role[]; memory: Memory;
   broken: { kind: string; id: string; source: string; error: string }[];

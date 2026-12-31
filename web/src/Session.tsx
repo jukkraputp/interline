@@ -6,6 +6,7 @@ import { AppWindow, ArrowDown, ArrowUp, ChevronDown, CircleHelp, CornerDownRight
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { matches, token, useCalls } from './calls.ts';
 import type { Agent, Ask, Call, Item, Mode, Native, Needs, Pending, People, Talk, Said } from './types.ts';
+import { ruleName } from './Allowed.tsx';
 import { AccountPick } from './AccountPick.tsx';
 import { running, useHelpers } from './Jobs.tsx';
 import { Incoming, Outgoing, Share } from './People.tsx';
@@ -21,12 +22,12 @@ import { Folded, Folder, Place, Shots, picture, type Found } from './Files.tsx';
 import { AttachButton, Tray, pasted, realName, useAttached, type Attached } from './Attach.tsx';
 import { Arrives, useLater } from './Arrives.tsx';
 import { Side, SideButton, useSide } from './Side.tsx';
-import { Action, Diff, Linked, Markdown, Field, Popover, base, cliName, gist, ram, took, under } from './bits.tsx';
+import { Action, Diff, Linked, Markdown, Field, Popover, base, cliName, gist, homeless, ram, took, under } from './bits.tsx';
 import { qty, tr } from './tr.ts';
 
 /** As wide as the words it shows. A bare select is as wide as its longest option in Safari, and in the app. */
 export const ModePick = ({ value, onPick }: { value: Mode; onPick: (m: Mode) => void }) => <span className="fit"><span aria-hidden="true">{MODES.find(([k]) => k === value)?.[1]}</span><ChevronDown aria-hidden="true" className="chev" /><select aria-label={tr('What it may do without asking', 'ทำได้แค่ไหนโดยไม่ต้องถาม')} value={value} onChange={(e) => onPick(e.target.value as Mode)}>{MODES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></span>;
-export const MODES: [Mode, string][] = [['auto', 'Auto'], ['ask', tr('Ask first', 'ถามก่อนทุกครั้ง')], ['edit', tr('Edit freely', 'แก้ไฟล์ได้เลย')], ['plan', tr('Plan first', 'วางแผนก่อน')]];
+export const MODES: [Mode, string][] = [['auto', 'Auto'], ['ask', tr('Ask first', 'ถามก่อนทุกครั้ง')], ['edit', tr('Edit freely', 'แก้ไฟล์ได้เลย')], ['plan', tr('Plan first', 'วางแผนก่อน')], ['free', tr('Never ask', 'ไม่ต้องถาม')]];
 /** Words with the session's own folder left out of its paths. */
 const inside = (s: string, folder: string) => (folder ? s.split(`${folder}/`).join('').split(`${folder}\\`).join('') : s);
 const isAgent = (s: string): s is Agent => s === 'claude' || s === 'codex' || s === 'agy';
@@ -508,6 +509,7 @@ function Decide({ p, talk, more, answer }: { p: Pending; talk: Talk; more: numbe
       <div className="row">
         <Action className="primary" run={() => answer({ yes: true })}>{tr('Allow', 'อนุญาต')}</Action>
         {p.kind === 'edit' && talk.mode === 'ask' ? <Action run={() => answer({ yes: true, always: true, mode: 'edit' })}>{tr('Allow, and stop asking about edits', 'อนุญาต และไม่ต้องถามเรื่องแก้ไฟล์อีก')}</Action> : p.always && <Action run={() => answer({ yes: true, always: true })}>{tr('Allow for this session', 'อนุญาตตลอด session นี้')}</Action>}
+        {p.rule && !homeless(talk.folder) && <Action title={tr(`Sessions in ${base(talk.folder)} no longer ask about this: ${ruleName(p.rule)}`, `session ใน ${base(talk.folder)} จะไม่ถามเรื่องนี้อีก: ${ruleName(p.rule)}`)} run={() => answer({ yes: true, here: true })}>{tr('Always in this folder', 'อนุญาตตลอดใน folder นี้')}</Action>}
         <Action run={() => answer({ yes: false })}>{tr('Deny', 'ไม่อนุญาต')}</Action>
         {p.always && p.kind !== 'edit' && <small>{tr('For this session covers ', 'ตลอด session นี้ครอบคลุม ')}{p.always}</small>}
       </div>

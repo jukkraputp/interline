@@ -43,7 +43,7 @@ struct Begun { item: String, turns: u64, stops: u64, before: Option<Needs>, _hel
 /// A session that is held back for one turn. It has its own mode again when this is dropped, unless the person chose another meanwhile.
 struct Held { hosts: Arc<Hosts>, id: String, own: Mode, cap: Mode }
 impl Drop for Held { fn drop(&mut self) { if self.hosts.get(&self.id).is_ok_and(|t| t.mode == self.cap) { let _ = self.hosts.mode(&self.id, self.own); } } }
-fn reach(m: Mode) -> u8 { match m { Mode::Plan => 0, Mode::Ask => 1, Mode::Edit => 2, Mode::Auto => 3 } }
+fn reach(m: Mode) -> u8 { match m { Mode::Plan => 0, Mode::Ask => 1, Mode::Edit => 2, Mode::Auto => 3, Mode::Free => 4 } }
 
 impl Hosts {
     /// A session by its id here, by the CLI's own, or by the end of its address in the browser.
@@ -70,7 +70,7 @@ impl Hosts {
             let before = l.talk.needs;
             let t = &mut l.talk;
             (t.state, t.error, t.needs, t.suggestion, t.full) = (TalkState::Working, None, None, None, None);
-            (l.halted, l.guest) = (false, true);
+            (l.halted, l.guest, l.capped) = (false, true, cap.is_some());
             Begun { item: String::new(), turns: l.turns, stops: l.stops, before, _held: None }
         };
         let own = self.get(id)?.mode;

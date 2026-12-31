@@ -17,7 +17,7 @@ use std::path::Path;
 use std::time::Duration;
 use tokio::process::Command;
 
-fn word(m: Mode) -> &'static str { match m { Mode::Ask => "default", Mode::Edit => "accept-edits", Mode::Auto => "auto", Mode::Plan => "plan" } }
+fn word(m: Mode) -> &'static str { match m { Mode::Ask => "default", Mode::Edit => "accept-edits", Mode::Auto => "auto", Mode::Plan => "plan", Mode::Free => "accept-edits" } }
 fn mode_of(w: &Value) -> Option<Mode> { [Mode::Ask, Mode::Edit, Mode::Auto, Mode::Plan].into_iter().find(|m| w == word(*m)) }
 fn text(v: &Value) -> String { v.as_str().unwrap_or_default().to_string() }
 
@@ -338,7 +338,7 @@ impl Driver for Acp {
                     "available_commands_update" => { super::calls::learn(&self.account, &self.folder, &u["availableCommands"]); vec![] }
                     "config_option_update" if ours => { self.options = u["configOptions"].clone(); self.standing() }
                     "session_info_update" if ours => u["title"].as_str().map(|t| Change::Title(t.into())).into_iter().collect(),
-                    "current_mode_update" if ours && !self.setting => { let m = mode_of(&u["currentModeId"]); if m.is_some() && m != self.mode { self.mode = m; m.map(Change::Mode).into_iter().collect() } else { vec![] } }
+                    "current_mode_update" if ours && !self.setting => { let m = mode_of(&u["currentModeId"]).map(|m| if m == Mode::Edit && self.mode == Some(Mode::Free) { Mode::Free } else { m }); if m.is_some() && m != self.mode { self.mode = m; m.map(Change::Mode).into_iter().collect() } else { vec![] } }
                     // Before that, a session that is opened again may be told from its start.
                     _ if ours => self.told.update(u),
                     _ => vec![],

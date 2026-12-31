@@ -90,7 +90,7 @@ impl Codex {
         self.said.insert(t.clone());
         self.last.clone_from(&t);
         self.turn = Some(String::new()); // its id comes with the answer
-        let policy = match self.mode { Mode::Edit | Mode::Auto => json!({ "type": "workspaceWrite", "writableRoots": [], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false }), _ => json!({ "type": "readOnly", "networkAccess": false }) };
+        let policy = match self.mode { Mode::Edit | Mode::Auto | Mode::Free => json!({ "type": "workspaceWrite", "writableRoots": [], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false }), _ => json!({ "type": "readOnly", "networkAccess": false }) };
         let approval = if self.mode == Mode::Plan { "never" } else { "on-request" };
         // Said every time: left out, Codex may choose the reviewer itself, and "ask first" has to mean the person.
         let reviewer = if self.mode == Mode::Auto { "auto_review" } else { "user" };
@@ -274,17 +274,17 @@ impl Codex {
     fn asked(&mut self, m: &Value, say: &Say) -> Vec<Change> {
         let (method, p) = (text(&m["method"]), &m["params"]);
         let id = m["id"].to_string();
-        let mut q = Pending { id: id.clone(), kind: PendingKind::Tool, title: String::new(), detail: String::new(), why: text(&p["reason"]), always: None, questions: vec![] };
+        let mut q = Pending { id: id.clone(), kind: PendingKind::Tool, title: String::new(), detail: String::new(), why: text(&p["reason"]), always: None, rule: None, questions: vec![] };
         if p["threadId"].as_str().is_some_and(|t| Some(t) != self.thread.as_deref()) { q.why = say!("A sub-agent asks {}", "sub-agent ขอ {}", q.why).trim().into(); }
         match method.as_str() {
-            "item/commandExecution/requestApproval" => { q.kind = PendingKind::Command; q.title = unwrap_shell(&text(&p["command"])); q.always = Some(tr("commands like this one", "คำสั่งแบบเดียวกัน").into()); }
+            "item/commandExecution/requestApproval" => { q.kind = PendingKind::Command; q.title = unwrap_shell(&text(&p["command"])); q.rule = super::run_rule(&q.title); q.always = Some(tr("commands like this one", "คำสั่งแบบเดียวกัน").into()); }
             "item/fileChange/requestApproval" => { q.kind = PendingKind::Edit; q.title = tr("files", "แก้ไฟล์").into(); q.detail = p["itemId"].as_str().and_then(|i| self.asked.get(i)).map(|(_, _, d)| text(d)).unwrap_or_default(); q.always = Some(tr("these files", "ไฟล์ชุดนี้").into()); }
             "item/permissions/requestApproval" => { q.title = tr("more access", "ขอสิทธิ์เพิ่ม").into(); q.detail = super::history::arguments(&p["permissions"]); }
             "item/tool/requestUserInput" => {
                 q.kind = PendingKind::Question;
                 q.questions = p["questions"].as_array().into_iter().flatten().map(|x| Question { id: text(&x["id"]), head: text(&x["header"]), text: text(&x["question"]), many: false, secret: x["isSecret"] == true, options: x["options"].as_array().into_iter().flatten().map(|o| Choice { label: text(&o["label"]), about: text(&o["description"]), preview: String::new() }).collect() }).collect();
             }
-            "mcpServer/elicitation/request" if p["mode"] != "url" && p["requestedSchema"]["properties"].as_object().is_none_or(serde_json::Map::is_empty) => { q.title = text(&p["serverName"]); q.why = text(&p["message"]); }
+            "mcpServer/elicitation/request" if p["mode"] != "url" && p["requestedSchema"]["properties"].as_object().is_none_or(serde_json::Map::is_empty) => { q.title = text(&p["serverName"]); q.rule = (!q.title.is_empty()).then(|| format!("mcp__{}", q.title)); q.why = text(&p["message"]); }
             _ => { say.send(&json!({ "id": m["id"], "error": { "code": -32601, "message": "Interline cannot answer this kind of request." } })); return vec![]; }
         }
         self.asked.insert(id, (m["id"].clone(), method, p.clone()));

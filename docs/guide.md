@@ -94,14 +94,22 @@ Press New session, pick Claude Code, Codex or Antigravity, a folder and how free
 | Edit freely | Edits without asking, still asks for commands | May write in the project folder, asks to go beyond it |
 | Auto | Its auto mode: goes on by itself, with a check that stops risky steps | May write in the project folder. Codex's own reviewer (`auto_review`) decides on anything beyond it, in your place |
 | Plan first | Plan mode | Read-only, answers with a plan |
+| Never ask | Interline says yes to all it asks for | Interline says yes to all it asks for |
 
 New sessions start in Auto, and Interline remembers the mode you last picked. Auto does not ask you, and its check can be wrong, so use it where git can take you back. Claude Code offers auto on some plans and models. Where it does not, the session goes back to asking and says so. The checks use some extra quota.
+
+**Working without waiting for you.** There are two ways:
+
+- **Allow some things for good.** When a session asks for a tool of a connector or a command, press Always in this folder, on the page or in Discord. No session in that folder asks about it again. Settings, Permissions lists these, takes them back, widens one tool to its whole connector, and lets you allow something beforehand, for one folder or for all. So uploads to Roblox Studio go through while everything else still asks. A command covers itself with more words after it, but not one that is joined to another. In Auto, Claude Code runs what is allowed here without its own check. Codex's reviewer in Auto still has its say.
+- **Never ask.** Interline answers yes to every request of that session: any command, any file on this computer, any upload. Nothing checks it, also when the agent was misled by something it read. Only questions and plans still wait for you. A new session never starts this way by itself. For sessions that start from Discord there is a switch under Settings, Discord.
+
+Both hold for you, your other sessions, and people whose orders count like yours. For someone who is set to ask you first you are still asked. Both work only in sessions that run in Interline. One that is open in another app asks there. The list is in `~/.interline/allowed.yaml`.
 
 Type `/` to call a skill, an agent or a command, or press the slash button. The list comes from the CLI itself, for the account and folder of the session, and each is called the way that CLI does it: `/name` and `@agent-name` in Claude Code, `$name` in Codex, which also has `/compact` and `/review` here. `@` lists only the agents.
 
 The people icon next to it sets the accounts for this session: the one it runs on, which stays the same once it has started, and those it may call helpers on. With none picked it does everything itself. A playbook cannot go past this. A new session in a folder starts with the accounts that the last one there used.
 
-When a session needs you, the command, the change, the question or the plan appears above the message box. Type instead of pressing a button to say no and what to do instead. "For this session" lasts only that long and is not written to your project's settings. Esc stops it.
+When a session needs you, the command, the change, the question or the plan appears above the message box. Type instead of pressing a button to say no and what to do instead. "For this session" lasts only that long and is not written to your project's settings. "Always in this folder" holds from then on, see below. Esc stops it.
 
 A message sent with Enter while it works goes into that work: Codex hears it at once, and Claude Code at its next step. ⌘Enter (Ctrl+Enter on Windows and Linux) queues it for after the turn instead. The queue stands above the message box, where you can put a message in now or take it out. It goes on by itself after each turn, but not after you pressed Stop or something broke. Shift+Enter starts a new line. Steer or Queue beside the message box sets which of the two Enter does in that session, and ⌘Enter then does the other.
 
@@ -353,6 +361,8 @@ A session that starts with `/interline new` first reads the last 50 messages of 
 Every session of yours can write to one with a thread in the channel. That one finds and writes to only the sessions that have a thread too, its own sub-sessions, and those that have written to it before. So to connect it with a session outside, have that session write first. From then on both can write to each other, and what is said can end up in the channel. All others stay unlisted for it. This holds for the tools of Interline: a session in auto can still read files on your computer.
 
 Sessions that other people share with you are listed for it too, and it can write to them. You are asked before each such message leaves your computer, in the thread and on Interline's page, or only once for each person. That yes is separate from the one for your other sessions, since here everyone in the channel can read the answer, and the message says so to whoever gets it. Whatever someone else asks for in the channel, you are asked every time. For the other direction, share the session with that person as usual.
+
+To have sessions there work without waiting for you, press Always in this folder when one asks, or turn on Sessions that start here never ask me for permission. [Run sessions](#run-sessions) says what each of them allows.
 
 What others write waits until you let it in, there or on Interline's page. To let someone's in without asking, type `/interline allow` and pick a person or a role, or add a role under Settings, Discord. `/interline disallow` takes it back. For each of them you set how far that goes, with `how` in the command or on that page:
 

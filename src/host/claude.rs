@@ -22,14 +22,14 @@ struct Claude {
     /// The question how hard it thinks, which is the last one asked.
     asked_effort: String,
     /// How it works now, as far as it has said, and what it was asked to change to, by request.
-    mode: Mode, asked_mode: Option<(String, Mode)>,
+    mode: Mode, asked_mode: Option<(String, Mode)>, /** The rules it was given last. */ allowed: Vec<String>,
     /// Whether it still has to be given a name, what it could be called after, and the question for one that is out.
     nameless: bool, about: String, naming: Option<String>,
     /// What it does beside the conversation, the calls that began its subagents, and the commands of its latest steps.
     jobs: HashMap<String, Job>, waited: HashMap<String, Job>, calls: HashMap<String, String>, commands: std::collections::VecDeque<(String, String)>,
 }
 
-fn word(m: Mode) -> &'static str { match m { Mode::Ask => "default", Mode::Edit => "acceptEdits", Mode::Auto => "auto", Mode::Plan => "plan" } }
+fn word(m: Mode) -> &'static str { match m { Mode::Ask => "default", Mode::Edit => "acceptEdits", Mode::Auto => "auto", Mode::Plan => "plan", /* The rest is answered from here. */ Mode::Free => "acceptEdits" } }
 
 fn mode_of(w: &Value) -> Option<Mode> { [Mode::Ask, Mode::Edit, Mode::Auto, Mode::Plan].into_iter().find(|m| w == word(*m)) }
 
@@ -48,7 +48,7 @@ pub fn open(a: &Account, t: &Talk, suggest: bool) -> (Command, Box<dyn Driver>) 
     // What the person attaches can be read without asking them for it.
     c.arg("--add-dir").arg(crate::paths::at(crate::files::ATTACHED));
     c.args(["--prompt-suggestions", if suggest { "true" } else { "false" }]);
-    (c, Box::new(Claude { full: None, asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), asked_effort: String::new(), mode: t.mode, asked_mode: None, nameless: t.naming == Some(Naming::Open), about: String::new(), naming: None, jobs: HashMap::new(), waited: HashMap::new(), calls: HashMap::new(), commands: Default::default() }))
+    (c, Box::new(Claude { full: None, asked: HashMap::new(), stopped: false, model: t.model.clone(), wanted: HashMap::new(), asked_effort: String::new(), mode: t.mode, asked_mode: None, allowed: vec![], nameless: t.naming == Some(Naming::Open), about: String::new(), naming: None, jobs: HashMap::new(), waited: HashMap::new(), calls: HashMap::new(), commands: Default::default() }))
 }
 impl Claude {
     /// Claude Code finds the name itself, and keeps it for its own list as well.
@@ -109,7 +109,7 @@ impl Claude {
     /// Takes note of the mode it says it is in. Auto is not for every account, model and setting, and then
     /// Claude Code asks instead without a word about it.
     fn works_in(&mut self, w: &Value) -> Vec<Change> {
-        let Some(m) = mode_of(w) else { return vec![] };
+        let Some(m) = mode_of(w).map(|m| if m == Mode::Edit && self.mode == Mode::Free { Mode::Free } else { m }) else { return vec![] };
         // An answer to a change that is still on its way says more than this does.
         if m == self.mode || self.asked_mode.is_some() { return if self.asked_mode.is_some() { vec![] } else { vec![Change::Mode(m)] }; }
         let from = std::mem::replace(&mut self.mode, m);
@@ -140,6 +140,12 @@ impl Driver for Claude {
     fn mode(&mut self, m: Mode, say: &Say) { self.asked_mode = Some((control(say, &json!({ "subtype": "set_permission_mode", "mode": word(m) })), m)); }
     fn model(&mut self, m: &str, say: &Say) { let id = control(say, &json!({ "subtype": "set_model", "model": m })); self.wanted.insert(id, m.into()); self.ask_effort(say); }
     fn effort(&mut self, e: Option<&str>, say: &Say) { control(say, &json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": e } })); self.ask_effort(say); }
+    fn allow(&mut self, rules: &[String], say: &Say) {
+        let now = crate::allowed::for_claude(rules);
+        if now == self.allowed { return; }
+        control(say, &json!({ "subtype": "apply_flag_settings", "settings": { "permissions": { "allow": now } } }));
+        self.allowed = now;
+    }
     fn stop_job(&mut self, id: &str, say: &Say) { control(say, &json!({ "subtype": "stop_task", "task_id": id })); }
     fn answer(&mut self, a: &Answer, say: &Say) {
         let Some(r) = self.asked.remove(&a.id) else { return };
@@ -230,9 +236,9 @@ fn pending(id: &str, r: &Value) -> Pending {
     let (name, i) = (r["tool_name"].as_str().unwrap_or("tool"), &r["input"]);
     let s = |k: &str| i[k].as_str().unwrap_or_default().to_string();
     let rules: Vec<String> = r["permission_suggestions"].as_array().into_iter().flatten().filter(|s| s["type"] == "addRules").flat_map(|s| s["rules"].as_array().cloned().unwrap_or_default()).map(|x| x["ruleContent"].as_str().or(x["toolName"].as_str()).unwrap_or_default().to_string()).collect();
-    let mut p = Pending { id: id.into(), kind: PendingKind::Tool, title: name.into(), detail: String::new(), why: r["decision_reason"].as_str().or(r["description"].as_str()).unwrap_or_default().into(), always: (!rules.is_empty()).then(|| rules.join(", ")), questions: vec![] };
+    let mut p = Pending { id: id.into(), kind: PendingKind::Tool, title: name.into(), detail: String::new(), why: r["decision_reason"].as_str().or(r["description"].as_str()).unwrap_or_default().into(), always: (!rules.is_empty()).then(|| rules.join(", ")), rule: None, questions: vec![] };
     match name {
-        "Bash" | "PowerShell" => { p.kind = PendingKind::Command; p.title = s("command"); if !s("description").is_empty() { p.why = s("description"); } }
+        "Bash" | "PowerShell" => { p.kind = PendingKind::Command; p.title = s("command"); p.rule = super::run_rule(&p.title); if !s("description").is_empty() { p.why = s("description"); } }
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
             p.kind = PendingKind::Edit; p.title = if s("file_path").is_empty() { s("notebook_path") } else { s("file_path") };
             p.detail = super::history::change_of(name, i);
@@ -240,7 +246,7 @@ fn pending(id: &str, r: &Value) -> Pending {
         "ExitPlanMode" => { p.kind = PendingKind::Plan; p.title = tr("Plan", "แผน").into(); p.detail = s("plan"); p.always = None; }
         "AskUserQuestion" => { p.kind = PendingKind::Question; p.always = None; p.questions = i["questions"].as_array().into_iter().flatten().map(question).collect(); }
         n if n.starts_with("mcp__interline__ask") => { p.kind = PendingKind::Helper; p.title = s("agent"); p.detail = s("task"); p.why = s("session"); }
-        n => { p.title = n.strip_prefix("mcp__").map_or_else(|| n.to_string(), |x| x.replace("__", " ")); p.detail = super::history::arguments(i); }
+        n => { p.rule = n.starts_with("mcp__").then(|| n.into()).filter(|_| !n.starts_with("mcp__interline__")); p.title = n.strip_prefix("mcp__").map_or_else(|| n.to_string(), |x| x.replace("__", " ")); p.detail = super::history::arguments(i); }
     }
     p
 }

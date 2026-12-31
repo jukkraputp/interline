@@ -309,7 +309,7 @@ pub struct Native {
 /// How freely a session run from here may act before it asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Mode { #[default] Ask, Edit, Auto, Plan }
+pub enum Mode { #[default] Ask, Edit, Auto, Plan, /** Interline says yes to all that it asks for, in place of the person. Questions and plans still wait. */ Free }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TalkState { Working, Waiting, #[default] Idle }
@@ -409,6 +409,8 @@ pub struct Pending {
     pub id: String, pub kind: PendingKind, pub title: String, pub detail: String, pub why: String,
     /// What "do not ask again" would cover. None when that cannot be chosen.
     pub always: Option<String>,
+    /// What a yes for good would cover, written as in `allowed.rs`.
+    pub rule: Option<String>,
     pub questions: Vec<Question>,
 }
 #[derive(Debug, Clone, Serialize)]
