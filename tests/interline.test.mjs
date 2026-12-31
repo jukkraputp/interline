@@ -1278,6 +1278,10 @@ it('hears the end of a turn in a session outside that ends on a tool, without la
     // For as long as it works nothing is over, however quiet its record is.
     await wait(17_000); assert.match(JSON.parse(await tool('messages', {}))[0].state, /at work/);
     hold(); assert.match(await answer, /It ended without a word/); assert.equal(JSON.parse(await tool('messages', {}))[0].state, 'answered');
+    // The next turn starts before that is known: what it says is not the answer.
+    hold = null; const second = tool('ask', { task: 'ENDS ON A TOOL again', folder: repo, session: to }); await eventually(() => hold, 'it reads the second message');
+    hold(); await wait(3000); cc.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: 'Something else' } })}\n`);
+    const got = await second; assert.match(got, /It ended without a word/); assert.doesNotMatch(got, /ready/);
   } finally { hold?.(); c.close(); cc.kill(); await quit(p).catch(() => {}); }
 });
 

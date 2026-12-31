@@ -82,9 +82,9 @@ pub enum Heard { Nothing, /** It is in the CLI's own line. */ Lined, Arrived, An
 /// What a sender can be told meanwhile. `Quiet` says whether it has been so for long.
 pub enum News { Lined, Read, Quiet(bool) }
 /// Follows the record of a session from the moment before a message was sent.
-struct Ear { agent: Agent, mark: String, at: u64, rest: Vec<u8>, lined: bool, arrived: bool, said: Option<String> }
+struct Ear { agent: Agent, mark: String, at: u64, rest: Vec<u8>, lined: bool, arrived: bool, said: Option<String>, worked: bool, next: bool }
 impl Ear {
-    fn new(agent: Agent, mark: &str, at: u64) -> Ear { Ear { agent, mark: mark.into(), at, rest: vec![], lined: false, arrived: false, said: None } }
+    fn new(agent: Agent, mark: &str, at: u64) -> Ear { Ear { agent, mark: mark.into(), at, rest: vec![], lined: false, arrived: false, said: None, worked: false, next: false } }
     fn listen(&mut self, file: &Path) -> Heard {
         let mut new = vec![];
         if let Ok(mut f) = std::fs::File::open(file) && f.seek(SeekFrom::Start(self.at)).is_ok() { let _ = f.take(16 << 20).read_to_end(&mut new); }
@@ -115,6 +115,14 @@ impl Ear {
                 let m = &r["message"];
                 let text = || m["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
                 if r["type"] == "user" && text().starts_with("[Request interrupted") { return Heard::Broken("The person stopped that session before it was done.".into()); }
+                // A turn that ended on a tool leaves no word of it. What the next one says is for somebody else. Its start is
+                // a message taken from the line that then stands as one of its own: one taken in amid a turn does not.
+                match r["type"].as_str() {
+                    Some("queue-operation") if r["operation"] == "dequeue" => self.next = self.worked,
+                    Some("user") if std::mem::take(&mut self.next) && !m["content"].as_array().is_some_and(|c| c.iter().any(|b| b["type"] == "tool_result")) => return Heard::Answer(self.unfinished()),
+                    Some("assistant") => (self.worked, self.next) = (true, false),
+                    _ => {}
+                }
                 if r["type"] == "assistant" {
                     if r["isApiErrorMessage"] == true { return Heard::Broken(format!("That session could not finish: {}", text())); }
                     if !text().trim().is_empty() { self.said = Some(text()); }
@@ -226,6 +234,23 @@ mod tests {
         let mut e = Ear::new(Agent::Claude, "[/Interline ab1]", 0);
         assert!(hear(&mut e, &[json!({ "type": "user", "message": { "content": "[/Interline ab1]" } }), row("text"), json!({ "type": "user", "message": { "content": [{ "type": "tool_result" }] } })]).iter().all(|h| *h == Heard::Nothing));
         assert!(e.unfinished().ends_with("\n\non it")); assert_eq!(e.unfinished(), "(It ended without a word.)");
+    }
+    #[test]
+    fn what_a_later_turn_says_is_not_the_answer() {
+        let user = |c: Value| json!({ "type": "user", "message": { "content": c } });
+        let says = |t: &str, stop: &str| json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": t }], "stop_reason": stop } });
+        let (mine, result, taken) = (user(json!("[/Interline ab1]")), user(json!([{ "type": "tool_result" }])), json!({ "type": "queue-operation", "operation": "dequeue" }));
+        let last = |rows: &[Value]| hear(&mut Ear::new(Agent::Claude, "[/Interline ab1]", 0), rows).into_iter().find(|h| *h != Heard::Nothing);
+        let (next, other) = (user(json!("[/Interline cd2]")), says("for cd2", "end_turn"));
+        let Some(Heard::Answer(a)) = last(&[taken.clone(), mine.clone(), says("on it", "tool_use"), result.clone(), taken.clone(), next.clone(), other.clone()]) else { panic!("nothing heard") };
+        assert!(a.ends_with("\n\non it"), "{a}");
+        assert_eq!(last(&[mine.clone(), says("", "tool_use"), result.clone(), taken.clone(), next.clone(), other.clone()]), Some(Heard::Answer("(It ended without a word.)".into())));
+        // Taken in amid the turn, before a result or without a row of its own, or together with this one: the turn goes on.
+        let done = says("done", "end_turn");
+        for amid in [vec![mine.clone(), says("on it", "tool_use"), taken.clone(), result.clone(), done.clone()], vec![mine.clone(), says("on it", "tool_use"), result.clone(), taken.clone(), done.clone()],
+            vec![mine.clone(), taken.clone(), next.clone(), done.clone()], vec![mine.clone(), says("on it", "tool_use"), result.clone(), next.clone(), done.clone()]] {
+            assert_eq!(last(&amid), Some(Heard::Answer("done".into())));
+        }
     }
     #[test]
     fn a_line_that_is_only_half_there_is_waited_for() {
