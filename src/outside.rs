@@ -96,6 +96,10 @@ impl Ear {
         for l in String::from_utf8_lossy(&lines).lines() { match self.line(l) { Heard::Nothing | Heard::Lined | Heard::Arrived => {} end => return end } }
         if self.arrived { Heard::Arrived } else if self.lined { Heard::Lined } else { Heard::Nothing }
     }
+    /// What there is to pass on of a turn that ended without last words.
+    fn unfinished(&mut self) -> String {
+        self.said.take().map_or_else(|| "(It ended without a word.)".into(), |t| format!("(It ended its turn without a closing word. The last it said:)\n\n{t}"))
+    }
     fn line(&mut self, l: &str) -> Heard {
         // Claude Code first notes that a message is in line, which is not yet that it was read.
         if !self.arrived { if l.contains(&self.mark) { if l.contains("\"type\":\"queue-operation\"") { self.lined = true; } else { self.arrived = true; } } return Heard::Nothing; }
@@ -123,6 +127,24 @@ impl Ear {
     }
 }
 
+/// A look at whether a session is known to be idle.
+pub type Look = std::pin::Pin<Box<dyn Future<Output = bool> + Send>>;
+/// Tells that a turn is over when no row says so: one that ends on a tool call has no last words. The session has to be
+/// free on two looks, with nothing new in its record since before the first. A look may be some seconds old, hence the times.
+#[derive(Default)]
+struct Lull { at: u64, since: Duration, asked: Option<Duration>, free: bool }
+impl Lull {
+    const QUIET: Duration = Duration::from_secs(5);
+    const APART: Duration = Duration::from_secs(10);
+    /// Whether it is time to look if the session is free. `at` is how far its record has been read.
+    fn due(&mut self, at: u64, t: Duration) -> bool {
+        if self.at != at { *self = Lull { at, since: t, ..Lull::default() }; }
+        t.saturating_sub(self.since) >= Lull::QUIET && self.asked.is_none_or(|a| t.saturating_sub(a) >= Lull::APART)
+    }
+    /// Takes in what that look said. True once the turn is over.
+    fn over(&mut self, free: bool, t: Duration) -> bool { self.asked = Some(t); std::mem::replace(&mut self.free, free) && free }
+}
+
 /// How long the record of a session is now. What comes of a message is behind that.
 pub fn end_of(a: &Account, id: &str, folder: &str) -> u64 { crate::sessions::find_record(a, id, folder).and_then(|f| f.metadata().ok()).map_or(0, |m| m.len()) }
 /// What the whole record says about a message that was sent some time ago.
@@ -136,14 +158,31 @@ pub fn look_back(a: &Account, id: &str, folder: &str, mark: &str) -> Heard {
     }
 }
 /// Stays for the answer to a message that was handed over. `mark` stands in the message and nowhere else, and `at` is where the record ended before it.
-pub async fn listen(a: &Account, id: &str, folder: &str, mark: &str, at: u64, news: impl Fn(News)) -> Result<String> {
-    let (mut file, mut ear, since) = (None, Ear::new(a.agent, mark, at), tokio::time::Instant::now());
+/// `free` looks whether the session is known to be idle.
+pub async fn listen(a: &Account, id: &str, folder: &str, mark: &str, at: u64, news: impl Fn(News), free: impl Fn() -> Look) -> Result<String> {
+    let (mut file, mut ear, mut lull, since) = (None, Ear::new(a.agent, mark, at), Lull::default(), tokio::time::Instant::now());
     loop {
         if file.is_none() { file = crate::sessions::find_record(a, id, folder); }
         match file.as_ref().map_or(Heard::Nothing, |f| ear.listen(f)) {
             Heard::Answer(t) => { news(News::Read); return Ok(proc::clip(&t, 45_000)); }
             Heard::Broken(why) => { news(News::Read); return Err(user(why)); }
-            Heard::Arrived => news(News::Read),
+            Heard::Arrived => {
+                news(News::Read);
+                // Codex notes the end of every turn.
+                if a.agent == Agent::Claude && lull.due(ear.at, since.elapsed()) {
+                    let is = free().await;
+                    if lull.over(is, since.elapsed()) {
+                        // It may have gone on during the look.
+                        let read = ear.at;
+                        match file.as_ref().map_or(Heard::Nothing, |f| ear.listen(f)) {
+                            Heard::Answer(t) => return Ok(proc::clip(&t, 45_000)),
+                            Heard::Broken(why) => return Err(user(why)),
+                            _ if ear.at == read => return Ok(proc::clip(&ear.unfinished(), 45_000)),
+                            _ => {}
+                        }
+                    }
+                }
+            }
             h => {
                 news(if h == Heard::Lined { News::Lined } else { News::Quiet(since.elapsed() > Duration::from_secs(20)) });
                 if a.agent == Agent::Claude && !reachable(a, id) { return Err(user("That session was closed before it was seen to read the message.")); }
@@ -171,6 +210,22 @@ mod tests {
             says("let me look", json!("tool_use")), json!({ "type": "assistant", "isSidechain": true, "message": { "content": [{ "type": "text", "text": "a part" }], "stop_reason": "end_turn" } }), says("READY", json!("end_turn")),
         ]);
         assert_eq!(got.last(), Some(&Heard::Answer("READY".into()))); assert!(got[..5].iter().all(|h| *h == Heard::Nothing));
+    }
+    #[test]
+    fn a_turn_that_ends_on_a_tool_is_over_once_the_session_stays_free() {
+        let s = Duration::from_secs;
+        let mut l = Lull::default();
+        assert!(!l.due(10, s(100)) && !l.due(10, s(104)) && l.due(10, s(105)), "quiet for a while first");
+        assert!(!l.over(true, s(106)), "one look may be old");
+        assert!(!l.due(10, s(115)) && l.due(10, s(116)) && l.over(true, s(116)));
+        // Anything new in the record, or a look at which it works, starts it over.
+        let mut l = Lull::default();
+        l.due(10, s(0)); assert!(!l.over(true, s(5)) && !l.due(20, s(15)) && l.due(20, s(20)) && !l.over(true, s(20)));
+        assert!(!l.over(false, s(30)) && !l.over(true, s(40)) && l.over(true, s(50)));
+        let row = |kind: &str| json!({ "type": "assistant", "message": { "content": [{ "type": kind, "text": "on it" }], "stop_reason": "tool_use" } });
+        let mut e = Ear::new(Agent::Claude, "[/Interline ab1]", 0);
+        assert!(hear(&mut e, &[json!({ "type": "user", "message": { "content": "[/Interline ab1]" } }), row("text"), json!({ "type": "user", "message": { "content": [{ "type": "tool_result" }] } })]).iter().all(|h| *h == Heard::Nothing));
+        assert!(e.unfinished().ends_with("\n\non it")); assert_eq!(e.unfinished(), "(It ended without a word.)");
     }
     #[test]
     fn a_line_that_is_only_half_there_is_waited_for() {

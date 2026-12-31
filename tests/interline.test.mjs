@@ -1262,6 +1262,25 @@ it('knows after a restart what became of messages to sessions outside', async ()
   } finally { hold?.(); cc.kill(); await quit(p).catch(() => {}); }
 });
 
+it('hears the end of a turn in a session outside that ends on a tool, without last words', async () => {
+  const own = { INTERLINE_HOME: join(mkdtempSync(join(base, 'tool-')), 'home') }, [p, at] = await start(own); let hold;
+  // The hook ends the turn right after the tool, so its record has no end_turn.
+  const stop = JSON.stringify({ hooks: { PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `echo '{"continue":false,"stopReason":"enough"}'` }] }] } });
+  const cc = spawn(CLAUDE, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--allowedTools', 'Bash', '--settings', stop], { cwd: repo, env, stdio: ['pipe', 'pipe', 'ignore'] }); cc.stdout.resume();
+  const c = client('codex', { ...own, INTERLINE_TALK: '' }), tool = async (name, args) => (await c.tool(name, args)).text;
+  try {
+    models.brain = async (m) => { if (!/ENDS ON A TOOL/.test(m.prompt)) return { text: 'ready' }; if (m.after) return { text: 'WENT ON' }; await new Promise((ok) => { hold = ok; }); return { call: ['Bash', { command: 'echo hi', description: 'x' }] }; };
+    cc.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: 'Tool work' } })}\n`);
+    const to = (await eventually(async () => JSON.parse(await tool('sessions', {})).find((s) => s.title === 'Tool work' && s.state === 'free'), 'listed')).id;
+    const answer = tool('ask', { task: 'ENDS ON A TOOL', folder: repo, session: to }); await eventually(() => hold, 'it reads the message');
+    await eventually(async () => /^delivered/.test(JSON.parse(await tool('messages', {}))[0].state), 'known to have arrived');
+    for (const at2 of ['version', 'busy']) assert.equal((await api('GET', at2, null, at)).busy, 0, 'a message is not work that a restart stops');
+    // For as long as it works nothing is over, however quiet its record is.
+    await wait(17_000); assert.match(JSON.parse(await tool('messages', {}))[0].state, /at work/);
+    hold(); assert.match(await answer, /It ended without a word/); assert.equal(JSON.parse(await tool('messages', {}))[0].state, 'answered');
+  } finally { hold?.(); c.close(); cc.kill(); await quit(p).catch(() => {}); }
+});
+
 it('calls skills, agents and commands by name, each in the way of its CLI', async () => {
   const put = (dir, file, text) => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, file), text); };
   for (const h of [claudeHome, codexHome]) put(join(h, 'skills/greet'), 'SKILL.md', '---\nname: greet\ndescription: Says hi\n---\nGREETWORD: say hi.\n');

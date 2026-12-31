@@ -190,11 +190,18 @@ impl Bridge {
     }
     /// After a call: a session that never said it was open may be gone already.
     pub fn after_call(&self, from: &Account, c: &Caller) { if !self.here.lock().unwrap().contains(base_of(&c.run)) { self.change_run(from, c, |r| r.closed_at = Some(now())); } }
-    /// Helpers at work for sessions that are open elsewhere. Those of a session run from here count with it.
-    pub fn busy(&self) -> usize {
+    /// What stops when Interline does, apart from its own sessions: helpers at work for sessions that are open elsewhere, and sessions
+    /// at work under its remotes. Helpers of a session run from here count with it. A message is not work of its own. About.tsx counts the same way.
+    pub fn busy(&self) -> usize { self.stops(false) }
+    /// The same for one who is about to quit. With no page open nobody has looked at the sessions for a while, and when a look takes
+    /// too long one under a remote counts as at work, since it may be.
+    pub async fn busy_now(self: &Arc<Self>) -> usize { let late = tokio::time::timeout(Duration::from_secs(2), self.around()).await.is_err(); self.stops(late) }
+    fn stops(&self, unsure: bool) -> usize {
         let (asks, runs, hosted) = (self.asks.lock().unwrap(), self.runs.lock().unwrap(), self.hosted.lock().unwrap());
         let here = |id: &Option<String>| runs.iter().find(|r| Some(&r.id) == id.as_ref()).is_some_and(|r| hosted.iter().any(|h| (r.native.is_some() && h.native == r.native) || (r.pid != 0 && h.pid == Some(r.pid))));
-        asks.iter().filter(|a| matches!(a.status, AskStatus::Queued | AskStatus::Running) && !here(&a.run)).count()
+        let remote: Vec<String> = self.natives.lock().unwrap().iter().filter(|n| n.app.as_deref() == Some("Interline") && (unsure || n.state != NativeState::Idle)).map(|n| n.id.clone()).collect();
+        let there = |id: &Option<String>| runs.iter().find(|r| Some(&r.id) == id.as_ref()).and_then(|r| r.native.as_ref()).is_some_and(|n| remote.contains(n));
+        remote.len() + asks.iter().filter(|a| a.post.is_none() && matches!(a.status, AskStatus::Queued | AskStatus::Running) && !here(&a.run) && !there(&a.run)).count()
     }
     pub fn host(&self, all: Vec<Hosted>) { *self.hosted.lock().unwrap() = all; }
     /// Claude Code hands its environment on, so the call says which session it is. Codex names its own thread.

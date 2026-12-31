@@ -291,6 +291,8 @@ pub struct Native {
     /// The first line of the person's latest request.
     pub asked: Option<String>,
     pub state: NativeState,
+    /// Its CLI says in so many words that it is idle. `state` is that too when nothing is known.
+    #[serde(skip)] pub free: bool,
     pub doing: Option<String>,
     /// What it waits for, in Claude Code's words.
     pub waiting: Option<String>,

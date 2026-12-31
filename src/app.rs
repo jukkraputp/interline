@@ -109,7 +109,7 @@ pub fn answers(port: u16) -> bool { get(port, "/api/version").is_some_and(|b| b.
 /// How many sessions and helpers are at work there.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn busy(url: &str) -> u64 {
-    let ask = || serde_json::from_str::<serde_json::Value>(&get(url.rsplit(':').next()?.parse().ok()?, "/api/version")?).ok()?["busy"].as_u64();
+    let ask = || serde_json::from_str::<serde_json::Value>(&get(url.rsplit(':').next()?.parse().ok()?, "/api/busy")?).ok()?["busy"].as_u64();
     ask().unwrap_or(0)
 }
 

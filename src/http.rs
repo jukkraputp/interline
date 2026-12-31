@@ -114,8 +114,10 @@ pub fn router(all: Arc<All>, port: u16) -> Router {
         }))
         .route("/api/asks/{id}/stop", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.stop(&id); done() }))
         .route("/api/asks/{id}/start", post(|State(e): App, Seg(id): Seg<String>| async move { e.bridge.memory.force(&id)?; done() }))
-        // Also what the app asks to learn whether Interline is already running, and whether it may quit without a word.
+        // Also what the app asks to learn whether Interline is already running.
         .route("/api/version", get(|State(e): App| async move { ok(json!({ "name": "interline", "version": update::VERSION, "busy": e.hosts.busy() + e.bridge.busy() + e.improve.busy() })) }))
+        // Whether the app may quit without a word.
+        .route("/api/busy", get(|State(e): App| async move { ok(json!({ "busy": e.hosts.busy() + e.bridge.busy_now().await + e.improve.busy() })) }))
         .route("/api/glance", get(|State(e): App| async move { ok(glance::of(&e.hosts.list(), &e.people.wrote(), !e.bridge.settings().hide_bar, e.updates.status().latest)) }))
         .route("/api/instructions", get(|| async { ok(json!({ "source": instructions::source(), "places": instructions::places()? })) }).put(|b: Bytes| async move { instructions::save(&body::<Text>(&b)?.source)?; done() }))
         .route("/api/instructions/apply", post(|b: Bytes| async move { let a: Apply = body(&b)?; instructions::apply(&a.accounts, a.on)?; ok(json!({ "places": instructions::places()? })) }))

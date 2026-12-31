@@ -68,12 +68,13 @@ async fn claude(a: &Account, read: &mut Reader) -> Vec<Native> {
         if let Some(dir) = file.map(|f| f.with_extension("").join("subagents")) {
             for j in seen.jobs.iter_mut().filter(|j| j.kind == JobKind::Agent) { let f = dir.join(format!("agent-{}.jsonl", j.id)); if f.exists() { j.doing = read.last(&f, subagent_record).doing; } }
         }
-        let state = match v["status"].as_str().or(v["state"].as_str()) { Some("busy" | "working") => NativeState::Working, Some("waiting" | "blocked") => NativeState::Waiting, _ => NativeState::Idle };
+        let status = v["status"].as_str().or(v["state"].as_str());
+        let state = match status { Some("busy" | "working") => NativeState::Working, Some("waiting" | "blocked") => NativeState::Waiting, _ => NativeState::Idle };
         // An unnamed session is called after its folder, which says nothing new.
         let base = Path::new(folder).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
         let name = v["name"].as_str().filter(|n| !(n.len() == base.len() + 3 && n.to_lowercase().starts_with(&base)) && !n.starts_with(SUMMARY));
         Some(Native {
-            id: id.into(), agent: Agent::Claude, account: a.id.clone(), folder: folder.into(), name: name.map(|n| headline(n, 120)).or(seen.title), asked: seen.asked, state,
+            id: id.into(), agent: Agent::Claude, account: a.id.clone(), folder: folder.into(), name: name.map(|n| headline(n, 120)).or(seen.title), asked: seen.asked, state, free: status == Some("idle"),
             doing: if state == NativeState::Working { seen.doing } else { None }, waiting: v["waitingFor"].as_str().map(String::from),
             pid: v["pid"].as_u64().map(|p| p as u32), app: None, place: None, started_at: v["startedAt"].as_u64().unwrap_or(0), background: v["kind"] == "background", jobs: seen.jobs,
             needs: seen.last.and_then(|l| l.1).filter(|_| state == NativeState::Idle), said: seen.last.map_or(0, |l| l.0),
@@ -114,7 +115,7 @@ async fn codex(all: &[Account], read: &mut Reader) -> Vec<Native> {
         }
         Some(Native {
             id: m["id"].as_str()?.into(), agent: Agent::Codex, account: a.id.clone(), folder: seen.folder.or_else(|| m["cwd"].as_str().map(String::from))?, name: h.parent().and_then(|h| names.get(h)?.get(m["id"].as_str()?).cloned()), asked: seen.asked,
-            state: if seen.working { NativeState::Working } else { NativeState::Idle }, doing: if seen.working { seen.doing } else { None }, waiting: None,
+            state: if seen.working { NativeState::Working } else { NativeState::Idle }, free: false, doing: if seen.working { seen.doing } else { None }, waiting: None,
             pid: Some(pid).filter(|p| *p > 0), app: None, place: None, started_at, background: false, jobs: vec![],
             needs: seen.last.and_then(|l| l.1).filter(|_| !seen.working), said: seen.last.map_or(0, |l| l.0),
         })
