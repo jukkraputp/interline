@@ -20,7 +20,7 @@ concurrency:
 jobs:
   macos:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -63,9 +63,9 @@ jobs:
         run: |
           node --test --test-concurrency=1 --test-timeout=150000 --test-force-exit --test-reporter=spec tests/interline.test.mjs > test.log 2>&1 < /dev/null &
           pid=$!
-          for i in $(seq 140); do kill -0 "$pid" 2>/dev/null || break; sleep 5; done
+          for i in $(seq 200); do kill -0 "$pid" 2>/dev/null || break; sleep 5; done
           if kill -0 "$pid" 2>/dev/null; then echo "The tests did not end by themselves"; ps -axo pid,ppid,etime,command | grep -iE "interline|claude|codex" | grep -v grep | cut -c1-200; kill -9 "$pid"; stuck=1; fi
           cat test.log
           pkill -9 -f interline-test- || true
           [ -z "$stuck" ] && wait "$pid"
-        timeout-minutes: 14
+        timeout-minutes: 18

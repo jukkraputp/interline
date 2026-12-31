@@ -2529,14 +2529,15 @@ it('a session of Codex that was archived comes back when the person goes on with
 });
 
 it('pictures and other files go with a message, and are shown with it afterwards', async () => {
-  const own = { INTERLINE_HOME: join(mkdtempSync(join(base, 'clip-')), 'home') }; let [p, at] = await start(own);
+  // By its real name, which is what the CLIs' records are read back with. The temporary folder of a Mac is behind a link.
+  const own = { INTERLINE_HOME: join(realpathSync(mkdtempSync(join(base, 'clip-'))), 'home') }; let [p, at] = await start(own);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   const put = (name, body, type = 'application/octet-stream') => fetch(`http://127.0.0.1:${at}/api/files/attach?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': type }, body }), add = async (...a) => (await (await put(...a)).json()).path;
   try {
     // Only this page can put one here, and it stays in the one folder.
     assert.equal((await put('a.png', png, 'text/plain')).status, 415); assert.equal((await put('empty.png', Buffer.alloc(0))).status, 400);
     const shot = await add('../../ภาพ หน้าจอ.png', png), clip = await add('play test.mov', Buffer.from('not really a video')), fake = await add('fake.png', Buffer.from('<html>'));
-    for (const x of [shot, clip, fake]) assert.equal(dirname(x), realpathSync(join(own.INTERLINE_HOME, 'attached'))); assert.match(shot, /ภาพ-หน้าจอ\.png$/);
+    for (const x of [shot, clip, fake]) assert.equal(dirname(x), join(own.INTERLINE_HOME, 'attached')); assert.match(shot, /ภาพ-หน้าจอ\.png$/);
     await assert.rejects(api('POST', 'talks', { agent: 'claude', folder: repo, text: 'x', files: ['/etc/hostname'] }, at), /ไฟล์ที่แนบ/);
     await api('PUT', 'accounts/claude', { billing: 'api' }, at);
     // Either CLI may write the picture anew on its way.
