@@ -126,7 +126,7 @@ impl Bridge {
                 News::Read => read.cancel(),
                 News::Lined => one(&|m| m.got = Got::Handed),
                 News::Quiet(_) => {}
-            });
+            }, me.rests(&to));
             tokio::pin!(heard);
             let early = tokio::select! { r = &mut heard => Some(r), () = read.cancelled() => None };
             if let Some(Err(e)) = &early && !read.is_cancelled() { let why = format!("{e:#}"); one(&|m| m.lost = Some(why.clone())); return; }
@@ -470,7 +470,12 @@ impl Bridge {
             News::Lined => { self.arrived(id, Got::Handed); self.doing(id, tr("In that session's queue, not read yet", "อยู่ในคิวของ session นั้น ยังไม่อ่าน")); }
             News::Read => { self.arrived(id, Got::Yes); self.doing(id, tr("At work in that session", "กำลังทำงานใน session นั้น")); }
             News::Quiet(long) => self.doing(id, if long { tr("That session is busy, or waits for you to let the message in", "session นั้นยังไม่ว่าง หรือรอคุณอนุญาตให้รับข้อความ") } else { tr("Sent. Waiting for that session to read it", "ส่งแล้ว รอ session นั้นอ่าน") }),
-        }).await
+        }, self.rests(native)).await
+    }
+    /// Whether a session elsewhere is known to be idle, as of a few seconds ago.
+    fn rests(self: &Arc<Self>, native: &str) -> impl Fn() -> outside::Look + Send + Sync + 'static {
+        let (me, native) = (self.clone(), native.to_string());
+        move || { let (me, native) = (me.clone(), native.clone()); Box::pin(async move { me.around().await.iter().any(|n| n.id == native && n.free) }) }
     }
 
     /// Stays with a message for its sender: until the answer with `wait`, and otherwise until it is known where it stands.

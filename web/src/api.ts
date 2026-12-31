@@ -4,6 +4,9 @@ import { base, cliName, homeless } from './bits.tsx';
 import type { Habit, Account, Agent, Ask, Errand, Improve, Item, Memory, Native, Pipeline, Project, Push, RemoteStatus, Role, Run, Settings, Talk, Update, Reading, Said, People, Discord } from './types.ts';
 import { thai, tr } from './tr.ts';
 
+/** As many as the engine keeps (KEPT in bridge.rs). It says nothing more of older ones, so here they would seem at work for good. */
+const ASKS_KEPT = 100;
+
 export interface AppState {
   people: People; discord: Discord;
   /** By folder, or * for all: what sessions may do without asking. */ allowed: Record<string, string[]>;
@@ -93,7 +96,7 @@ export function useAppState(): { app: App | null; error: string; notice: { text:
       if (m.t === 'said') setState((s) => s && { ...s, said: m.said });
       if (m.t === 'pins') setState((s) => s && { ...s, pins: m.pins, order: m.order, later: m.later });
       if (m.t === 'sessions') setState((s) => s && { ...s, sessions: m.sessions });
-      if (m.t === 'ask') setState((s) => s && { ...s, asks: s.asks.some((a) => a.id === m.ask.id) ? s.asks.map((a) => (a.id === m.ask.id ? m.ask : a)) : [m.ask, ...s.asks] });
+      if (m.t === 'ask') setState((s) => s && { ...s, asks: s.asks.some((a) => a.id === m.ask.id) ? s.asks.map((a) => (a.id === m.ask.id ? m.ask : a)) : [m.ask, ...s.asks].slice(0, ASKS_KEPT) });
     };
     return () => es.close();
   }, [reload]);

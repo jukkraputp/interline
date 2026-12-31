@@ -9,7 +9,9 @@ const REPO = 'https://github.com/jukkraputp/interline';
 export function About() {
   const { state, fail, toast } = useApp();
   const { update: u, version, app, mac, windows, settings } = state;
-  const busy = state.talks.filter((t) => t.state !== 'idle').length + state.asks.filter((a) => a.status === 'running' && !state.talks.some((t) => t.state !== 'idle' && t.account === a.from)).length;
+  // What a restart stops. A message to another session is not work of its own, but a session under a remote stops too.
+  const remote = state.sessions.filter((n) => n.app === 'Interline' && n.state !== 'idle'), there = new Set(state.runs.filter((r) => remote.some((n) => n.id === r.native)).map((r) => r.id));
+  const busy = remote.length + state.talks.filter((t) => t.state !== 'idle').length + state.asks.filter((a) => !a.post && a.status === 'running' && !(a.run && there.has(a.run)) && !state.talks.some((t) => t.state !== 'idle' && t.account === a.from)).length;
   return (
     <main className="page">
       <h1>{tr('App and updates', 'แอพและอัปเดต')}</h1>
